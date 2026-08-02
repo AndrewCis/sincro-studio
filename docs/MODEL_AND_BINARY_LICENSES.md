@@ -72,7 +72,7 @@ Los componentes que fuerzan GPL en esta compilación —x264, x265, Xvid— son 
 
 Esto queda como **P0-09**, y bloquea la distribución comercial igual que lo haría un modelo mal licenciado.
 
-Nota aparte: `ffprobe-static` declara MIT, pero eso corresponde al envoltorio JavaScript, no al binario que descarga. El binario sigue las reglas de FFmpeg y entra en la misma sustitución.
+Nota aparte, ahora medida y no inferida: `ffprobe-static` declara MIT en su `package.json`, pero eso corresponde al envoltorio JavaScript. El binario que instala es **ffprobe 4.0.2 compilado con `--enable-gpl --enable-version3`**, es decir, igual de no distribuible. Entra en la misma sustitución.
 
 ## 5. Patentes de códecs
 

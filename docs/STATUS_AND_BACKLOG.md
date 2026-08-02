@@ -228,6 +228,7 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Elemento | Estado | Observación |
 | --- | --- | --- |
 | Icono | ✅ | ICO y lanzador. |
+| FFmpeg distribuible (LGPL) | 🧪 | Mecanismo de sidecar y detección de licencia listos y probados; los binarios LGPL todavía no existen. El binario actual es GPL-3.0 y sólo sirve para desarrollo. Ver P0-09 y D-025. |
 | Lanzador local | 🧪 | Depende del repo/build/dependencias. |
 | Instalador autónomo | ⬜ | Bloqueador principal. |
 | Firma de código | ⬜ | Bloqueador de confianza en Windows. |
@@ -324,7 +325,12 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 
 La lista corta no decide nada por sí sola: la elección final se toma con las mediciones de P0-04 y **antes** de gastar en el corpus humano. Sólo hay que evitar llegar a esa fase sin candidatos preparados.
 
-#### P0-09 — Sustituir FFmpeg por una compilación LGPL
+#### P0-09 — Sustituir FFmpeg por una compilación LGPL — 🧪 mecanismo listo, faltan los binarios
+
+**Hecho el 1 de agosto de 2026:** `resolveMediaBinary` ya prioriza `sidecars/ffmpeg/<plataforma>-<arquitectura>/` sobre los paquetes de desarrollo; `parseFfmpegBuild` e `inspectMediaBinaryBuild` leen la línea `configuration:` del propio binario y marcan como no distribuible cualquier compilación con `--enable-gpl`, `--enable-version3` o `--enable-nonfree` —y también una configuración ilegible, porque el silencio no es aprobación—; `pnpm preflight` lo informa por binario; 6 tests cubren la lógica, incluida la salida real de la compilación GPL actual como caso negativo. **Medido de paso:** `ffprobe-static` declara MIT en npm pero su binario (ffprobe 4.0.2) también viene con `--enable-gpl --enable-version3`.
+
+**Falta:** obtener las compilaciones LGPL reales para `win32-x64` y, más adelante, `darwin-arm64`, y colocarlas en la carpeta. Compilarlas desde fuente o adoptar una publicada verificando su línea `configuration:`. Ambas cosas requieren decisión del usuario sobre origen y sobre reproducibilidad del build.
+
 
 **Motivo:** el binario actual proviene de `ffmpeg-static`, que se declara `GPL-3.0-or-later` y se compiló con `--enable-gpl --enable-version3`. Distribuirlo dentro de una aplicación propietaria de pago abre la discusión de si la obra combinada queda sujeta a GPL. No es terreno donde deba apoyarse un producto que se vende.  
 **Por qué es barato:** D-002 garantiza que el video nunca se recodifica, así que el producto no invoca ningún codificador GPL. x264, x265 y Xvid están en la compilación pero nunca se usan. Demuxear, decodificar audio, escribir PCM y copiar streams no requiere GPL.  

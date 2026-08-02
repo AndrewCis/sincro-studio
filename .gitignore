@@ -11,4 +11,6 @@ artifacts/*
 !artifacts/.gitkeep
 workers/local-asr/models/
 workers/local-asr/.cache/
+sidecars/ffmpeg/*/
+!sidecars/ffmpeg/README.md
 

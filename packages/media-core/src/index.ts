@@ -85,6 +85,61 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
+/** Flags that make an FFmpeg build non-redistributable inside a proprietary product (D-025). */
+const RESTRICTED_BUILD_FLAGS = ["--enable-gpl", "--enable-version3", "--enable-nonfree"] as const;
+
+export interface FfmpegBuildInfo {
+  version: string;
+  configuration: readonly string[];
+  /** Flags found that prevent shipping this binary with a proprietary application. */
+  restrictedFlags: readonly string[];
+  /**
+   * True when the build can be distributed alongside a closed-source product.
+   * A build we cannot parse is reported as not redistributable: silence must not read as approval.
+   */
+  redistributable: boolean;
+}
+
+/**
+ * Reads the `configuration:` line of `ffmpeg -version` / `ffprobe -version`.
+ *
+ * The licence of an FFmpeg binary is decided at compile time, not by the package that ships it,
+ * so the binary itself is the only trustworthy source.
+ */
+export function parseFfmpegBuild(versionOutput: string): FfmpegBuildInfo {
+  const versionMatch = /^(?:ffmpeg|ffprobe) version (\S+)/mu.exec(versionOutput);
+  const configurationMatch = /^\s*configuration:\s*(.*)$/mu.exec(versionOutput);
+  const configuration = configurationMatch?.[1]?.trim().split(/\s+/u).filter(Boolean) ?? [];
+  const restrictedFlags = RESTRICTED_BUILD_FLAGS.filter((flag) => configuration.includes(flag));
+  return {
+    version: versionMatch?.[1] ?? "desconocida",
+    configuration,
+    restrictedFlags,
+    redistributable: configuration.length > 0 && restrictedFlags.length === 0
+  };
+}
+
+/** Runs the binary and reports whether its build may ship with the product. */
+export async function inspectMediaBinaryBuild(binaryPath: string): Promise<FfmpegBuildInfo> {
+  const result = await runCommand(binaryPath, ["-version"]).catch(() => null);
+  if (!result || result.exitCode !== 0) {
+    return { version: "desconocida", configuration: [], restrictedFlags: [], redistributable: false };
+  }
+  return parseFfmpegBuild(result.stdout);
+}
+
+// media-core is the lowest layer, so it resolves the root itself instead of importing platform-core,
+// which would create a cycle. Keep this expression in sync with `platform-core.repositoryRoot`.
+function repositoryRootForSidecars(): string {
+  return resolve(process.env.SINCRO_REPO_ROOT ?? process.cwd());
+}
+
+/** Sidecar layout the installer is expected to ship: `sidecars/ffmpeg/<platform>-<arch>/`. */
+export function sidecarBinaryPath(kind: "ffmpeg" | "ffprobe", root = repositoryRootForSidecars()): string {
+  const executable = process.platform === "win32" ? `${kind}.exe` : kind;
+  return join(root, "sidecars", "ffmpeg", `${process.platform}-${process.arch}`, executable);
+}
+
 export async function resolveMediaBinary(kind: "ffmpeg" | "ffprobe", explicit?: string): Promise<string> {
   if (explicit) {
     const absolute = resolve(explicit);
@@ -93,6 +148,11 @@ export async function resolveMediaBinary(kind: "ffmpeg" | "ffprobe", explicit?: 
   }
   const environmentValue = process.env[kind === "ffmpeg" ? "SINCRO_FFMPEG" : "SINCRO_FFPROBE"];
   if (environmentValue && await exists(environmentValue)) return environmentValue;
+
+  // The shipped sidecar wins over the development packages: what the installer carries must be
+  // what runs, and `ffmpeg-static` is a GPL build that cannot be distributed (D-025).
+  const sidecar = sidecarBinaryPath(kind);
+  if (await exists(sidecar)) return sidecar;
 
   const executable = process.platform === "win32" ? `${kind}.exe` : kind;
   const localCandidates = kind === "ffmpeg"

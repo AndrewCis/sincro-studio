@@ -383,7 +383,9 @@ En plataformas alternativas se usa `safeStorage`, pero esas plataformas no está
 | `HF_TOKEN` | Hugging Face | Descarga/autorización gated. |
 | `AZURE_SPEECH_*` | CLI | Credenciales/configuración Azure para herramientas internas. |
 
-Resolución FFmpeg/ffprobe: opción explícita → variable de entorno → paquete estático local → PATH. El instalador futuro debe fijar sidecars conocidos y no depender del PATH.
+Resolución FFmpeg/ffprobe: opción explícita → variable de entorno → **sidecar de `sidecars/ffmpeg/<plataforma>-<arquitectura>/`** → paquete estático local → PATH. El sidecar gana sobre los paquetes de desarrollo porque lo que lleve el instalador debe ser lo que se ejecute.
+
+La licencia de un binario de FFmpeg se decide al compilarlo, no la fija el paquete que lo distribuye, así que el propio binario es la única fuente fiable. `parseFfmpegBuild` lee su línea `configuration:` y `inspectMediaBinaryBuild` la ejecuta; una compilación con `--enable-gpl`, `--enable-version3` o `--enable-nonfree` se marca como no distribuible, y **una configuración ilegible también**: el silencio no cuenta como aprobación. `pnpm preflight` lo informa por binario. Ver D-025.
 
 ## 15. Cómo extender sin romper contratos
 

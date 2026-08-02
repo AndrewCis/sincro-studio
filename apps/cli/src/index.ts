@@ -17,6 +17,7 @@ import {
 import { detectComputeCapabilities } from "../../../packages/platform-core/src/index.js";
 import {
   inspectMedia,
+  inspectMediaBinaryBuild,
   prepareAudioClip,
   resolveMediaBinary,
   runCommand,
@@ -126,7 +127,17 @@ async function commandPreflight(args: ParsedArguments): Promise<void> {
   for (const kind of ["ffmpeg", "ffprobe"] as const) {
     try {
       const path = await resolveMediaBinary(kind, stringFlag(args, kind));
-      checks[kind] = { ok: true, path };
+      const build = await inspectMediaBinaryBuild(path);
+      checks[kind] = {
+        ok: true,
+        path,
+        version: build.version,
+        // A GPL build works fine here; it simply cannot ship inside the product (D-025).
+        redistributable: build.redistributable,
+        detail: build.redistributable
+          ? "Compilación apta para distribuir junto al producto."
+          : `No distribuible con el producto: ${build.restrictedFlags.join(" ") || "no se pudo leer la configuración"}. Sustituir por una compilación LGPL antes de empaquetar (P0-09).`
+      };
     } catch (error) {
       checks[kind] = { ok: false, detail: error instanceof Error ? error.message : String(error) };
     }
