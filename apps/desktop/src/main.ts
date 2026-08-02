@@ -18,8 +18,10 @@ import {
   type ModelDescriptor
 } from "../../../packages/model-core/src/index.js";
 import {
+  configureRuntimeLayout,
   detectComputeCapabilities,
-  huggingFaceCacheDirectory
+  huggingFaceCacheDirectory,
+  sidecarDirectory
 } from "../../../packages/platform-core/src/index.js";
 import { runAzureDesktopJob } from "./azure-job.js";
 import { AzureRuntime } from "./azure-runtime.js";
@@ -74,6 +76,25 @@ const repositoryRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 
 app.setName("Sincro Studio");
 app.setPath("userData", join(app.getPath("appData"), "Sincro Studio"));
+
+/**
+ * Se fija antes de tocar nada del disco. Instalada, la aplicación vive en una carpeta de sólo
+ * lectura, así que la caché de modelos y el entorno de Python no pueden quedarse a su lado.
+ */
+const layout = configureRuntimeLayout({
+  packaged: app.isPackaged,
+  resourcesPath: process.resourcesPath,
+  userDataPath: app.getPath("userData"),
+  developmentRoot: repositoryRoot
+});
+
+// media-core no puede importar platform-core sin crear un ciclo, así que la ubicación de los
+// sidecars se le comunica por las variables que ya respeta.
+if (layout.packaged) {
+  const suffix = process.platform === "win32" ? ".exe" : "";
+  process.env.SINCRO_FFMPEG ??= join(sidecarDirectory(layout), `ffmpeg${suffix}`);
+  process.env.SINCRO_FFPROBE ??= join(sidecarDirectory(layout), `ffprobe${suffix}`);
+}
 const azureRuntime = new AzureRuntime(
   join(app.getPath("userData"), "azure-settings.bin"),
   join(repositoryRoot, "scripts", "windows-credential-store.ps1")

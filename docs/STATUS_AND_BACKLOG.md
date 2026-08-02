@@ -272,7 +272,12 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 **Aceptación:** `git status` limpio, ningún modelo/secreto/artefacto pesado versionado, tag de baseline y comandos de restauración documentados.  
 **No hacer automáticamente:** commit/push sin petición expresa.
 
-#### P0-02 — Instalador Windows autónomo
+#### P0-02 — Instalador Windows autónomo — 🧪 portabilidad de rutas hecha, falta empaquetar
+
+**Hecho el 2 de agosto de 2026:** `RuntimeLayout` separa recursos de sólo lectura y datos del usuario, y estando instalada la caché de modelos va a `%APPDATA%` en vez de junto a la aplicación, que no es escribible. Se admiten un Python incluido y uno descargado después sin rediseñar nada. En desarrollo no cambia ninguna ruta. 7 tests cubren la selección, incluido que la caché nunca caiga en la carpeta de instalación.
+
+**Falta:** elegir herramienta de empaquetado, decidir si el runtime de Python viaja en el instalador o se descarga, y la firma de código.
+
 
 **Motivo:** el `.exe` actual no funciona fuera del repositorio.  
 **Acciones:** elegir electron-builder/Forge u otra estrategia; incluir Electron, app compilada, FFmpeg/ffprobe y runtime/worker Python; resolver yt-dlp; separar modelos como descarga postinstalación; icono, accesos, desinstalador y rutas estables.  

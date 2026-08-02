@@ -8,6 +8,8 @@
  *   - `selectComputeCapabilities` is pure, so backend selection is testable without hardware.
  */
 
+import { constants } from "node:fs";
+import { access } from "node:fs/promises";
 import { totalmem } from "node:os";
 import { join, resolve } from "node:path";
 import { runCommand } from "../../media-core/src/index.js";
@@ -142,6 +144,76 @@ export function repositoryRoot(): string {
   return resolve(process.env.SINCRO_REPO_ROOT ?? process.cwd());
 }
 
+/**
+ * Dónde vive cada cosa según la aplicación esté instalada o ejecutándose desde el repositorio.
+ *
+ * La distinción no es cosmética. Instalado, el directorio de la aplicación está en Archivos de
+ * Programa y **no es escribible**: dejar ahí la caché de modelos haría fallar la primera descarga.
+ * Y `process.cwd()` depende de desde dónde se lanzó el ejecutable, así que no sirve para localizar
+ * nada. En desarrollo todo sigue donde está hoy, para no obligar a mover una caché de 25 GB.
+ */
+export interface RuntimeLayout {
+  packaged: boolean;
+  /** Recursos de sólo lectura que viajan con el instalador. */
+  resources: string;
+  /** Datos del usuario. Es el único sitio donde se puede escribir estando instalado. */
+  userData: string;
+}
+
+export interface RuntimeLayoutInput {
+  packaged: boolean;
+  /** `process.resourcesPath` de Electron. */
+  resourcesPath?: string | null;
+  /** `app.getPath("userData")`. Obligatorio cuando la aplicación está instalada. */
+  userDataPath?: string | null;
+  /** Raíz del repositorio, usada sólo en desarrollo. */
+  developmentRoot?: string;
+}
+
+export function resolveRuntimeLayout(input: RuntimeLayoutInput): RuntimeLayout {
+  const development = resolve(input.developmentRoot ?? repositoryRoot());
+  if (!input.packaged) return { packaged: false, resources: development, userData: development };
+  if (!input.resourcesPath || !input.userDataPath) {
+    throw new Error("Una aplicación empaquetada necesita resourcesPath y userDataPath.");
+  }
+  return {
+    packaged: true,
+    resources: resolve(input.resourcesPath),
+    userData: resolve(input.userDataPath)
+  };
+}
+
+let activeLayout: RuntimeLayout | null = null;
+
+/** La configura el proceso main al arrancar. El resto del código sólo la consulta. */
+export function configureRuntimeLayout(input: RuntimeLayoutInput): RuntimeLayout {
+  activeLayout = resolveRuntimeLayout(input);
+  return activeLayout;
+}
+
+/** Sin configurar se asume desarrollo, que es como se ejecutan la CLI y las pruebas. */
+export function runtimeLayout(): RuntimeLayout {
+  return activeLayout ?? resolveRuntimeLayout({ packaged: false });
+}
+
+/**
+ * Carpeta del entorno Python.
+ *
+ * Se admiten los dos escenarios posibles sin rediseñar nada: un runtime incluido en el instalador
+ * (recursos, sólo lectura) o descargado después de instalar (datos del usuario). Cuál de los dos
+ * se usa es una decisión de empaquetado, no de código.
+ */
+export function pythonRuntimeCandidates(layout: RuntimeLayout = runtimeLayout()): string[] {
+  return layout.packaged
+    ? [join(layout.resources, "python"), join(layout.userData, "python")]
+    : [join(layout.resources, ".venv")];
+}
+
+/** Sidecars multimedia que viajan con el instalador. */
+export function sidecarDirectory(layout: RuntimeLayout = runtimeLayout()): string {
+  return join(layout.resources, "sidecars", "ffmpeg", `${process.platform}-${process.arch}`);
+}
+
 /** Interpreter path inside the bundled virtual environment for a given platform. */
 export function virtualEnvironmentPython(root: string, platform: string = process.platform): string {
   return platform === "win32"
@@ -149,9 +221,40 @@ export function virtualEnvironmentPython(root: string, platform: string = proces
     : join(root, ".venv", "bin", "python");
 }
 
+/** Ejecutable de Python dentro de una carpeta de entorno, sea `.venv` o un runtime incluido. */
+export function pythonExecutableIn(directory: string, platform: string = process.platform): string {
+  return platform === "win32"
+    ? join(directory, "Scripts", "python.exe")
+    : join(directory, "bin", "python");
+}
+
 /** Single resolution order for the Python worker: explicit override, then the bundled environment. */
-export function resolvePythonExecutable(root: string = repositoryRoot()): string {
-  return process.env.SINCRO_PYTHON ?? virtualEnvironmentPython(root);
+export function resolvePythonExecutable(root?: string): string {
+  if (process.env.SINCRO_PYTHON) return process.env.SINCRO_PYTHON;
+  if (root !== undefined) return virtualEnvironmentPython(root);
+  const [first] = pythonRuntimeCandidates();
+  return pythonExecutableIn(first ?? repositoryRoot());
+}
+
+/**
+ * Primer entorno de Python que exista de verdad.
+ *
+ * Estando instalado hay dos sitios posibles —incluido en el paquete o descargado después— y sólo
+ * comprobando el disco se sabe cuál. Devuelve null cuando no hay ninguno, para que quien llame
+ * pueda explicarlo en lugar de fallar al ejecutar un binario inexistente.
+ */
+export async function findPythonExecutable(): Promise<string | null> {
+  if (process.env.SINCRO_PYTHON) return process.env.SINCRO_PYTHON;
+  for (const directory of pythonRuntimeCandidates()) {
+    const candidate = pythonExecutableIn(directory);
+    try {
+      await access(candidate, constants.X_OK);
+      return candidate;
+    } catch {
+      continue;
+    }
+  }
+  return null;
 }
 
 /** Executable name used when yt-dlp is not reachable through Python. */
@@ -159,9 +262,19 @@ export function ytDlpFallbackExecutable(platform: string = process.platform): st
   return platform === "win32" ? "yt-dlp.exe" : "yt-dlp";
 }
 
-/** Shared Hugging Face cache. Kept in one place so both workers agree on the location. */
-export function huggingFaceCacheDirectory(root: string = repositoryRoot()): string {
-  return join(root, "workers", "local-asr", ".cache", "huggingface");
+/**
+ * Caché compartida de modelos. Un solo lugar para que ambos workers coincidan.
+ *
+ * Instalada, va a los datos del usuario: el directorio de la aplicación no es escribible y la
+ * primera descarga fallaría. En desarrollo se queda donde ya está, para no obligar a mover
+ * decenas de gigabytes al cambiar de versión.
+ */
+export function huggingFaceCacheDirectory(root?: string): string {
+  if (root !== undefined) return join(root, "workers", "local-asr", ".cache", "huggingface");
+  const layout = runtimeLayout();
+  return layout.packaged
+    ? join(layout.userData, "models")
+    : join(layout.resources, "workers", "local-asr", ".cache", "huggingface");
 }
 
 async function probeNvidiaDevice(): Promise<NvidiaDevice | null> {

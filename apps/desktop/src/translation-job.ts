@@ -55,7 +55,7 @@ export async function runDesktopTranslation(
 
   const repoRoot = repositoryRoot();
   const pythonPath = resolvePythonExecutable(repoRoot);
-  process.env.HF_HOME ??= huggingFaceCacheDirectory(repoRoot);
+  process.env.HF_HOME ??= huggingFaceCacheDirectory();
   const provider = new LocalTranslationProvider({ pythonPath });
   const artifactDirectory = join(options.workDirectory, "translation", baseName);
   await Promise.all([

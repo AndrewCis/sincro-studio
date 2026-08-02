@@ -94,7 +94,7 @@ export async function runLocalDesktopJob(
 
   const repoRoot = repositoryRoot();
   const pythonPath = resolvePythonExecutable(repoRoot);
-  process.env.HF_HOME ??= huggingFaceCacheDirectory(repoRoot);
+  process.env.HF_HOME ??= huggingFaceCacheDirectory();
   const provider = new LocalAsrProvider({
     pythonPath,
     minimumFreeMemoryMiB: LOCAL_ENGINE_MINIMUM_FREE_MEMORY_MIB

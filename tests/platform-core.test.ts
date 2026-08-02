@@ -6,6 +6,11 @@ import {
   parseNvidiaComputeAppsMiB,
   parseNvidiaGpuMemory,
   selectComputeCapabilities,
+  configureRuntimeLayout,
+  pythonExecutableIn,
+  pythonRuntimeCandidates,
+  resolveRuntimeLayout,
+  sidecarDirectory,
   virtualEnvironmentPython,
   ytDlpFallbackExecutable,
   type ComputeProbe
@@ -96,4 +101,67 @@ test("resuelve rutas de runtime según la plataforma y no según el host actual"
   assert.equal(ytDlpFallbackExecutable("darwin"), "yt-dlp");
   assert.equal(ytDlpFallbackExecutable("win32"), "yt-dlp.exe");
   assert.match(huggingFaceCacheDirectory("/repo"), /workers[\\/]local-asr[\\/]\.cache[\\/]huggingface$/u);
+});
+
+test("en desarrollo todo vive en el repositorio", () => {
+  const layout = resolveRuntimeLayout({ packaged: false, developmentRoot: "/repo" });
+  assert.equal(layout.packaged, false);
+  assert.equal(layout.resources, layout.userData);
+  assert.match(layout.resources, /repo$/u);
+});
+
+test("instalada, lo escribible se separa de lo que es sólo lectura", () => {
+  const layout = resolveRuntimeLayout({
+    packaged: true,
+    resourcesPath: "/Program Files/Sincro Studio/resources",
+    userDataPath: "/Users/juan/AppData/Roaming/Sincro Studio"
+  });
+  assert.equal(layout.packaged, true);
+  assert.notEqual(layout.resources, layout.userData);
+  assert.match(layout.userData, /Sincro Studio$/u);
+});
+
+test("una aplicación empaquetada sin rutas del sistema no se deja construir a medias", () => {
+  // Adivinar aquí terminaría escribiendo la caché en una carpeta de sólo lectura.
+  assert.throws(() => resolveRuntimeLayout({ packaged: true, resourcesPath: "/x" }));
+  assert.throws(() => resolveRuntimeLayout({ packaged: true, userDataPath: "/y" }));
+});
+
+test("la caché de modelos nunca cae en la carpeta de instalación", () => {
+  try {
+    configureRuntimeLayout({
+      packaged: true,
+      resourcesPath: "/Program Files/Sincro Studio/resources",
+      userDataPath: "/Users/juan/AppData/Roaming/Sincro Studio"
+    });
+    const cache = huggingFaceCacheDirectory();
+    assert.ok(!cache.includes("Program Files"), `la caché no puede vivir en ${cache}`);
+    assert.match(cache, /Sincro Studio[\\/]models$/u);
+    // Los sidecars sí viajan con la instalación, que es de sólo lectura y correcto para binarios.
+    assert.match(sidecarDirectory(), /resources[\\/]sidecars[\\/]ffmpeg[\\/]/u);
+  } finally {
+    configureRuntimeLayout({ packaged: false, developmentRoot: process.cwd() });
+  }
+});
+
+test("admite un Python incluido o descargado después de instalar", () => {
+  try {
+    configureRuntimeLayout({
+      packaged: true,
+      resourcesPath: "/app/resources",
+      userDataPath: "/datos"
+    });
+    const candidates = pythonRuntimeCandidates();
+    assert.equal(candidates.length, 2, "deben contemplarse el incluido y el descargado");
+    assert.match(candidates[0]!, /resources[\\/]python$/u);
+    assert.match(candidates[1]!, /datos[\\/]python$/u);
+  } finally {
+    configureRuntimeLayout({ packaged: false, developmentRoot: process.cwd() });
+  }
+  assert.equal(pythonRuntimeCandidates().length, 1);
+});
+
+test("el ejecutable de Python respeta la convención de cada plataforma", () => {
+  assert.match(pythonExecutableIn("/entorno", "win32"), /Scripts[\\/]python\.exe$/u);
+  assert.match(pythonExecutableIn("/entorno", "darwin"), /bin[\\/]python$/u);
 });

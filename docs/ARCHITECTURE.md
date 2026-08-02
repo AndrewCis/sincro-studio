@@ -160,6 +160,27 @@ Reglas que no deben romperse:
 
 El equivalente en Python vive en `workers/shared/devices.py` y lo comparten los dos workers. La resolución de Python, yt-dlp y la caché de Hugging Face también está centralizada en `platform-core`, para que ninguna ruta nueva vuelva a asumir `Scripts\python.exe`.
 
+## 3.2 Disposición en desarrollo y una vez instalada
+
+`RuntimeLayout` distingue los dos escenarios y lo hace antes de tocar el disco. La distinción no es cosmética:
+
+- **Instalada**, el directorio de la aplicación está en Archivos de Programa y **no es escribible**. La caché de modelos va a los datos del usuario; dejarla junto a la aplicación haría fallar la primera descarga.
+- `process.cwd()` depende de desde dónde se lanzó el ejecutable, así que no sirve para localizar nada.
+- **En desarrollo** todo se queda donde está hoy, para no obligar a mover decenas de gigabytes de caché.
+
+```text
+                    desarrollo                     instalada
+recursos            raíz del repositorio           resources/ (sólo lectura)
+datos del usuario   raíz del repositorio           %APPDATA%\Sincro Studio
+caché de modelos    workers/local-asr/.cache       <datos>/models
+sidecars            sidecars/ffmpeg/<plataforma>   resources/sidecars/ffmpeg/<plataforma>
+Python              .venv                          resources/python o <datos>/python
+```
+
+Python admite los dos sitios a propósito: incluirlo en el instalador o descargarlo después es una decisión de empaquetado, no de código, y `pythonRuntimeCandidates` contempla ambos sin rediseñar nada.
+
+`media-core` no puede importar `platform-core` sin crear un ciclo, así que el proceso main le comunica la ubicación de los sidecars por `SINCRO_FFMPEG` y `SINCRO_FFPROBE`, que ya respeta.
+
 ## 4. Contrato de trabajo
 
 `StartLocalJobRequest` es compartido por local y Azure. Campos principales:
