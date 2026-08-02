@@ -14,7 +14,18 @@ import {
   writeCompletedBlock,
   type CompletedTranscriptionBlock
 } from "../../../packages/job-core/src/index.js";
-import { detectComputeCapabilities } from "../../../packages/platform-core/src/index.js";
+import {
+  checkDiskSpace,
+  freeDiskBytes,
+  inspectModelCatalog,
+  missingRequiredModels,
+  planModelDownloads,
+  MODEL_CATALOG
+} from "../../../packages/model-core/src/index.js";
+import {
+  detectComputeCapabilities,
+  huggingFaceCacheDirectory
+} from "../../../packages/platform-core/src/index.js";
 import {
   inspectMedia,
   inspectMediaBinaryBuild,
@@ -164,6 +175,31 @@ async function commandPreflight(args: ParsedArguments): Promise<void> {
     detail: compute.backend === "cpu"
       ? "No se detectó un acelerador compatible; el motor local no puede ejecutarse."
       : `${compute.deviceName} disponible mediante ${compute.backend}.`
+  };
+  const cacheRoot = process.env.HF_HOME ?? huggingFaceCacheDirectory();
+  const modelStates = await inspectModelCatalog(cacheRoot);
+  const pendingRequired = missingRequiredModels(modelStates);
+  const pendingPlan = planModelDownloads(
+    modelStates,
+    MODEL_CATALOG.filter((model) => model.requirement === "required").map((model) => model.id)
+  );
+  const freeBytes = await freeDiskBytes(cacheRoot).catch(() => null);
+  checks.models = {
+    cacheRoot,
+    ok: pendingRequired.length === 0,
+    // El espacio desconocido no bloquea, pero tampoco se presenta como comprobado.
+    diskSpace: freeBytes === null
+      ? { verified: false, detail: "El sistema no reporta el espacio libre de este volumen." }
+      : { verified: true, ...checkDiskSpace(pendingPlan.totalBytes, freeBytes) },
+    entries: modelStates.map((state) => ({
+      id: state.descriptor.id,
+      repository: state.descriptor.repository,
+      requirement: state.descriptor.requirement,
+      status: state.status,
+      approximateMiB: Math.round(state.descriptor.approximateBytes / 1024 / 1024),
+      presentMiB: Math.round(state.presentBytes / 1024 / 1024),
+      detail: state.status === "ready" ? state.detail : `${state.detail} ${state.descriptor.neededFor}`
+    }))
   };
   checks.azure = {
     keyConfigured: Boolean(process.env.AZURE_SPEECH_KEY),

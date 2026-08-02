@@ -65,8 +65,10 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Umbral de VRAM previo | ✅ | 4.800 MiB libres. |
 | Reducción automática tras OOM | 🧪 | Traducción sí baja de modelo; ASR no reduce fragmento automáticamente. |
 | Cuantización/offload de Cohere | ⬜ | Blueprint lo propone como fallback. |
-| Gestor/instalador de modelos | ⬜ | Setup manual por scripts/Hugging Face. |
-| Verificación de integridad de modelos | ⬜ | Se confía en caché de Hugging Face. |
+| Catálogo y estado de modelos | ✅ | `packages/model-core`: catálogo con tamaños medidos, propósito y licencia; estado listo/incompleto/ausente por modelo. |
+| Verificación de integridad de modelos | 🧪 | Detecta pesos ausentes, descargas a medias y tamaños que no coinciden con el manifiesto de Hugging Face. Falta comprobar `sha256`, que el manifiesto ya trae. |
+| Preflight de espacio en disco | ✅ | `pnpm preflight` informa espacio requerido, libre y faltante, con margen. Un volumen que no reporta espacio no bloquea, pero se marca como no verificado. |
+| Descarga reanudable de modelos | ⬜ | Siguiente paso de P0-03. |
 | UI de descarga, progreso y espacio | ⬜ | Necesaria para distribución. |
 | Benchmark real RTX 3070 10 min | ✅ | 4.614 MiB pico, 59 s. |
 | Benchmark real 60–90 min | ⬜ | Puerta de salida de Fase 3 aún abierta. |
@@ -140,7 +142,7 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | --- | --- | --- |
 | Hy-MT2 7B int4 | ✅ | Perfil calidad/auto, prueba pequeña real. |
 | Hy-MT2 1.8B | ✅ | Perfil rápido/fallback, prueba pequeña real. |
-| M2M100 418M | ✅ | Compatibilidad amplia. |
+| M2M100 418M | 🧪 | Compatibilidad amplia por contrato, pero **sus pesos nunca se descargaron en el equipo de desarrollo**: sólo hay vocabulario y configuración. El perfil de compatibilidad no se ha ejecutado de verdad. Detectado por `model-core` el 2 de agosto de 2026. |
 | Selección por VRAM | ✅ | Total/libre y fallback de 7B. |
 | Contexto de cues | ✅ | Bloques de hasta 8 con adyacentes. |
 | IDs y reintento estructural | ✅ | Evita pérdida/reordenamiento. |
