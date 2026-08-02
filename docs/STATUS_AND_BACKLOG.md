@@ -320,7 +320,12 @@ Dos fallos reales que sólo aparecieron al ejecutarlo:
 **Escenarios:** matar Electron, matar Python, cancelar, apagar red, SAS caducada, disco lleno, sin permisos, archivo movido, modelo corrupto, CUDA OOM, FFmpeg fallido y cierre durante exportación.  
 **Aceptación:** no se pierde un bloque confirmado, no se sobrescribe la fuente, no quedan estados `running` eternos, el error explica solución y el retry continúa cuando es seguro.
 
-#### P0-06 — Prueba end-to-end de instalación limpia
+#### P0-06 — Prueba end-to-end de instalación limpia — 🧪 automatizada la parte comprobable sin VM
+
+**Hecho el 2 de agosto de 2026:** `pnpm verify:package` ejecuta 20 comprobaciones sobre el paquete construido, no sobre la configuración. Verifica que no viaja nada del entorno de desarrollo (ni `ffmpeg-static`, ni `.venv`, ni caché de modelos, ni documentación, ni tests), que los binarios incluidos son distribuibles y llevan el texto de la LGPL, que los workers de Python van como archivos reales fuera del asar, que en un equipo limpio la caché va a datos del usuario y no al directorio de instalación, que se detecta correctamente la ausencia de motor y modelos con una explicación de para qué sirve cada uno, y que la aplicación arranca con las variables del repositorio borradas.
+
+El propio informe termina enumerando lo que **no** cubre, para que nadie lo lea como una instalación limpia completa.
+
 
 **Motivo:** valida la distribución, no sólo el repo.  
 **Recorrido:** instalar → onboarding/modelos → importar → pista/canal → transcribir → traducir opcional → revisar → exportar → abrir SRT/copia en herramienta externa → reiniciar y reabrir cola.  

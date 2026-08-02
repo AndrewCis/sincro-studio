@@ -15,6 +15,7 @@
     "test:python": "\".\\.venv\\Scripts\\python.exe\" scripts/run-python-tests.py",
     "preflight": "tsx apps/cli/src/index.ts preflight",
     "models": "tsx apps/cli/src/index.ts models",
+    "verify:package": "tsx scripts/clean-machine-check.ts",
     "ffmpeg:verify": "tsx scripts/verify-ffmpeg-sidecar.ts",
     "ffmpeg:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-ffmpeg-sidecar.ps1",
     "inspect": "tsx apps/cli/src/index.ts inspect",

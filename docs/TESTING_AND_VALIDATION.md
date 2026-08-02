@@ -126,6 +126,12 @@ Hy-MT2 1.8B           3.452 MiB pico; funcional con pérdida menor de tiempo ver
 
 Son muestras funcionales pequeñas, no un benchmark comparable con Google Translate, ChatGPT u otros sistemas.
 
+## Comprobación del paquete
+
+`pnpm verify:package` se ejecuta sobre el instalador construido y cubre lo que una VM limpia tampoco enseñaría con claridad: qué viaja dentro del paquete y dónde resuelve sus rutas una instalación sin entorno de desarrollo. Veinte comprobaciones, todas sobre el paquete real.
+
+Deliberadamente **no** afirma haber probado una instalación limpia. Lo que queda fuera está enumerado en su propia salida y en la sección siguiente.
+
 ## Matriz que aún falta ejecutar
 
 ### Formatos

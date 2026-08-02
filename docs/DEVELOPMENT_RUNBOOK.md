@@ -206,6 +206,16 @@ Get-ChildItem dist-installer\win-unpacked -Recurse -Filter *.exe | Select-Object
 
 Ningún binario de `ffmpeg-static` debe aparecer: es GPL-3.0 y no puede distribuirse (D-025). `files` en `electron-builder.yml` es una lista de inclusión precisamente para que una dependencia nueva no se cuele sola.
 
+## 7.0.1 Comprobar el paquete
+
+```powershell
+pnpm verify:package
+```
+
+Veinte comprobaciones sobre `dist-installer\win-unpacked`: que no arrastra nada del entorno de desarrollo, que los binarios son distribuibles, y que en un equipo sin Python ni modelos resuelve sus rutas donde debe y explica qué falta. Arranca además la aplicación con `SINCRO_*` y `HF_HOME` borradas, que es donde se notaría una dependencia oculta del repositorio.
+
+**No sustituye a una VM limpia.** El informe termina listando lo que queda fuera: la descarga real de `torch`, el recorrido visual, la instalación y desinstalación con NSIS, y SmartScreen sobre un ejecutable sin firmar.
+
 ## 7.1 Sidecar de FFmpeg
 
 El FFmpeg de desarrollo (`ffmpeg-static`) es una compilación GPL-3.0 y **no puede distribuirse** con el producto (D-025). Para empaquetar hace falta una compilación LGPL propia.
