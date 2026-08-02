@@ -14,6 +14,7 @@ import {
   writeCompletedBlock,
   type CompletedTranscriptionBlock
 } from "../../../packages/job-core/src/index.js";
+import { detectComputeCapabilities } from "../../../packages/platform-core/src/index.js";
 import {
   inspectMedia,
   prepareAudioClip,
@@ -140,8 +141,19 @@ async function commandPreflight(args: ParsedArguments): Promise<void> {
   checks.python = pythonResult?.exitCode === 0
     ? { ok: true, path: python, dependencies: JSON.parse(pythonResult.stdout) as unknown }
     : { ok: false, path: python, detail: pythonResult?.stderr.trim() || "Python no disponible" };
-  const gpu = await runCommand("nvidia-smi", ["--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"]).catch(() => null);
-  checks.gpu = gpu?.exitCode === 0 ? { ok: true, detail: gpu.stdout.trim() } : { ok: false, detail: "nvidia-smi no disponible" };
+  const compute = await detectComputeCapabilities();
+  checks.compute = {
+    ok: compute.backend !== "cpu",
+    backend: compute.backend,
+    device: compute.deviceName,
+    unifiedMemory: compute.unifiedMemory,
+    totalMiB: compute.memory.totalMiB,
+    freeMiB: compute.memory.freeMiB,
+    reason: compute.reason,
+    detail: compute.backend === "cpu"
+      ? "No se detectó un acelerador compatible; el motor local no puede ejecutarse."
+      : `${compute.deviceName} disponible mediante ${compute.backend}.`
+  };
   checks.azure = {
     keyConfigured: Boolean(process.env.AZURE_SPEECH_KEY),
     regionOrEndpointConfigured: Boolean(process.env.AZURE_SPEECH_REGION || process.env.AZURE_SPEECH_ENDPOINT),

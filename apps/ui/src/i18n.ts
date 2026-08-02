@@ -29,6 +29,7 @@ export const LANGUAGE_FIELD_LABEL: Record<UiLanguage, string> = {
 export interface UiCopy {
   settings: string;
   localEngineReady: string;
+  localEngineUnavailable: string;
   localPhase: string;
   newProject: string;
   progressAria: string;
@@ -112,7 +113,7 @@ export interface UiCopy {
 }
 
 const en: UiCopy = {
-  settings: "Settings", localEngineReady: "Local engine ready", localPhase: "Long-form · Resumable",
+  settings: "Settings", localEngineReady: "Local engine ready", localEngineUnavailable: "No compatible accelerator on this computer", localPhase: "Long-form · Resumable",
   newProject: "New project", progressAria: "Project progress", file: "File", selected: "Selected", pending: "Pending",
   preparation: "Preparation", configured: "Configured", processing: "Processing", inProgress: "In progress", completed: "Completed",
   result: "Result", srtReadyShort: "SRT ready", privateByDesign: "Private by design", audioStaysLocal: "Audio stays on this computer.",
@@ -136,7 +137,7 @@ const en: UiCopy = {
 };
 
 const es: UiCopy = {
-  settings: "Configuración", localEngineReady: "Motor local listo", localPhase: "Larga duración · Reanudable",
+  settings: "Configuración", localEngineReady: "Motor local listo", localEngineUnavailable: "Este equipo no tiene un acelerador compatible", localPhase: "Larga duración · Reanudable",
   newProject: "Nuevo proyecto", progressAria: "Progreso del proyecto", file: "Archivo", selected: "Seleccionado", pending: "Pendiente",
   preparation: "Preparación", configured: "Configurado", processing: "Procesamiento", inProgress: "En curso", completed: "Completado",
   result: "Resultado", srtReadyShort: "SRT listo", privateByDesign: "Privado por diseño", audioStaysLocal: "El audio permanece en este equipo.",
@@ -160,7 +161,7 @@ const es: UiCopy = {
 };
 
 const de: UiCopy = {
-  settings: "Einstellungen", localEngineReady: "Lokale Engine bereit", localPhase: "Langform · Fortsetzbar",
+  settings: "Einstellungen", localEngineReady: "Lokale Engine bereit", localEngineUnavailable: "Dieser Computer hat keinen kompatiblen Beschleuniger", localPhase: "Langform · Fortsetzbar",
   newProject: "Neues Projekt", progressAria: "Projektfortschritt", file: "Datei", selected: "Ausgewählt", pending: "Ausstehend",
   preparation: "Vorbereitung", configured: "Konfiguriert", processing: "Verarbeitung", inProgress: "In Bearbeitung", completed: "Abgeschlossen",
   result: "Ergebnis", srtReadyShort: "SRT bereit", privateByDesign: "Datenschutz eingebaut", audioStaysLocal: "Das Audio bleibt auf diesem Computer.",
@@ -184,7 +185,7 @@ const de: UiCopy = {
 };
 
 const fr: UiCopy = {
-  settings: "Paramètres", localEngineReady: "Moteur local prêt", localPhase: "Long format · Reprise possible",
+  settings: "Paramètres", localEngineReady: "Moteur local prêt", localEngineUnavailable: "Cet ordinateur n’a pas d’accélérateur compatible", localPhase: "Long format · Reprise possible",
   newProject: "Nouveau projet", progressAria: "Progression du projet", file: "Fichier", selected: "Sélectionné", pending: "En attente",
   preparation: "Préparation", configured: "Configuré", processing: "Traitement", inProgress: "En cours", completed: "Terminé",
   result: "Résultat", srtReadyShort: "SRT prêt", privateByDesign: "Confidentiel par conception", audioStaysLocal: "L’audio reste sur cet ordinateur.",
@@ -208,7 +209,7 @@ const fr: UiCopy = {
 };
 
 const it: UiCopy = {
-  settings: "Impostazioni", localEngineReady: "Motore locale pronto", localPhase: "Lunga durata · Ripristinabile",
+  settings: "Impostazioni", localEngineReady: "Motore locale pronto", localEngineUnavailable: "Questo computer non ha un acceleratore compatibile", localPhase: "Lunga durata · Ripristinabile",
   newProject: "Nuovo progetto", progressAria: "Avanzamento del progetto", file: "File", selected: "Selezionato", pending: "In attesa",
   preparation: "Preparazione", configured: "Configurato", processing: "Elaborazione", inProgress: "In corso", completed: "Completato",
   result: "Risultato", srtReadyShort: "SRT pronto", privateByDesign: "Privato per progettazione", audioStaysLocal: "L’audio rimane su questo computer.",
@@ -232,7 +233,7 @@ const it: UiCopy = {
 };
 
 const pt: UiCopy = {
-  settings: "Configurações", localEngineReady: "Motor local pronto", localPhase: "Longa duração · Retomável",
+  settings: "Configurações", localEngineReady: "Motor local pronto", localEngineUnavailable: "Este computador não tem um acelerador compatível", localPhase: "Longa duração · Retomável",
   newProject: "Novo projeto", progressAria: "Progresso do projeto", file: "Arquivo", selected: "Selecionado", pending: "Pendente",
   preparation: "Preparação", configured: "Configurado", processing: "Processamento", inProgress: "Em andamento", completed: "Concluído",
   result: "Resultado", srtReadyShort: "SRT pronto", privateByDesign: "Privado por design", audioStaysLocal: "O áudio permanece neste computador.",
@@ -256,7 +257,7 @@ const pt: UiCopy = {
 };
 
 const ja: UiCopy = {
-  settings: "設定", localEngineReady: "ローカルエンジン準備完了", localPhase: "長時間 · 再開可能",
+  settings: "設定", localEngineReady: "ローカルエンジン準備完了", localEngineUnavailable: "この端末には対応するアクセラレータがありません", localPhase: "長時間 · 再開可能",
   newProject: "新規プロジェクト", progressAria: "プロジェクトの進行状況", file: "ファイル", selected: "選択済み", pending: "保留中",
   preparation: "準備", configured: "設定済み", processing: "処理", inProgress: "処理中", completed: "完了",
   result: "結果", srtReadyShort: "SRT準備完了", privateByDesign: "プライバシー重視", audioStaysLocal: "音声はこのコンピューター内に保持されます。",
@@ -280,7 +281,7 @@ const ja: UiCopy = {
 };
 
 const ko: UiCopy = {
-  settings: "설정", localEngineReady: "로컬 엔진 준비됨", localPhase: "장시간 · 재개 가능",
+  settings: "설정", localEngineReady: "로컬 엔진 준비됨", localEngineUnavailable: "이 컴퓨터에는 호환되는 가속기가 없습니다", localPhase: "장시간 · 재개 가능",
   newProject: "새 프로젝트", progressAria: "프로젝트 진행 상황", file: "파일", selected: "선택됨", pending: "대기 중",
   preparation: "준비", configured: "설정됨", processing: "처리", inProgress: "진행 중", completed: "완료",
   result: "결과", srtReadyShort: "SRT 준비됨", privateByDesign: "개인정보 보호 설계", audioStaysLocal: "오디오는 이 컴퓨터에만 유지됩니다.",
@@ -304,7 +305,7 @@ const ko: UiCopy = {
 };
 
 const zh: UiCopy = {
-  settings: "设置", localEngineReady: "本地引擎已就绪", localPhase: "长时处理 · 可恢复",
+  settings: "设置", localEngineReady: "本地引擎已就绪", localEngineUnavailable: "此电脑没有兼容的加速器", localPhase: "长时处理 · 可恢复",
   newProject: "新项目", progressAria: "项目进度", file: "文件", selected: "已选择", pending: "待处理",
   preparation: "准备", configured: "已配置", processing: "处理", inProgress: "进行中", completed: "已完成",
   result: "结果", srtReadyShort: "SRT已就绪", privateByDesign: "隐私优先设计", audioStaysLocal: "音频始终保留在此电脑上。",

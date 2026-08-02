@@ -1,6 +1,12 @@
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
-import { runCommand } from "../../media-core/src/index.js";
+import {
+  detectComputeCapabilities,
+  huggingFaceCacheDirectory,
+  meetsFreeMemoryRequirement,
+  sampleAcceleratorMemoryMiB,
+  type ComputeCapabilities
+} from "../../platform-core/src/index.js";
 import {
   TRANSCRIPTION_MODEL_CATALOG,
   type
@@ -10,15 +16,21 @@ import {
   TranscriptionResult
 } from "../../provider-contracts/src/index.js";
 
+export { parseNvidiaGpuMemory } from "../../platform-core/src/index.js";
+
 export interface LocalProviderOptions {
   pythonPath: string;
   workerPath?: string;
   vadProfile?: "conservative" | "balanced" | "strict";
-  cohereModel?: string;
-  qwenModel?: string;
+  /** Model identifiers stay generic: the engine must not be renamed when a model is replaced. */
+  transcriptionModel?: string;
+  alignmentModel?: string;
   chunkTargetSeconds?: number;
   chunkMaximumSeconds?: number;
-  minimumFreeVramMiB?: number;
+  /** Free accelerator memory the engine needs before starting. Tuned per model, not a constant. */
+  minimumFreeMemoryMiB?: number;
+  /** Deterministic override used by tests and by hosts that already detected the device. */
+  computeCapabilities?: ComputeCapabilities | null;
 }
 
 interface WorkerEnvelope {
@@ -30,41 +42,11 @@ interface WorkerEnvelope {
   error?: string;
 }
 
-export interface LocalGpuMemory {
-  name: string;
-  totalMiB: number;
-  usedMiB: number;
-  freeMiB: number;
-}
-
-export const DESKTOP_LOCAL_MINIMUM_FREE_VRAM_MIB = 4_800;
-
-export function parseNvidiaGpuMemory(output: string): LocalGpuMemory | null {
-  for (const line of output.split(/\r?\n/u)) {
-    const fields = line.split(",").map((value) => value.trim());
-    if (fields.length < 4) continue;
-    const totalMiB = Number(fields.at(-3));
-    const usedMiB = Number(fields.at(-2));
-    const freeMiB = Number(fields.at(-1));
-    if (![totalMiB, usedMiB, freeMiB].every(Number.isFinite)) continue;
-    return {
-      name: fields.slice(0, -3).join(","),
-      totalMiB,
-      usedMiB,
-      freeMiB
-    };
-  }
-  return null;
-}
-
-export async function inspectLocalGpuMemory(): Promise<LocalGpuMemory | null> {
-  const result = await runCommand("nvidia-smi", [
-    "--query-gpu=name,memory.total,memory.used,memory.free",
-    "--format=csv,noheader,nounits"
-  ]).catch(() => null);
-  if (!result || result.exitCode !== 0) return null;
-  return parseNvidiaGpuMemory(result.stdout);
-}
+/**
+ * Free accelerator memory the current transcription model needs before a job may start.
+ * This figure belongs to the model in use, so it moves with `TRANSCRIPTION_MODEL_CATALOG`.
+ */
+export const LOCAL_ENGINE_MINIMUM_FREE_MEMORY_MIB = 4_800;
 
 export function localWorkerExitMessage(exitCode: number, stderr = ""): string {
   const unsignedCode = exitCode >>> 0;
@@ -80,13 +62,6 @@ export function localWorkerExitMessage(exitCode: number, stderr = ""): string {
   return `El worker local terminó con código ${exitCode} (${hexadecimalCode})${detail ? `: ${detail}` : "."}`;
 }
 
-async function sampleVram(): Promise<number | null> {
-  const result = await runCommand("nvidia-smi", ["--query-compute-apps=used_memory", "--format=csv,noheader,nounits"]).catch(() => null);
-  if (!result || result.exitCode !== 0) return null;
-  const values = result.stdout.split(/\r?\n/).map(Number).filter(Number.isFinite);
-  return values.length > 0 ? Math.max(...values) : 0;
-}
-
 export class LocalAsrProvider implements TranscriptionProvider {
   readonly id = "local" as const;
   readonly #options: LocalProviderOptions;
@@ -97,15 +72,18 @@ export class LocalAsrProvider implements TranscriptionProvider {
   }
 
   async transcribe(request: TranscriptionRequest): Promise<TranscriptionResult> {
-    const minimumFreeVramMiB = this.#options.minimumFreeVramMiB ?? 0;
-    if (minimumFreeVramMiB > 0) {
-      const gpu = await inspectLocalGpuMemory();
-      if (gpu && gpu.freeMiB < minimumFreeVramMiB) {
-        const missingMiB = Math.ceil(minimumFreeVramMiB - gpu.freeMiB);
+    const capabilities = this.#options.computeCapabilities === undefined
+      ? await detectComputeCapabilities()
+      : this.#options.computeCapabilities;
+    const minimumFreeMemoryMiB = this.#options.minimumFreeMemoryMiB ?? 0;
+    if (capabilities && minimumFreeMemoryMiB > 0) {
+      const verdict = meetsFreeMemoryRequirement(capabilities, minimumFreeMemoryMiB);
+      if (!verdict.ok) {
+        const freeMiB = Math.round(capabilities.memory.freeMiB ?? 0);
         throw new Error(
-          `No hay suficiente VRAM libre para iniciar Cohere. `
-          + `${gpu.name} tiene ${Math.round(gpu.freeMiB)} MiB libres y el motor necesita al menos `
-          + `${minimumFreeVramMiB} MiB (faltan aproximadamente ${missingMiB} MiB). `
+          "No hay suficiente memoria libre en el acelerador para iniciar el motor local. "
+          + `${capabilities.deviceName} tiene ${freeMiB} MiB libres y el motor necesita al menos `
+          + `${minimumFreeMemoryMiB} MiB (faltan aproximadamente ${verdict.missingMiB} MiB). `
           + "Cierra DaVinci Resolve u otras aplicaciones que usen la GPU y vuelve a iniciar la transcripción; "
           + "el trabajo seguirá guardado en la cola."
         );
@@ -121,7 +99,7 @@ export class LocalAsrProvider implements TranscriptionProvider {
         PYTHONUNBUFFERED: "1",
         PYTHONIOENCODING: "utf-8",
         PYTHONUTF8: "1",
-        HF_HOME: process.env.HF_HOME ?? resolve("workers/local-asr/.cache/huggingface")
+        HF_HOME: process.env.HF_HOME ?? huggingFaceCacheDirectory()
       }
     });
     let stderr = "";
@@ -130,10 +108,15 @@ export class LocalAsrProvider implements TranscriptionProvider {
     let workerError: string | null = null;
     let peakObserved = 0;
     let sampling = false;
+    // Only backends that expose a comparable metric are sampled; elsewhere the worker's own
+    // figure is the single source of truth.
+    const samplingBackend = capabilities?.backend ?? "cpu";
     const timer = setInterval(() => {
       if (sampling) return;
       sampling = true;
-      void sampleVram().then((value) => { if (value !== null) peakObserved = Math.max(peakObserved, value); }).finally(() => { sampling = false; });
+      void sampleAcceleratorMemoryMiB(samplingBackend)
+        .then((value) => { if (value !== null) peakObserved = Math.max(peakObserved, value); })
+        .finally(() => { sampling = false; });
     }, 250);
 
     const abort = () => child.kill();
@@ -174,8 +157,9 @@ export class LocalAsrProvider implements TranscriptionProvider {
       output_dir: resolve(request.artifactDirectory),
       locale: request.locale,
       vad_profile: this.#options.vadProfile ?? "conservative",
-      cohere_model: this.#options.cohereModel ?? TRANSCRIPTION_MODEL_CATALOG.local.transcription,
-      qwen_model: this.#options.qwenModel ?? TRANSCRIPTION_MODEL_CATALOG.local.alignment,
+      compute_backend: capabilities?.backend ?? "cpu",
+      transcription_model: this.#options.transcriptionModel ?? TRANSCRIPTION_MODEL_CATALOG.local.transcription,
+      alignment_model: this.#options.alignmentModel ?? TRANSCRIPTION_MODEL_CATALOG.local.alignment,
       chunk_target_seconds: this.#options.chunkTargetSeconds ?? 90,
       chunk_maximum_seconds: this.#options.chunkMaximumSeconds ?? 120
     })}\n`);

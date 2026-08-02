@@ -6,8 +6,8 @@
 
 ```text
 pnpm check         PASS
-pnpm test          PASS — 90/90 TypeScript
-pnpm test:python   PASS — 16/16 Python
+pnpm test          PASS — 99/99 TypeScript
+pnpm test:python   PASS — 27/27 Python
 pnpm build         PASS
 ```
 
@@ -19,6 +19,7 @@ Estas pruebas no equivalen a ejecutar Cohere/Qwen/Hy-MT2 completos ni a consumir
 
 | Archivo | Cobertura principal | Tipo de evidencia |
 | --- | --- | --- |
+| `platform-core.test.ts` | selección `cuda/mps/cpu`, memoria unificada, umbral de memoria y rutas por plataforma | Unitaria pura, sin hardware |
 | `azure-provider.test.ts` | normalización, API, clave/token, SAS, reanudación y limpieza | Integración simulada; no Azure real |
 | `benchmark.test.ts` | WER, palabras fuera de VAD, comparación y gate | Unitaria/integración de archivos |
 | `cli-arguments.test.ts` | argumentos Windows/pnpm | Unitaria |
@@ -42,9 +43,17 @@ Estas pruebas no equivalen a ejecutar Cohere/Qwen/Hy-MT2 completos ni a consumir
 | `translation-core.test.ts` | idiomas y recomposición larga | Unitaria |
 | `translation-provider.test.ts` | perfil/VRAM, JSONL y fallback 7B→1.8B | Worker falso; no modelo real |
 
-Los 90 tests incluyen casos generados/parametrizados; por eso contar sólo llamadas literales `test()` produce un número menor.
+Los 99 tests incluyen casos generados/parametrizados; por eso contar sólo llamadas literales `test()` produce un número menor.
 
 ## Cobertura Python
+
+### Dispositivos compartidos — 11 pruebas
+
+- backends disponibles y preferencia cuda > mps > cpu;
+- una petición de backend no disponible cae al mejor disponible y **siempre** se reporta;
+- cadenas de dispositivo aceptadas por torch;
+- pico de memoria sólo para CUDA; la memoria unificada devuelve 0 en vez de una cifra comparable por error;
+- liberación con la API de cada backend, sin fallar en CPU.
 
 ### Worker ASR — 9 pruebas
 

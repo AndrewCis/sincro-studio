@@ -11,14 +11,24 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-from checkpoints import recovered_translations, source_digest
-from hy_mt2 import (
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from checkpoints import recovered_translations, source_digest  # noqa: E402
+from hy_mt2 import (  # noqa: E402
     build_plain_prompt,
     build_structured_prompt,
     clean_plain_translation,
     context_block_end,
     parse_structured_translations,
     subtitle_context,
+)
+from shared.devices import (  # noqa: E402
+    available_backends,
+    backend_notice,
+    device_string,
+    peak_memory_mib,
+    release_memory,
+    select_backend,
 )
 
 PROTOCOL_OUT = sys.stdout
@@ -245,11 +255,15 @@ def translate(request: dict[str, Any]) -> dict[str, Any]:
     progress("loading", None, f"Preparando {model_id}")
     import torch
 
-    device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
-    dtype = torch.float16 if device.type == "cuda" else torch.float32
-    if device.type == "cuda":
-        torch.cuda.empty_cache()
-        torch.cuda.reset_peak_memory_stats()
+    requested_backend = request.get("compute_backend")
+    backend = select_backend(requested_backend, available_backends(torch))
+    notice = backend_notice(requested_backend, backend)
+    if notice:
+        progress("loading", None, notice)
+    device = torch.device(device_string(backend))
+    # Half precision is only assumed where it is known to help; CPU stays on float32.
+    dtype = torch.float32 if backend == "cpu" else torch.float16
+    release_memory(torch, backend)
 
     try:
         if backend == "m2m100":
@@ -338,15 +352,10 @@ def translate(request: dict[str, Any]) -> dict[str, Any]:
             ) from error
         raise
 
-    if device.type == "cuda":
-        torch.cuda.synchronize()
-        peak_vram = float(torch.cuda.max_memory_reserved()) / (1024 * 1024)
-    else:
-        peak_vram = 0.0
+    peak_vram = peak_memory_mib(torch, backend)
     del model, tokenizer
     gc.collect()
-    if device.type == "cuda":
-        torch.cuda.empty_cache()
+    release_memory(torch, backend)
     return {
         "translations": translations,
         "elapsedMs": (time.perf_counter() - started) * 1000,

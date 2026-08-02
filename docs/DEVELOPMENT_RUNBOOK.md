@@ -88,7 +88,7 @@ pnpm test:python
 pnpm build
 ```
 
-En la verificación del 1 de agosto de 2026 pasaron **90 tests TypeScript y 16 Python**. Los conteos de `docs/PHASE_0.md` son históricos. La salida del comando actual es siempre la autoridad.
+En la verificación del 1 de agosto de 2026 pasaron **99 tests TypeScript y 27 Python**. Los conteos de `docs/PHASE_0.md` son históricos. La salida del comando actual es siempre la autoridad.
 
 Qué valida cada comando:
 
@@ -325,7 +325,7 @@ Es el límite conocido de las APIs de Resolve/Premiere. El plugin importa al Med
 
 ## 13. Checklist de release futuro
 
-- [ ] Git limpio, commit/tag y versión coherentes.
+- [x] Git limpio, commit/tag y versión coherentes. Línea base `baseline-0.0.1`.
 - [ ] CI verde y suite GPU/release con evidencia.
 - [ ] Dependencias fijadas y SBOM/licencias revisadas.
 - [ ] Instalador y binarios firmados.

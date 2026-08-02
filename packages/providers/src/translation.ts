@@ -1,6 +1,12 @@
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
-import { runCommand } from "../../media-core/src/index.js";
+import {
+  detectComputeCapabilities,
+  huggingFaceCacheDirectory,
+  sampleAcceleratorMemoryMiB,
+  type ComputeBackend,
+  type ComputeCapabilities
+} from "../../platform-core/src/index.js";
 import type {
   LocalTranslationProfile,
   TranslationLanguage
@@ -166,31 +172,21 @@ export function resolveLocalTranslationRuntime(
         model: HY_MT2_FAST_MODEL,
         quantization: "none",
         profile,
-        selectionReason: gpuMemory ? "automatic_low_vram" : "automatic_no_cuda"
+        selectionReason: gpuMemory ? "automatic_low_memory" : "automatic_no_accelerator"
       };
 }
 
-async function sampleVram(): Promise<number | null> {
-  const result = await runCommand("nvidia-smi", [
-    "--query-compute-apps=used_memory",
-    "--format=csv,noheader,nounits"
-  ]).catch(() => null);
-  if (!result || result.exitCode !== 0) return null;
-  const values = result.stdout.split(/\r?\n/u).map(Number).filter(Number.isFinite);
-  return values.length > 0 ? Math.max(...values) : 0;
-}
-
-async function probeGpuMemory(): Promise<GpuMemoryInfo | null> {
-  const result = await runCommand("nvidia-smi", [
-    "--query-gpu=memory.total,memory.free",
-    "--format=csv,noheader,nounits"
-  ]).catch(() => null);
-  if (!result || result.exitCode !== 0) return null;
-  const first = result.stdout.split(/\r?\n/u).find((line) => line.trim());
-  if (!first) return null;
-  const [total, free] = first.split(",").map((value) => Number(value.trim()));
-  if (!Number.isFinite(total) || !Number.isFinite(free)) return null;
-  return { totalMiB: total!, freeMiB: free! };
+/**
+ * Model selection needs both figures. A backend that cannot report them yields null, which the
+ * selector reads as "no measured headroom" and answers with the smaller model.
+ */
+export function translationMemoryFromCapabilities(
+  capabilities: ComputeCapabilities | null
+): GpuMemoryInfo | null {
+  if (!capabilities) return null;
+  const { totalMiB, freeMiB } = capabilities.memory;
+  if (totalMiB === null || freeMiB === null) return null;
+  return { totalMiB, freeMiB };
 }
 
 export class LocalTranslationProvider {
@@ -204,7 +200,8 @@ export class LocalTranslationProvider {
   async #runWorker(
     request: LocalTranslationRequest,
     runtime: LocalTranslationRuntime,
-    fallbackReason: string | null
+    fallbackReason: string | null,
+    backend: ComputeBackend
   ): Promise<LocalTranslationResult> {
     const workerPath = resolve(this.#options.workerPath ?? "workers/translator/worker.py");
     const started = performance.now();
@@ -216,7 +213,7 @@ export class LocalTranslationProvider {
         PYTHONUNBUFFERED: "1",
         PYTHONIOENCODING: "utf-8",
         PYTHONUTF8: "1",
-        HF_HOME: process.env.HF_HOME ?? resolve("workers/local-asr/.cache/huggingface")
+        HF_HOME: process.env.HF_HOME ?? huggingFaceCacheDirectory()
       }
     });
     let stderr = "";
@@ -228,7 +225,7 @@ export class LocalTranslationProvider {
     const timer = setInterval(() => {
       if (sampling) return;
       sampling = true;
-      void sampleVram()
+      void sampleAcceleratorMemoryMiB(backend)
         .then((value) => { if (value !== null) peakObserved = Math.max(peakObserved, value); })
         .finally(() => { sampling = false; });
     }, 250);
@@ -275,6 +272,7 @@ export class LocalTranslationProvider {
       output_dir: resolve(request.artifactDirectory),
       model: runtime.model,
       backend: runtime.backend,
+      compute_backend: backend,
       quantization: runtime.quantization,
       profile: runtime.profile,
       batch_size: this.#options.batchSize ?? 4,
@@ -309,8 +307,10 @@ export class LocalTranslationProvider {
 
   async translate(request: LocalTranslationRequest): Promise<LocalTranslationResult> {
     const profile = request.profile ?? "auto";
+    const capabilities = this.#options.gpuMemory === undefined ? await detectComputeCapabilities() : null;
+    const backend: ComputeBackend = capabilities?.backend ?? "cpu";
     const gpuMemory = this.#options.gpuMemory === undefined
-      ? await probeGpuMemory()
+      ? translationMemoryFromCapabilities(capabilities)
       : this.#options.gpuMemory;
     const runtime = resolveLocalTranslationRuntime(
       profile,
@@ -334,9 +334,14 @@ export class LocalTranslationProvider {
     }
 
     try {
-      return await this.#runWorker(request, runtime, runtime.selectionReason === "unsupported_language"
-        ? "Hy-MT2 no admite este par de idiomas; se utilizó M2M100."
-        : null);
+      return await this.#runWorker(
+        request,
+        runtime,
+        runtime.selectionReason === "unsupported_language"
+          ? "Hy-MT2 no admite este par de idiomas; se utilizó M2M100."
+          : null,
+        backend
+      );
     } catch (error) {
       if (
         profile !== "auto"
@@ -362,7 +367,8 @@ export class LocalTranslationProvider {
       return this.#runWorker(
         request,
         fallbackRuntime,
-        "Hy-MT2 7B no pudo cargarse de forma segura; se utilizó Hy-MT2 1.8B."
+        "Hy-MT2 7B no pudo cargarse de forma segura; se utilizó Hy-MT2 1.8B.",
+        backend
       );
     }
   }

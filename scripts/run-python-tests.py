@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main() -> int:
-    for relative in ("workers/local-asr/tests", "workers/translator/tests"):
+    for relative in ("workers/shared/tests", "workers/local-asr/tests", "workers/translator/tests"):
         completed = subprocess.run(
             [sys.executable, "-m", "unittest", "discover", "-s", str(ROOT / relative), "-v"],
             cwd=ROOT,

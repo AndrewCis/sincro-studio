@@ -18,11 +18,11 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 
 | Elemento | Estado | Observación |
 | --- | --- | --- |
-| Repositorio Git inicializado | 🧪 | Existe `.git`, pero no hay commits; todo aparece sin seguimiento. |
+| Repositorio Git inicializado | ✅ | Línea base `baseline-0.0.1` creada el 1 de agosto de 2026 con la suite en verde. |
 | Lockfile y versiones Node | ✅ | pnpm lock, Node >=22, pnpm 10.12.4. |
 | TypeScript estricto | ✅ | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`. |
-| Pruebas TypeScript | ✅ | 90 tests pasaron el 1 de agosto de 2026. |
-| Pruebas Python | ✅ | 16 tests pasaron el 1 de agosto de 2026. |
+| Pruebas TypeScript | ✅ | 99 tests pasaron el 1 de agosto de 2026. |
+| Pruebas Python | ✅ | 27 tests pasaron el 1 de agosto de 2026. |
 | Build Electron/React de desarrollo | ✅ | `pnpm build` y `pnpm desktop:start`. |
 | CI en GitHub/otro proveedor | ⬜ | No hay workflow. |
 | Lint/format automatizado | ⬜ | No hay ESLint/Prettier/Ruff configurados. |
@@ -243,14 +243,17 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | CSP/dependency audit/SBOM | ⬜ | Requerido antes de beta. |
 | Política y UI de limpieza de caché | ⬜ | Riesgo para archivos largos/modelos. |
 | Windows x64 | 🧪 | Desarrollo objetivo; falta instalador limpio. |
-| macOS Apple Silicon | ⬜ | **No existe código específico de macOS.** MAC-0 no está hecho y los workers ASR exigen `torch.cuda`. Es un carril planificado, no una versión parcial: portabilidad estructural ahora, spike temprano y motor MPS después de estabilizar contratos. Ver `MACOS_APPLE_SILICON_PLAN.md`. |
+| macOS Apple Silicon | 🧪 | **No hay versión de Mac todavía.** MAC-0 (portabilidad estructural) está completo y ningún contrato asume ya CUDA, pero nada se ha ejecutado en hardware Apple: MPS no está medido y no existe empaquetado arm64. Es un carril planificado, no una versión parcial: portabilidad estructural ahora, spike temprano y motor MPS después de estabilizar contratos. Ver `MACOS_APPLE_SILICON_PLAN.md`. |
 | Intel Mac/Linux | ➖ | No son objetivos del primer port. |
 
 ## 3. Backlog priorizado
 
 ### P0 — Necesario antes de una beta distribuible
 
-#### P0-00 — Base multiplataforma para Apple Silicon
+#### P0-00 — Base multiplataforma para Apple Silicon — ✅ completado el 1 de agosto de 2026
+
+**Entregado:** `packages/platform-core` con el contrato `ComputeCapabilities` y selección pura `cuda/mps/cpu`; `workers/shared/devices.py` compartido por ambos workers; `nvidia-smi` eliminado de proveedores, CLI y desktop; resolución única de Python, yt-dlp y caché de Hugging Face; nombres de modelo genéricos (`transcriptionModel`/`alignmentModel`) con umbral de memoria y tamaño de fragmento como parámetros del motor; capacidades expuestas por IPC para que la interfaz no ofrezca un motor incompatible; diagnóstico con backend real. Suite: 99 tests TypeScript y 27 Python.  
+**Pendiente asociado:** MAC-1 requiere hardware Apple Silicon; la ruta MPS no está medida.
 
 **Motivo:** esperar hasta terminar Windows obligaría a descubrir demasiado tarde supuestos de CUDA, `nvidia-smi`, rutas y empaquetado.  
 **Acciones:** completar MAC-0 del plan Apple Silicon: contrato de capacidades `cuda/mps/cpu`, resolución de runtimes por plataforma, métricas desacopladas de NVIDIA y tests de selección sin duplicar UI/pipeline. Aprovechar el mismo paso para dejar genérico el nombrado del modelo —`cohereModel`/`qwenModel` y las claves JSONL pasan a `transcriptionModel`/`alignmentModel`— y para que el umbral de VRAM y el tamaño de fragmento sean parámetros del motor y no constantes de Cohere. Es la mitad del trabajo de sustitución de modelo y aquí no cuesta extra (D-024).  

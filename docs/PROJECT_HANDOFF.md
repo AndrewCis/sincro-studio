@@ -21,6 +21,8 @@ Ambas rutas terminan en el mismo contrato normalizado y el mismo compositor dete
 
 Sincro Studio ya es una aplicación de desarrollo funcional, no sólo un prototipo visual. El núcleo, la cola, el editor, la traducción y gran parte de las integraciones existen. Sin embargo, aún **no es un producto instalable de forma autónoma** ni ha completado la validación del blueprint para un primer lanzamiento.
 
+**No existe todavía una versión de Mac.** MAC-0, la portabilidad estructural, está completa: hay un contrato `cuda/mps/cpu`, ningún componente consulta ya `nvidia-smi` fuera de `platform-core` y la interfaz no ofrece un motor incompatible. Pero nada se ha ejecutado en hardware Apple, MPS no está medido y no hay empaquetado arm64.
+
 macOS Apple Silicon se incorporó como carril temprano de portabilidad, no como una recreación posterior. El plan mantiene Windows como referencia actual, elimina desde ahora nuevos supuestos exclusivos de CUDA/Windows, realiza un spike temprano del shell/Azure/media en un Mac real y porta los modelos a MPS cuando los contratos estén estables. Ver `MACOS_APPLE_SILICON_PLAN.md`.
 
 La diferencia importante es:
@@ -100,9 +102,9 @@ Comportamiento:
 
 1. Silero ejecuta VAD conservador en CPU.
 2. Los intervalos de voz se agrupan y se materializan en fragmentos WAV.
-3. Cohere se carga en `cuda:0`, transcribe lote 1 y guarda cada fragmento.
-4. Se registra el pico de VRAM, se destruye Cohere y se vacía caché CUDA.
-5. Qwen se carga en `cuda:0`, alinea cada palabra y guarda cada fragmento.
+3. El modelo de transcripción se carga en el dispositivo resuelto (`cuda:0`, `mps` o error explícito en CPU), transcribe lote 1 y guarda cada fragmento.
+4. Se registra el pico de memoria, se destruye el modelo y se libera la caché del backend.
+5. El alineador se carga en el mismo dispositivo, alinea cada palabra y guarda cada fragmento.
 6. Qwen se destruye antes de cualquier traducción.
 7. La puntuación del texto de Cohere se transfiere a los tokens alineados sólo cuando los tokens léxicos coinciden; no se fuerza si hay discrepancias.
 
@@ -417,7 +419,7 @@ Existe un E2E que genera/inspecciona un MP4 de 61 minutos y extrae correctamente
 
 ### Automatización
 
-En la verificación del 1 de agosto de 2026 pasaron **90 pruebas TypeScript y 16 pruebas Python**. Cubren compositor, media, mux, cola, contratos, Azure simulado, local/translator JSONL, enlaces, estudio, diagnósticos y plugins. El conteo definitivo debe tomarse de la salida de `pnpm test` y `pnpm test:python`, no de documentos históricos.
+En la verificación del 1 de agosto de 2026 pasaron **99 pruebas TypeScript y 27 pruebas Python**. Cubren compositor, media, mux, cola, contratos, Azure simulado, local/translator JSONL, enlaces, estudio, diagnósticos y plugins. El conteo definitivo debe tomarse de la salida de `pnpm test` y `pnpm test:python`, no de documentos históricos.
 
 ## 6. Seguridad y privacidad
 
@@ -476,7 +478,7 @@ No cambiar estas ubicaciones sin migración y documentación. No borrar datos de
 
 ## 9. Bloqueadores para llamar al programa “beta distribuible”
 
-1. El repositorio no tiene commit base.
+1. ~~El repositorio no tiene commit base.~~ Resuelto: `baseline-0.0.1`, 1 de agosto de 2026.
 2. `Sincro Studio.exe` es sólo un lanzador dependiente del árbol de desarrollo.
 3. No hay instalador, firma, updater ni desinstalación.
 4. No se empaquetan Python, CUDA runtime apropiado, FFmpeg/ffprobe, yt-dlp ni dependencias/modelos.

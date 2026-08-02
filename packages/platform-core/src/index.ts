@@ -1,0 +1,202 @@
+/**
+ * Platform and compute capabilities shared by every runtime path.
+ *
+ * MAC-0 requires that nothing outside this package assumes CUDA, NVIDIA tooling or Windows
+ * path conventions. Detection is split in two layers on purpose:
+ *
+ *   - `ComputeProbe` holds raw observations of the host;
+ *   - `selectComputeCapabilities` is pure, so backend selection is testable without hardware.
+ */
+
+import { totalmem } from "node:os";
+import { join, resolve } from "node:path";
+import { runCommand } from "../../media-core/src/index.js";
+
+/** Compute backends the local engine can target. */
+export type ComputeBackend = "cuda" | "mps" | "cpu";
+
+/** Machine readable explanation of a backend choice. Safe for diagnostics. */
+export type ComputeSelectionReason =
+  | "cuda_device"
+  | "apple_metal"
+  | "apple_metal_unsupported"
+  | "no_accelerator";
+
+export interface NvidiaDevice {
+  name: string;
+  totalMiB: number;
+  usedMiB: number;
+  freeMiB: number;
+}
+
+export interface ComputeMemory {
+  /** Total memory addressable by the backend, or null when the platform does not report it. */
+  totalMiB: number | null;
+  /** Free memory, or null when the platform cannot report it reliably. */
+  freeMiB: number | null;
+}
+
+export interface ComputeCapabilities {
+  backend: ComputeBackend;
+  deviceName: string;
+  memory: ComputeMemory;
+  /** True when device memory and host RAM are the same pool, as on Apple Silicon. */
+  unifiedMemory: boolean;
+  reason: ComputeSelectionReason;
+}
+
+/** Raw host observations. Kept separate so selection stays pure. */
+export interface ComputeProbe {
+  platform: string;
+  arch: string;
+  cuda: NvidiaDevice | null;
+  /** Whether a Metal capable device is present. Apple Silicon always is. */
+  metalAvailable: boolean;
+  hostMemoryMiB: number | null;
+}
+
+const BYTES_PER_MIB = 1024 * 1024;
+
+/** Parses one line of `nvidia-smi --query-gpu=name,memory.total,memory.used,memory.free`. */
+export function parseNvidiaGpuMemory(output: string): NvidiaDevice | null {
+  for (const line of output.split(/\r?\n/u)) {
+    const fields = line.split(",").map((value) => value.trim());
+    if (fields.length < 4) continue;
+    const totalMiB = Number(fields.at(-3));
+    const usedMiB = Number(fields.at(-2));
+    const freeMiB = Number(fields.at(-1));
+    if (![totalMiB, usedMiB, freeMiB].every(Number.isFinite)) continue;
+    return { name: fields.slice(0, -3).join(","), totalMiB, usedMiB, freeMiB };
+  }
+  return null;
+}
+
+/** Parses `nvidia-smi --query-compute-apps=used_memory` into the largest observed allocation. */
+export function parseNvidiaComputeAppsMiB(output: string): number | null {
+  const values = output.split(/\r?\n/u).map(Number).filter(Number.isFinite);
+  return values.length > 0 ? Math.max(...values) : 0;
+}
+
+/**
+ * Chooses a backend from raw observations.
+ *
+ * Apple Silicon reports `mps` because every arm64 Mac has Metal. Whether PyTorch's MPS backend
+ * covers the operations a given model needs is a separate question answered by the worker, not here.
+ * Intel Macs fall back to CPU: they are outside the first port.
+ */
+export function selectComputeCapabilities(probe: ComputeProbe): ComputeCapabilities {
+  if (probe.platform !== "darwin" && probe.cuda) {
+    return {
+      backend: "cuda",
+      deviceName: probe.cuda.name,
+      memory: { totalMiB: probe.cuda.totalMiB, freeMiB: probe.cuda.freeMiB },
+      unifiedMemory: false,
+      reason: "cuda_device"
+    };
+  }
+  if (probe.platform === "darwin") {
+    const appleSilicon = probe.arch === "arm64" && probe.metalAvailable;
+    return {
+      backend: appleSilicon ? "mps" : "cpu",
+      deviceName: appleSilicon ? "Apple Silicon GPU" : "CPU",
+      // Unified memory has no meaningful "free VRAM"; total is the host pool.
+      memory: { totalMiB: appleSilicon ? probe.hostMemoryMiB : null, freeMiB: null },
+      unifiedMemory: appleSilicon,
+      reason: appleSilicon ? "apple_metal" : "apple_metal_unsupported"
+    };
+  }
+  return {
+    backend: "cpu",
+    deviceName: "CPU",
+    memory: { totalMiB: null, freeMiB: null },
+    unifiedMemory: false,
+    reason: "no_accelerator"
+  };
+}
+
+export interface FreeMemoryVerdict {
+  /** False only when the platform reported enough information to prove the requirement fails. */
+  ok: boolean;
+  /** False when free memory is unknown, so the caller must not present the result as a guarantee. */
+  verified: boolean;
+  missingMiB: number;
+}
+
+/**
+ * Decides whether a job may start. A platform that cannot report free memory never blocks the
+ * job: refusing to run because a number is missing would make the engine unusable on Apple Silicon.
+ */
+export function meetsFreeMemoryRequirement(
+  capabilities: ComputeCapabilities,
+  requiredFreeMiB: number
+): FreeMemoryVerdict {
+  if (requiredFreeMiB <= 0) return { ok: true, verified: true, missingMiB: 0 };
+  const free = capabilities.memory.freeMiB;
+  if (free === null) return { ok: true, verified: false, missingMiB: 0 };
+  const missingMiB = Math.max(0, Math.ceil(requiredFreeMiB - free));
+  return { ok: missingMiB === 0, verified: true, missingMiB };
+}
+
+/** Repository root as resolved by Electron, the CLI or the current working directory. */
+export function repositoryRoot(): string {
+  return resolve(process.env.SINCRO_REPO_ROOT ?? process.cwd());
+}
+
+/** Interpreter path inside the bundled virtual environment for a given platform. */
+export function virtualEnvironmentPython(root: string, platform: string = process.platform): string {
+  return platform === "win32"
+    ? join(root, ".venv", "Scripts", "python.exe")
+    : join(root, ".venv", "bin", "python");
+}
+
+/** Single resolution order for the Python worker: explicit override, then the bundled environment. */
+export function resolvePythonExecutable(root: string = repositoryRoot()): string {
+  return process.env.SINCRO_PYTHON ?? virtualEnvironmentPython(root);
+}
+
+/** Executable name used when yt-dlp is not reachable through Python. */
+export function ytDlpFallbackExecutable(platform: string = process.platform): string {
+  return platform === "win32" ? "yt-dlp.exe" : "yt-dlp";
+}
+
+/** Shared Hugging Face cache. Kept in one place so both workers agree on the location. */
+export function huggingFaceCacheDirectory(root: string = repositoryRoot()): string {
+  return join(root, "workers", "local-asr", ".cache", "huggingface");
+}
+
+async function probeNvidiaDevice(): Promise<NvidiaDevice | null> {
+  const result = await runCommand("nvidia-smi", [
+    "--query-gpu=name,memory.total,memory.used,memory.free",
+    "--format=csv,noheader,nounits"
+  ]).catch(() => null);
+  if (!result || result.exitCode !== 0) return null;
+  return parseNvidiaGpuMemory(result.stdout);
+}
+
+/**
+ * Samples memory currently held by compute processes. Returns null when the platform offers no
+ * comparable metric, which is the case on unified memory; callers must treat null as "unknown",
+ * never as zero.
+ */
+export async function sampleAcceleratorMemoryMiB(backend: ComputeBackend): Promise<number | null> {
+  if (backend !== "cuda") return null;
+  const result = await runCommand("nvidia-smi", [
+    "--query-compute-apps=used_memory",
+    "--format=csv,noheader,nounits"
+  ]).catch(() => null);
+  if (!result || result.exitCode !== 0) return null;
+  return parseNvidiaComputeAppsMiB(result.stdout);
+}
+
+/** Observes the host and returns the resulting capabilities. */
+export async function detectComputeCapabilities(): Promise<ComputeCapabilities> {
+  const platform = process.platform;
+  const cuda = platform === "darwin" ? null : await probeNvidiaDevice();
+  return selectComputeCapabilities({
+    platform,
+    arch: process.arch,
+    cuda,
+    metalAvailable: platform === "darwin" && process.arch === "arm64",
+    hostMemoryMiB: Math.round(totalmem() / BYTES_PER_MIB)
+  });
+}

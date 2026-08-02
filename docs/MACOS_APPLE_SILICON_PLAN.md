@@ -35,10 +35,10 @@ El objetivo es **un solo repositorio y una sola aplicación con backends de cóm
 | Grabación | Parcial | Entitlement y descripción de uso del micrófono; prueba de formatos MediaRecorder. |
 | Azure por clave/Entra | Portabilidad media-alta | Validar `safeStorage`/Keychain, device-code flow y apertura externa. |
 | Silero VAD | Portabilidad alta | Ejecutar en CPU o MPS y medir. |
-| Cohere Transcribe | No portable actualmente | El worker exige `torch.cuda` y `cuda:0`; adaptar backend y validar operaciones/modelo en MPS. |
-| Qwen Forced Aligner | No portable actualmente | El worker exige CUDA; adaptar carga/tensores y validar el procesador/alineador en MPS. |
+| Cohere Transcribe | Estructura lista, modelo sin validar | El worker ya resuelve el dispositivo; falta validar operaciones y calidad del modelo en MPS. |
+| Qwen Forced Aligner | Estructura lista, modelo sin validar | Igual que el anterior: carga y tensores siguen el backend resuelto, pero el alineador no se ha ejecutado en MPS. |
 | Hy-MT2/M2M100 | Parcial | Hoy cae a CPU sin NVIDIA; diseñar MPS. La ruta int4 usa bitsandbytes/CUDA y no debe asumirse compatible. |
-| Métricas de memoria | No portable actualmente | Reemplazar `nvidia-smi` por una interfaz de dispositivos; usar métricas MPS/memoria unificada apropiadas. |
+| Métricas de memoria | Portado | `nvidia-smi` vive sólo en `platform-core`; la memoria unificada se declara como tal y no finge una cifra de VRAM libre. |
 | Resolve/Premiere | Parcial | Instaladores/rutas macOS y pruebas dentro de los hosts arm64. |
 | Lanzador `.exe` | No aplica | Sustituir por `.app` y DMG/ZIP firmado. |
 
@@ -79,7 +79,7 @@ Acciones:
 - Mantener checkpoints y resultados independientes del backend de hardware cuando sea seguro; incluir backend/modelo en las identidades que sí afecten compatibilidad.
 - Dejar genérico el nombrado del modelo local y convertir el umbral de VRAM y el tamaño de fragmento en parámetros del motor. Hoy son constantes ajustadas a Cohere. Aquí no cuesta extra y adelanta la mitad de una eventual sustitución de modelo (D-024).
 
-**Puerta:** TypeScript/Python siguen pasando en Windows, existen tests puros para la selección `cuda/mps/cpu` y ningún nombre de modelo concreto aparece fuera del worker y su catálogo.
+**Puerta:** ✅ **cerrada el 1 de agosto de 2026.** TypeScript y Python siguen pasando en Windows (99 y 27 tests), existen tests puros para la selección `cuda/mps/cpu` sin hardware y ningún nombre de modelo concreto aparece fuera del worker y su catálogo. `packages/platform-core` y `workers/shared/devices.py` concentran dispositivo, memoria y runtimes.
 
 ### MAC-1 — Spike en un Mac Apple Silicon real
 

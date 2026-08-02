@@ -59,6 +59,7 @@ apps/
     styles.css                     temas y layout
 
 packages/
+  platform-core/                   backend cuda/mps/cpu, memoria y resolución de runtimes
   media-core/                      ffprobe, pista/canal, PCM, mux sin recodificar
   job-core/                        bloques y checkpoints completos
   provider-contracts/              resultado normalizado y restauración de puntuación
@@ -69,7 +70,8 @@ packages/
   design-system/                   tokens reutilizables
 
 workers/
-  local-asr/                       Python: VAD, Cohere, Qwen y checkpoints por fragmento
+  shared/devices.py                selección de backend, memoria y liberación por dispositivo
+  local-asr/                       Python: VAD, transcripción, alineación y checkpoints
   translator/                      Python: Hy-MT2/M2M100, contexto y checkpoints
 
 plugins/
@@ -129,6 +131,33 @@ sandbox          = true
 Cada worker recibe una solicitud JSON Lines por stdin y devuelve progreso/resultado/error por stdout. stderr se reserva para diagnóstico. No abre un puerto de red.
 
 El worker ASR atiende una solicitud por proceso. Esto ayuda a liberar memoria al terminar incluso si una biblioteca retiene referencias internas.
+
+## 3.1 Capacidades de cómputo
+
+`packages/platform-core` es el único lugar que puede observar el hardware. Nada fuera de él consulta `nvidia-smi` ni presupone CUDA.
+
+La detección está partida en dos capas a propósito:
+
+- `ComputeProbe` guarda observaciones crudas del equipo: plataforma, arquitectura, dispositivo NVIDIA si lo hay, presencia de Metal y memoria del host.
+- `selectComputeCapabilities` es pura, así que la elección `cuda | mps | cpu` se prueba sin hardware.
+
+```text
+ComputeCapabilities
+  backend         cuda | mps | cpu
+  deviceName      nombre legible del dispositivo
+  memory          totalMiB y freeMiB, ambos anulables
+  unifiedMemory   true en Apple Silicon
+  reason          motivo legible por máquina, apto para diagnóstico
+```
+
+Reglas que no deben romperse:
+
+- **La memoria libre desconocida no bloquea un trabajo.** `meetsFreeMemoryRequirement` devuelve `verified: false` en vez de inventar una cifra. Negarse a arrancar porque falta un número dejaría el motor inutilizable en memoria unificada.
+- **La memoria unificada no reporta “VRAM libre”.** Un número ahí se compararía por error contra medidas de CUDA.
+- **CPU nunca se ofrece como motor local.** Convertiría minutos en horas sin avisar; la interfaz deshabilita la tarjeta y el worker falla con un mensaje explícito.
+- **Una degradación de backend siempre se reporta.** `backend_notice` en `workers/shared/devices.py` acompaña al resultado cuando el backend resuelto no es el pedido.
+
+El equivalente en Python vive en `workers/shared/devices.py` y lo comparten los dos workers. La resolución de Python, yt-dlp y la caché de Hugging Face también está centralizada en `platform-core`, para que ninguna ruta nueva vuelva a asumir `Scripts\python.exe`.
 
 ## 4. Contrato de trabajo
 

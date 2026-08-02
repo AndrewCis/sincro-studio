@@ -5,6 +5,10 @@ import { rmSync } from "node:fs";
 import { access, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { isIP } from "node:net";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import {
+  resolvePythonExecutable,
+  ytDlpFallbackExecutable
+} from "../../../packages/platform-core/src/index.js";
 import type { DesktopMediaInspection, RemoteMediaProgress } from "./contracts.js";
 import { inspectForDesktop } from "./local-job.js";
 
@@ -115,10 +119,9 @@ async function resolveYtDlpCommand(repositoryRoot: string): Promise<ResolvedComm
   const explicit = process.env.SINCRO_YTDLP;
   if (explicit) return { executable: explicit, prefix: [] };
 
-  const python = process.env.SINCRO_PYTHON
-    ?? join(repositoryRoot, ".venv", process.platform === "win32" ? "Scripts\\python.exe" : "bin/python");
+  const python = resolvePythonExecutable(repositoryRoot);
   if (await commandExists(python)) return { executable: python, prefix: ["-m", "yt_dlp"] };
-  return { executable: process.platform === "win32" ? "yt-dlp.exe" : "yt-dlp", prefix: [] };
+  return { executable: ytDlpFallbackExecutable(), prefix: [] };
 }
 
 async function findDownloadedMedia(directory: string): Promise<string> {

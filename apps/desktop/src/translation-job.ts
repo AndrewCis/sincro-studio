@@ -1,5 +1,10 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import {
+  huggingFaceCacheDirectory,
+  repositoryRoot,
+  resolvePythonExecutable
+} from "../../../packages/platform-core/src/index.js";
 import { LocalTranslationProvider, type TranslationProgress } from "../../../packages/providers/src/index.js";
 import type { CompositionResult, SubtitleConfig } from "../../../packages/subtitle-core/src/index.js";
 import {
@@ -48,10 +53,9 @@ export async function runDesktopTranslation(
   const srtPath = options.outputFormat === "text" && !options.forceSrt ? null : join(options.outputDirectory, `${baseName}.srt`);
   const textPath = options.outputFormat === "srt" ? null : join(options.outputDirectory, `${baseName}.txt`);
 
-  const repoRoot = resolve(process.env.SINCRO_REPO_ROOT ?? process.cwd());
-  const pythonPath = process.env.SINCRO_PYTHON
-    ?? join(repoRoot, ".venv", process.platform === "win32" ? "Scripts\\python.exe" : "bin/python");
-  process.env.HF_HOME ??= join(repoRoot, "workers", "local-asr", ".cache", "huggingface");
+  const repoRoot = repositoryRoot();
+  const pythonPath = resolvePythonExecutable(repoRoot);
+  process.env.HF_HOME ??= huggingFaceCacheDirectory(repoRoot);
   const provider = new LocalTranslationProvider({ pythonPath });
   const artifactDirectory = join(options.workDirectory, "translation", baseName);
   await Promise.all([

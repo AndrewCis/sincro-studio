@@ -4,10 +4,12 @@ import { basename, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } from "electron";
 import { resolveMediaBinary, runCommand, sanitizeBaseName } from "../../../packages/media-core/src/index.js";
+import { detectComputeCapabilities } from "../../../packages/platform-core/src/index.js";
 import { runAzureDesktopJob } from "./azure-job.js";
 import { AzureRuntime } from "./azure-runtime.js";
 import type {
   AzureSettingsInput,
+  DesktopComputeCapabilities,
   DesktopJobProgress,
   DesktopJobResult,
   DesktopStudioOpenRequest,
@@ -445,6 +447,16 @@ function registerIpc(): void {
     target.setFullScreen(value);
     return value;
   });
+  ipcMain.handle("compute:capabilities", async (): Promise<DesktopComputeCapabilities> => {
+    const capabilities = await detectComputeCapabilities();
+    return {
+      backend: capabilities.backend,
+      deviceName: capabilities.deviceName,
+      unifiedMemory: capabilities.unifiedMemory,
+      // CPU is never offered as the local engine: it would turn minutes into hours silently.
+      localEngineSupported: capabilities.backend !== "cpu"
+    };
+  });
   ipcMain.handle("diagnostics:export", async (event, value: unknown) => {
     const request = validateDiagnosticRequest(value);
     const target = BrowserWindow.fromWebContents(event.sender);
@@ -457,7 +469,13 @@ function registerIpc(): void {
       ? await dialog.showSaveDialog(target, options)
       : await dialog.showSaveDialog(options);
     if (selection.canceled || !selection.filePath) return null;
-    const report = createDiagnosticReport(request, app.getVersion());
+    const capabilities = await detectComputeCapabilities().catch(() => null);
+    const report = createDiagnosticReport(
+      request,
+      app.getVersion(),
+      process.versions,
+      capabilities === null ? null : { ...capabilities, memory: { ...capabilities.memory } }
+    );
     await writeFile(selection.filePath, `${JSON.stringify(report, null, 2)}\n`, { encoding: "utf8", flag: "w" });
     approvedOutputs.add(resolve(selection.filePath));
     return { path: selection.filePath };

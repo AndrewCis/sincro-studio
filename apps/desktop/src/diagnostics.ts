@@ -74,10 +74,12 @@ export function validateDiagnosticRequest(value: unknown): DesktopDiagnosticRequ
 export function createDiagnosticReport(
   request: DesktopDiagnosticRequest,
   appVersion: string,
-  runtimeVersions: Readonly<Record<string, string | undefined>> = process.versions
+  runtimeVersions: Readonly<Record<string, string | undefined>> = process.versions,
+  compute: Readonly<Record<string, unknown>> | null = null
 ): Record<string, unknown> {
   const cpuList = cpus();
   return {
+    compute,
     formatVersion: 1,
     createdAt: new Date().toISOString(),
     application: {

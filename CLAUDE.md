@@ -36,16 +36,16 @@ El blueprint describe el objetivo. No asumir que todo lo escrito allí ya existe
 - Cola SQLite, trabajos largos por bloques reanudables, archivos locales/enlaces/grabación, pistas y canales, traducción local, exportación y estudio de revisión ya existen.
 - Integraciones delgadas para DaVinci Resolve y Premiere existen; tienen límites impuestos por sus APIs.
 - Hay un lanzador `Sincro Studio.exe`, pero **no es un instalador ni un ejecutable autónomo**. Depende de `dist`, `node_modules`, Electron y el entorno Python dentro del repositorio.
-- **macOS no existe todavía como código.** Es un carril planificado (MAC-0 a MAC-4) y los workers ASR exigen `torch.cuda`. Nunca describirlo como una versión parcial o disponible.
+- **No hay versión de Mac todavía.** MAC-0 está completo —contrato `cuda/mps/cpu`, nada consulta `nvidia-smi` fuera de `packages/platform-core`, la interfaz no ofrece un motor incompatible— pero nada se ha ejecutado en hardware Apple. Nunca describirlo como una versión disponible ni parcial.
 - La dirección comercial apunta a Mac nativo y todo local, pero ese titular está condicionado a la puerta MAC-2. Ver `docs/PRODUCT_STRATEGY.md`.
 - La fase de producción sigue pendiente: instalador firmado, runtimes incluidos, gestor de modelos, actualización, desinstalación, pruebas de instalación limpia y beta.
-- El repositorio Git está inicializado, pero al momento de esta auditoría no tiene ningún commit. No hay una línea base recuperable.
+- El repositorio Git tiene línea base: commit inicial etiquetado `baseline-0.0.1` con la suite en verde. Para volver a ese punto: `git checkout baseline-0.0.1`.
 
 ## Invariantes que no se deben romper
 
 1. No modificar nada dentro de `G:\Claude\Downloaders`. Es sólo referencia de lógica reutilizable.
 2. Nunca recodificar audio o video del medio original durante la transcripción. Para procesar se extrae una copia PCM; para integrar subtítulos se copian los streams A/V.
-3. No cargar Cohere, Qwen y el traductor simultáneamente en GPU.
+3. No cargar transcripción, alineación y traducción simultáneamente en el acelerador.
 4. El compositor de subtítulos debe ser el mismo para Azure y local.
 5. Cambiar caracteres por línea o líneas por cue sólo recompone datos normalizados; no repite la transcripción ni genera coste.
 6. No usar un LLM para reescribir automáticamente la transcripción. Una traducción solicitada sí es una operación separada y el original se conserva.
@@ -55,6 +55,8 @@ El blueprint describe el objetivo. No asumir que todo lo escrito allí ya existe
 10. Conservar checkpoints válidos al cancelar, cerrar o reintentar.
 11. La interfaz principal debe mantener lo avanzado en Configuración o menús plegables; los plugins NLE deben seguir compactos.
 12. No automatizar el mouse para insertar subtítulos en un NLE. Sólo usar APIs documentadas y dejar claros sus límites.
+13. Sólo `packages/platform-core` y `workers/shared/devices.py` pueden observar el hardware. Ningún componente nuevo debe llamar a `nvidia-smi` ni asumir CUDA, y la CPU nunca se ofrece como motor local.
+14. Ningún nombre de modelo concreto fuera de `workers/local-asr/worker.py` y `TRANSCRIPTION_MODEL_CATALOG`. El umbral de memoria y el tamaño de fragmento son parámetros del motor, no constantes.
 
 ## Reglas de trabajo para Claude
 
@@ -138,11 +140,12 @@ No guardar secretos reales en `.env` versionado.
 
 La secuencia recomendada está en `docs/STATUS_AND_BACKLOG.md`. Antes de añadir más funciones de interfaz:
 
-0. Resolver P0-08, la licencia comercial de los modelos. Es lectura y decisión, bloquea el precio y puede avanzar en paralelo.
-1. Crear, con aprobación del usuario, un commit base verificable.
-2. Completar MAC-0 de `docs/MACOS_APPLE_SILICON_PLAN.md` para no añadir más dependencias exclusivas de Windows/CUDA.
-3. Convertir el lanzador en un instalador autónomo reproducible y reutilizable por plataforma.
-4. Implementar preflight de disco/modelos y gestor de descargas/caché.
-5. Ejecutar un spike MAC-1 cuando haya un Mac Apple Silicon disponible.
-6. Completar la matriz real de 2/10/60/90 minutos, recuperación, OOM y Azure.
-7. Probar el producto en instalaciones limpias sin Node, Python o FFmpeg preinstalados.
+~~1. Crear un commit base verificable.~~ Hecho: `baseline-0.0.1`.  
+~~2. Completar MAC-0.~~ Hecho el 1 de agosto de 2026.
+
+1. Resolver P0-08, la licencia comercial de los modelos. Es lectura y decisión, bloquea el precio y puede avanzar en paralelo.
+2. Convertir el lanzador en un instalador autónomo reproducible y reutilizable por plataforma.
+3. Implementar preflight de disco/modelos y gestor de descargas/caché.
+4. Ejecutar un spike MAC-1 cuando haya un Mac Apple Silicon disponible.
+5. Completar la matriz real de 2/10/60/90 minutos, recuperación, OOM y Azure.
+6. Probar el producto en instalaciones limpias sin Node, Python o FFmpeg preinstalados.

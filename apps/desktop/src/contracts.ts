@@ -241,7 +241,20 @@ export interface AzureDeviceCodePrompt {
   verificationUri: string;
 }
 
+/**
+ * What the renderer is allowed to know about the local accelerator. Deliberately a summary:
+ * the UI needs to decide whether to offer the local engine, not to reason about devices.
+ */
+export interface DesktopComputeCapabilities {
+  backend: "cuda" | "mps" | "cpu";
+  deviceName: string;
+  unifiedMemory: boolean;
+  /** True when the local engine can run at a usable speed on this machine. */
+  localEngineSupported: boolean;
+}
+
 export interface SincroDesktopApi {
+  getComputeCapabilities(): Promise<DesktopComputeCapabilities>;
   pickMedia(): Promise<string | null>;
   pickMediaFiles(): Promise<string[]>;
   getPathForFile(file: File): string;

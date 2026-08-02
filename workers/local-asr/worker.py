@@ -1,4 +1,8 @@
-"""One-request JSONL worker: Silero VAD -> Cohere Transcribe -> Qwen3 aligner."""
+"""One-request JSONL worker: voice activity detection -> transcription -> forced alignment.
+
+The concrete models live in the request, not in this module's logic: swapping them must not
+require renaming the pipeline. The compute backend is resolved at runtime (cuda, mps or cpu).
+"""
 
 from __future__ import annotations
 
@@ -11,10 +15,20 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-from checkpoints import matching_alignment_prefix, matching_transcription_prefix
-from chunking import Interval, VAD_PROFILES, group_speech_intervals
-from languages import aligner_language, language_code
-from protocol import encode_jsonl
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from checkpoints import matching_alignment_prefix, matching_transcription_prefix  # noqa: E402
+from chunking import Interval, VAD_PROFILES, group_speech_intervals  # noqa: E402
+from shared.devices import (  # noqa: E402
+    available_backends,
+    backend_notice,
+    device_string,
+    peak_memory_mib,
+    release_memory,
+    select_backend,
+)
+from languages import aligner_language, language_code  # noqa: E402
+from protocol import encode_jsonl  # noqa: E402
 
 
 PROTOCOL_OUT = sys.stdout
@@ -39,19 +53,9 @@ def atomic_json(path: Path, value: Any) -> None:
     temporary.replace(path)
 
 
-def cuda_peak_mib(torch: Any) -> float:
-    if not torch.cuda.is_available():
-        return 0.0
-    return float(torch.cuda.max_memory_reserved()) / (1024 * 1024)
-
-
-def release_cuda(torch: Any, *objects: Any) -> None:
-    del objects
+def release_device(torch: Any, backend: str) -> None:
     gc.collect()
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-        torch.cuda.empty_cache()
-        torch.cuda.reset_peak_memory_stats()
+    release_memory(torch, backend)
 
 
 def load_dependencies() -> tuple[Any, Any, Any, Any, Any]:
@@ -126,10 +130,11 @@ def save_chunks(
     return records
 
 
-def transcribe_cohere(
+def transcribe_chunks(
     chunks: list[dict[str, Any]],
     model_id: str,
     locale: str,
+    backend: str,
     sf: Any,
     torch: Any,
     transformer_classes: tuple[Any, Any],
@@ -139,17 +144,21 @@ def transcribe_cohere(
     transcribed = matching_transcription_prefix(checkpoint, chunks)
     resumed_count = len(transcribed)
     if resumed_count:
-        progress("cohere", resumed_count / max(1, len(chunks)), f"{resumed_count} fragmentos recuperados")
+        progress("transcription", resumed_count / max(1, len(chunks)), f"{resumed_count} fragmentos recuperados")
     if resumed_count == len(chunks):
         return transcribed, 0.0, 0.0, resumed_count
-    if not torch.cuda.is_available():
-        raise RuntimeError("CUDA no está disponible; Cohere Transcribe requiere la GPU en esta ruta.")
+    if backend == "cpu":
+        raise RuntimeError(
+            "No se detectó un acelerador compatible. El modelo de transcripción no puede "
+            "ejecutarse en CPU con un tiempo razonable en esta ruta."
+        )
     started = time.perf_counter()
-    torch.cuda.empty_cache()
-    torch.cuda.reset_peak_memory_stats()
+    release_memory(torch, backend)
     dtype = torch.float16
     processor = AutoProcessor.from_pretrained(model_id)
-    model = CohereAsrForConditionalGeneration.from_pretrained(model_id, dtype=dtype, device_map="cuda:0")
+    model = CohereAsrForConditionalGeneration.from_pretrained(
+        model_id, dtype=dtype, device_map=device_string(backend)
+    )
     for index in range(resumed_count, len(chunks)):
         chunk = chunks[index]
         audio, sample_rate = sf.read(chunk["path"], dtype="float32")
@@ -174,20 +183,19 @@ def transcribe_cohere(
         record = {**chunk, "text": str(text).strip()}
         transcribed.append(record)
         atomic_json(checkpoint, transcribed)
-        progress("cohere", (index + 1) / max(1, len(chunks)), f"fragmento {index + 1}/{len(chunks)}")
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    peak = cuda_peak_mib(torch)
+        progress("transcription", (index + 1) / max(1, len(chunks)), f"fragmento {index + 1}/{len(chunks)}")
+    peak = peak_memory_mib(torch, backend)
     elapsed = (time.perf_counter() - started) * 1000
     del model, processor
-    release_cuda(torch)
+    release_device(torch, backend)
     return transcribed, elapsed, peak, resumed_count
 
 
-def align_qwen(
+def align_chunks(
     chunks: list[dict[str, Any]],
     model_id: str,
     locale: str,
+    backend: str,
     torch: Any,
     transformer_classes: tuple[Any, Any, Any],
     checkpoint: Path,
@@ -197,15 +205,14 @@ def align_qwen(
     words = [word for segment in segments for word in segment["words"]]
     resumed_count = len(segments)
     if resumed_count:
-        progress("qwen_align", resumed_count / max(1, len(chunks)), f"{resumed_count} fragmentos recuperados")
+        progress("alignment", resumed_count / max(1, len(chunks)), f"{resumed_count} fragmentos recuperados")
     if resumed_count == len(chunks):
         return words, segments, 0.0, 0.0, resumed_count
     started = time.perf_counter()
-    torch.cuda.empty_cache()
-    torch.cuda.reset_peak_memory_stats()
+    release_memory(torch, backend)
     processor = AutoProcessor.from_pretrained(model_id)
     aligner = AutoModelForTokenClassification.from_pretrained(
-        model_id, dtype=torch.float16, device_map="cuda:0"
+        model_id, dtype=torch.float16, device_map=device_string(backend)
     )
     for index in range(resumed_count, len(chunks)):
         chunk = chunks[index]
@@ -243,13 +250,11 @@ def align_qwen(
         }
         segments.append(segment)
         atomic_json(checkpoint, segments)
-        progress("qwen_align", (index + 1) / max(1, len(chunks)), f"fragmento {index + 1}/{len(chunks)}")
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    peak = cuda_peak_mib(torch)
+        progress("alignment", (index + 1) / max(1, len(chunks)), f"fragmento {index + 1}/{len(chunks)}")
+    peak = peak_memory_mib(torch, backend)
     elapsed = (time.perf_counter() - started) * 1000
     del aligner, processor
-    release_cuda(torch)
+    release_device(torch, backend)
     return words, segments, elapsed, peak, resumed_count
 
 
@@ -258,6 +263,11 @@ def transcribe(request: dict[str, Any]) -> dict[str, Any]:
     output_dir.mkdir(parents=True, exist_ok=True)
     np, sf, torch, silero, transformer_classes = load_dependencies()
     del np
+    requested_backend = request.get("compute_backend")
+    backend = select_backend(requested_backend, available_backends(torch))
+    notice = backend_notice(requested_backend, backend)
+    if notice:
+        progress("vad", None, notice)
     progress("vad", 0.0)
     waveform, speech, vad_elapsed = run_vad(request["audio_path"], request["vad_profile"], torch, silero, sf)
     target_ms = round(float(request["chunk_target_seconds"]) * 1000)
@@ -282,23 +292,31 @@ def transcribe(request: dict[str, Any]) -> dict[str, Any]:
                 "estimatedCostUsd": 0,
                 "stages": [{"stage": "silero_vad", "elapsedMs": vad_elapsed, "peakVramMiB": 0}],
             },
-            "metadata": {"vadProfile": request["vad_profile"], "chunks": 0},
+            "metadata": {
+                "vadProfile": request["vad_profile"],
+                "chunks": 0,
+                "computeBackend": backend,
+            },
         }
 
-    transcribed, cohere_elapsed, cohere_peak, cohere_resumed = transcribe_cohere(
+    # Checkpoint filenames stay as they are on purpose: renaming them would orphan the
+    # resumable progress of jobs already on disk. They are internal to this worker.
+    transcribed, transcription_elapsed, transcription_peak, transcription_resumed = transcribe_chunks(
         chunk_records,
-        request["cohere_model"],
+        request["transcription_model"],
         request["locale"],
+        backend,
         sf,
         torch,
         transformer_classes,
         output_dir / "cohere-checkpoint.json",
     )
-    # Cohere is fully released before Qwen is constructed.
-    words, segments, qwen_elapsed, qwen_peak, qwen_resumed = align_qwen(
+    # The transcription model is fully released before the aligner is constructed.
+    words, segments, alignment_elapsed, alignment_peak, alignment_resumed = align_chunks(
         transcribed,
-        request["qwen_model"],
+        request["alignment_model"],
         request["locale"],
+        backend,
         torch,
         transformer_classes,
         output_dir / "qwen-checkpoint.json",
@@ -311,22 +329,24 @@ def transcribe(request: dict[str, Any]) -> dict[str, Any]:
         "segments": segments,
         "speechIntervals": [{"startMs": item.start_ms, "endMs": item.end_ms} for item in speech],
         "metrics": {
-            "elapsedMs": vad_elapsed + cohere_elapsed + qwen_elapsed,
-            "peakVramMiB": max(cohere_peak, qwen_peak),
+            "elapsedMs": vad_elapsed + transcription_elapsed + alignment_elapsed,
+            "peakVramMiB": max(transcription_peak, alignment_peak),
             "estimatedCostUsd": 0,
             "stages": [
                 {"stage": "silero_vad", "elapsedMs": vad_elapsed, "peakVramMiB": 0},
-                {"stage": "cohere", "elapsedMs": cohere_elapsed, "peakVramMiB": cohere_peak},
-                {"stage": "qwen_align", "elapsedMs": qwen_elapsed, "peakVramMiB": qwen_peak},
+                {"stage": "transcription", "elapsedMs": transcription_elapsed, "peakVramMiB": transcription_peak},
+                {"stage": "alignment", "elapsedMs": alignment_elapsed, "peakVramMiB": alignment_peak},
             ],
         },
         "metadata": {
             "vadProfile": request["vad_profile"],
             "chunks": len(chunks),
-            "cohereModel": request["cohere_model"],
-            "qwenModel": request["qwen_model"],
-            "cohereFragmentsResumed": cohere_resumed,
-            "qwenFragmentsResumed": qwen_resumed,
+            "computeBackend": backend,
+            "backendNotice": notice,
+            "transcriptionModel": request["transcription_model"],
+            "alignmentModel": request["alignment_model"],
+            "transcriptionFragmentsResumed": transcription_resumed,
+            "alignmentFragmentsResumed": alignment_resumed,
             "modelsLoadedSimultaneously": False,
         },
     }

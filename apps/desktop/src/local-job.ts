@@ -9,9 +9,14 @@ import {
   type CompletedTranscriptionBlock
 } from "../../../packages/job-core/src/index.js";
 import { inspectMedia, prepareAudioClip, selectAudioChannel, selectAudioTrack, type MediaInspection } from "../../../packages/media-core/src/index.js";
+import {
+  huggingFaceCacheDirectory,
+  repositoryRoot,
+  resolvePythonExecutable
+} from "../../../packages/platform-core/src/index.js";
 import { restoreSegmentPunctuation, transcriptToPlainText } from "../../../packages/provider-contracts/src/index.js";
 import {
-  DESKTOP_LOCAL_MINIMUM_FREE_VRAM_MIB,
+  LOCAL_ENGINE_MINIMUM_FREE_MEMORY_MIB,
   LocalAsrProvider
 } from "../../../packages/providers/src/index.js";
 import { composeSubtitles, DEFAULT_SUBTITLE_CONFIG } from "../../../packages/subtitle-core/src/index.js";
@@ -52,7 +57,7 @@ export async function inspectForDesktop(path: string, signal?: AbortSignal): Pro
 
 function mapProviderStage(stage: string): { stage: DesktopStage; start: number; span: number } {
   if (stage === "vad") return { stage: "vad", start: 0.12, span: 0.16 };
-  if (stage === "cohere") return { stage: "transcribing", start: 0.28, span: 0.40 };
+  if (stage === "transcription") return { stage: "transcribing", start: 0.28, span: 0.40 };
   return { stage: "aligning", start: 0.68, span: 0.32 };
 }
 
@@ -87,13 +92,12 @@ export async function runLocalDesktopJob(
   const blocks = planTranscriptionBlocks(durationMs);
   await Promise.all([mkdir(outputDirectory, { recursive: true }), mkdir(workDirectory, { recursive: true })]);
 
-  const repoRoot = resolve(process.env.SINCRO_REPO_ROOT ?? process.cwd());
-  const pythonPath = process.env.SINCRO_PYTHON
-    ?? join(repoRoot, ".venv", process.platform === "win32" ? "Scripts\\python.exe" : "bin/python");
-  process.env.HF_HOME ??= join(repoRoot, "workers", "local-asr", ".cache", "huggingface");
+  const repoRoot = repositoryRoot();
+  const pythonPath = resolvePythonExecutable(repoRoot);
+  process.env.HF_HOME ??= huggingFaceCacheDirectory(repoRoot);
   const provider = new LocalAsrProvider({
     pythonPath,
-    minimumFreeVramMiB: DESKTOP_LOCAL_MINIMUM_FREE_VRAM_MIB
+    minimumFreeMemoryMiB: LOCAL_ENGINE_MINIMUM_FREE_MEMORY_MIB
   });
   const completed: CompletedTranscriptionBlock[] = [];
   const preparedBlocks: unknown[] = [];

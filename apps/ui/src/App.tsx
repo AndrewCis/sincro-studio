@@ -3,6 +3,7 @@ import type {
   AzureDeviceCodePrompt,
   AzureSettingsInput,
   AzureSettingsPublic,
+  DesktopComputeCapabilities,
   DesktopJobProgress,
   DesktopJobResult,
   DesktopMediaInspection,
@@ -180,6 +181,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<"general" | "azure" | "export">("general");
   const [azureSettings, setAzureSettings] = useState<AzureSettingsPublic | null>(null);
+  const [computeCapabilities, setComputeCapabilities] = useState<DesktopComputeCapabilities | null>(null);
   const [azureForm, setAzureForm] = useState<AzureSettingsInput>(EMPTY_AZURE_FORM);
   const [azureBusy, setAzureBusy] = useState(false);
   const [azureMessage, setAzureMessage] = useState("");
@@ -345,6 +347,13 @@ export function App() {
     for (const track of microphoneStreamRef.current?.getTracks() ?? []) track.stop();
     const sessionId = recordingSessionIdRef.current;
     if (sessionId) void window.sincro?.cancelAudioRecording(sessionId);
+  }, []);
+
+  useEffect(() => {
+    // Capabilities are read once: a machine does not grow a GPU while the window is open.
+    void window.sincro?.getComputeCapabilities()
+      .then(setComputeCapabilities)
+      .catch(() => setComputeCapabilities(null));
   }, []);
 
   useEffect(() => {
@@ -1067,6 +1076,9 @@ export function App() {
 
   const isBusy = !queueHydrated || view === "running" || view === "inspecting" || queueRunning || queuePreparing || recordingState !== "idle";
   const azureReady = Boolean(azureSettings?.connected);
+  // Until capabilities are known the local engine stays offered: assuming the worst would
+  // hide the main path on every start while detection is still in flight.
+  const localEngineReady = computeCapabilities === null || computeCapabilities.localEngineSupported;
   const estimatedAzureCost = durationSeconds / 3_600 * (azureSettings?.ratePerHourUsd ?? azureForm.ratePerHourUsd);
   const selectedTrack = inspection?.audioTracks.find((track) => track.audioOrdinal === trackOrdinal) ?? null;
   const effectiveEmbedSubtitles = embedSubtitles && (!inspection || inspection.sourceType === "file");
@@ -1241,7 +1253,7 @@ export function App() {
           <section className="panel engine-panel">
             <div className="section-label"><span>02</span> {copy.transcriptionEngine}</div>
             <div className="engine-options">
-              <button className={`engine-card ${provider === "local" ? "selected" : ""}`} type="button" onClick={() => setProvider("local")} disabled={isBusy}><span className="engine-radio">{provider === "local" && <i />}</span><span className="engine-icon local"><Icon name="gpu"/></span><span><strong>{copy.thisComputer}</strong><small>{copy.privateNoCost}</small></span><span className="recommended">{provider === "local" ? copy.active : "Local"}</span><small className="engine-models">{transcriptionModelLabel("local")}</small></button>
+              <button className={`engine-card ${provider === "local" ? "selected" : ""} ${localEngineReady ? "" : "needs-setup"}`} type="button" onClick={() => setProvider("local")} disabled={isBusy || !localEngineReady}><span className="engine-radio">{provider === "local" && <i />}</span><span className="engine-icon local"><Icon name="gpu"/></span><span><strong>{copy.thisComputer}</strong><small>{localEngineReady ? copy.privateNoCost : copy.localEngineUnavailable}</small></span><span className={localEngineReady ? "recommended" : "soon"}>{localEngineReady ? (provider === "local" ? copy.active : "Local") : (computeCapabilities?.deviceName ?? "CPU")}</span><small className="engine-models">{transcriptionModelLabel("local")}</small></button>
               <button className={`engine-card ${provider === "azure" ? "selected" : ""} ${azureReady ? "" : "needs-setup"}`} type="button" onClick={() => azureReady ? setProvider("azure") : openSettings("azure")} disabled={isBusy}><span className="engine-radio">{provider === "azure" && <i />}</span><span className="engine-icon azure"><Icon name="spark"/></span><span><strong>Azure Speech</strong><small>{azureReady ? azureCopy.audioUploadedTemporarily : azureCopy.azureNeedsSetup}</small></span><span className={azureReady ? "recommended" : "soon"}>{azureReady ? azureCopy.azureReady : azureCopy.configureAzure}</span><small className="engine-models">{transcriptionModelLabel("azure")}</small></button>
             </div>
           </section>
