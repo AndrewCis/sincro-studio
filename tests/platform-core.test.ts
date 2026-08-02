@@ -7,6 +7,7 @@ import {
   parseNvidiaGpuMemory,
   selectComputeCapabilities,
   configureRuntimeLayout,
+  pythonExecutableCandidates,
   pythonExecutableIn,
   pythonRuntimeCandidates,
   resolveRuntimeLayout,
@@ -164,4 +165,18 @@ test("admite un Python incluido o descargado después de instalar", () => {
 test("el ejecutable de Python respeta la convención de cada plataforma", () => {
   assert.match(pythonExecutableIn("/entorno", "win32"), /Scripts[\\/]python\.exe$/u);
   assert.match(pythonExecutableIn("/entorno", "darwin"), /bin[\\/]python$/u);
+});
+
+test("busca el interprete en las dos disposiciones posibles de Windows", () => {
+  // Un entorno virtual pone python.exe en Scripts\; una compilacion autonoma de CPython, la que
+  // se descarga en una instalacion limpia, lo pone en la raiz. Buscar solo en una hacia que el
+  // motor local no se encontrara a si mismo. Verificado contra el runtime real.
+  const windows = pythonExecutableCandidates("/entorno", "win32");
+  assert.equal(windows.length, 2);
+  assert.match(windows[0]!, /entorno[\\/]python\.exe$/u);
+  assert.match(windows[1]!, /Scripts[\\/]python\.exe$/u);
+
+  const posix = pythonExecutableCandidates("/entorno", "darwin");
+  assert.match(posix[0]!, /bin[\\/]python3$/u);
+  assert.match(posix[1]!, /bin[\\/]python$/u);
 });

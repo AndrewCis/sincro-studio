@@ -154,6 +154,32 @@ async function fetchListing(
  * Escribe en `<destino>.incomplete` y renombra sólo al terminar y verificar, de modo que un corte
  * nunca deja un archivo aparentemente válido en su sitio definitivo.
  */
+/**
+ * Descarga un archivo suelto con reanudación y verificación. Se expone para que otros
+ * descargables del producto —el runtime de Python, por ejemplo— no dupliquen la lógica de rangos,
+ * escritura por trozos y comprobación de checksum.
+ */
+export async function downloadResumableFile(options: {
+  url: string;
+  destination: string;
+  sizeBytes: number;
+  sha256: string | null;
+  source?: ModelSource;
+  signal?: AbortSignal;
+  fetchImplementation?: typeof fetch;
+  onChunk?: (bytes: number) => void;
+}): Promise<{ downloaded: number; resumed: number }> {
+  return downloadFile(
+    options.url,
+    options.destination,
+    { path: options.destination, sizeBytes: options.sizeBytes, sha256: options.sha256 },
+    options.source ?? { baseUrl: "" },
+    options.fetchImplementation ?? fetch,
+    options.signal,
+    options.onChunk ?? (() => undefined)
+  );
+}
+
 async function downloadFile(
   url: string,
   destination: string,

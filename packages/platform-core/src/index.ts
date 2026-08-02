@@ -221,11 +221,27 @@ export function virtualEnvironmentPython(root: string, platform: string = proces
     : join(root, ".venv", "bin", "python");
 }
 
-/** Ejecutable de Python dentro de una carpeta de entorno, sea `.venv` o un runtime incluido. */
+/** Ejecutable de Python dentro de un entorno virtual. */
 export function pythonExecutableIn(directory: string, platform: string = process.platform): string {
   return platform === "win32"
     ? join(directory, "Scripts", "python.exe")
     : join(directory, "bin", "python");
+}
+
+/**
+ * Sitios donde puede estar el intérprete dentro de una carpeta de entorno.
+ *
+ * No es redundancia defensiva: en Windows un entorno virtual pone `python.exe` en `Scripts\`,
+ * mientras que una compilación autónoma de CPython —la que se descarga en una instalación limpia—
+ * lo pone en la raíz. Buscar sólo en uno hace que el motor local no se encuentre a sí mismo.
+ */
+export function pythonExecutableCandidates(
+  directory: string,
+  platform: string = process.platform
+): string[] {
+  return platform === "win32"
+    ? [join(directory, "python.exe"), join(directory, "Scripts", "python.exe")]
+    : [join(directory, "bin", "python3"), join(directory, "bin", "python")];
 }
 
 /** Single resolution order for the Python worker: explicit override, then the bundled environment. */
@@ -246,12 +262,13 @@ export function resolvePythonExecutable(root?: string): string {
 export async function findPythonExecutable(): Promise<string | null> {
   if (process.env.SINCRO_PYTHON) return process.env.SINCRO_PYTHON;
   for (const directory of pythonRuntimeCandidates()) {
-    const candidate = pythonExecutableIn(directory);
-    try {
-      await access(candidate, constants.X_OK);
-      return candidate;
-    } catch {
-      continue;
+    for (const candidate of pythonExecutableCandidates(directory)) {
+      try {
+        await access(candidate, constants.X_OK);
+        return candidate;
+      } catch {
+        continue;
+      }
     }
   }
   return null;

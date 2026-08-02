@@ -280,7 +280,14 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 
 Decisiones registradas en `electron-builder.yml`: `files` es lista de inclusión y no de exclusión, porque con exclusiones cualquier dependencia nueva se cuela sin que nadie lo note —y `ffmpeg-static` es GPL-3.0, así que habría deshecho P0-09 en silencio—; instalación por usuario, sin pedir administrador; y `deleteAppDataOnUninstall: false`, para que desinstalar no se lleve subtítulos, cola ni modelos.
 
-**Falta:** el runtime de Python. Se decidió descargarlo después de instalar en vez de incluirlo, así que hace falta el mecanismo de arranque —descarga de un Python embebido más `torch`, unos 3,5 GB— reutilizando la descarga reanudable de P0-03. Sin eso, una instalación limpia abre y funciona por Azure, pero no puede transcribir en local. También falta la firma de código, que necesita certificado.
+**Arranque de Python hecho el 2 de agosto de 2026:** `packages/python-runtime` descarga CPython 3.12.13 autónomo (46 MB, `sha256` fijado tras verificarlo porque el proyecto no publica checksum), lo extrae y instala las dependencias del worker. Verificado de extremo a extremo contra la URL real: descarga, extracción, detección del intérprete, `pip` y una instalación de dependencias que cambia el estado de `incomplete` a menos componentes ausentes.
+
+Dos fallos reales que sólo aparecieron al ejecutarlo:
+
+1. **La disposición de un CPython autónomo no es la de un entorno virtual.** En Windows el autónomo pone `python.exe` en la raíz y el virtual en `Scripts\`. Se buscaba sólo en el segundo, así que la aplicación empaquetada nunca habría encontrado su propio Python.
+2. **`tar` no es siempre el mismo `tar`.** Con Git Bash o MSYS antes en el `PATH`, `tar` resuelve a GNU tar, que interpreta la `C:` de una ruta absoluta como un host remoto y falla con «Cannot connect to C: resolve failed». Ahora se usa el bsdtar de System32 explícitamente en Windows.
+
+**Falta:** ejecutar la instalación completa de `torch` con CUDA (unos 2,7 GB), que no se ha probado end-to-end, y la firma de código, que necesita certificado.
 
 **Nota de entorno:** empaquetar exige `pnpm` en el `PATH`. electron-builder lo detecta por el lockfile y lo invoca para leer el árbol de dependencias; si no está, falla con `No JSON content found in output`, que no da ninguna pista del motivo real.
 

@@ -27,8 +27,10 @@ import {
 } from "../../../packages/model-core/src/index.js";
 import {
   detectComputeCapabilities,
-  huggingFaceCacheDirectory
+  huggingFaceCacheDirectory,
+  pythonRuntimeCandidates
 } from "../../../packages/platform-core/src/index.js";
+import { inspectPythonRuntime, selectPythonRuntime } from "../../../packages/python-runtime/src/index.js";
 import {
   inspectMedia,
   inspectMediaBinaryBuild,
@@ -179,6 +181,21 @@ async function commandPreflight(args: ParsedArguments): Promise<void> {
       ? "No se detectó un acelerador compatible; el motor local no puede ejecutarse."
       : `${compute.deviceName} disponible mediante ${compute.backend}.`
   };
+  // El estado del motor local: qué intérprete hay y qué componentes le faltan.
+  const runtimeDirectory = pythonRuntimeCandidates()[0]!;
+  const runtimeState = await inspectPythonRuntime(runtimeDirectory);
+  const runtimeDescriptor = selectPythonRuntime();
+  checks.localEngine = {
+    ok: runtimeState.status === "ready",
+    status: runtimeState.status,
+    directory: runtimeDirectory,
+    interpreter: runtimeState.pythonPath,
+    version: runtimeState.version,
+    missingModules: runtimeState.missingModules,
+    detail: runtimeState.detail,
+    downloadSizeMiB: runtimeDescriptor ? Math.round(runtimeDescriptor.sizeBytes / 1024 / 1024) : null
+  };
+
   const cacheRoot = process.env.HF_HOME ?? huggingFaceCacheDirectory();
   const modelStates = await inspectModelCatalog(cacheRoot);
   const pendingRequired = missingRequiredModels(modelStates);
