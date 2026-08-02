@@ -186,6 +186,30 @@ No colocar valores en `.env` versionado. Preferir variables de una única sesió
 
 Toda prueba Azure puede generar coste. Pedir autorización antes de crear trabajos reales.
 
+## 7.1 Sidecar de FFmpeg
+
+El FFmpeg de desarrollo (`ffmpeg-static`) es una compilación GPL-3.0 y **no puede distribuirse** con el producto (D-025). Para empaquetar hace falta una compilación LGPL propia.
+
+Verificar en cualquier momento qué binario se está usando y si sirve para distribuir:
+
+```powershell
+pnpm ffmpeg:verify
+```
+
+Comprueba dos cosas independientes: la licencia, leyendo la línea `configuration:` del propio binario, y las capacidades que el código invoca de verdad —muxers, codificadores, filtros y demuxers—. Una compilación demasiado recortada pasaría la prueba de licencia y luego rompería la exportación de un usuario.
+
+Compilar el sidecar en Windows:
+
+```powershell
+pnpm ffmpeg:build
+```
+
+Requiere MSYS2 instalado; el script no lo instala por su cuenta porque es una dependencia de sistema. Compila una etiqueta fija de FFmpeg sin `--enable-gpl`, `--enable-version3` ni `--enable-nonfree`, conserva todos los demuxers y decodificadores —el usuario importa material arbitrario— y recorta los codificadores a los seis que el producto usa. También desactiva la red: yt-dlp se encarga de las descargas y FFmpeg sólo toca archivos locales.
+
+El resultado va a `sidecars/ffmpeg/win32-x64/`, que `resolveMediaBinary` prioriza sobre los paquetes de desarrollo. El script verifica el binario al terminar y falla si no pasa.
+
+El instalador debe incluir el texto de la LGPL y la atribución; el build ya copia `COPYING.LGPLv2.1` junto al binario.
+
 ## 8. Plugins NLE
 
 ### Resolve Studio

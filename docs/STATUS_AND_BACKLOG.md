@@ -329,7 +329,9 @@ La lista corta no decide nada por sí sola: la elección final se toma con las m
 
 **Hecho el 1 de agosto de 2026:** `resolveMediaBinary` ya prioriza `sidecars/ffmpeg/<plataforma>-<arquitectura>/` sobre los paquetes de desarrollo; `parseFfmpegBuild` e `inspectMediaBinaryBuild` leen la línea `configuration:` del propio binario y marcan como no distribuible cualquier compilación con `--enable-gpl`, `--enable-version3` o `--enable-nonfree` —y también una configuración ilegible, porque el silencio no es aprobación—; `pnpm preflight` lo informa por binario; 6 tests cubren la lógica, incluida la salida real de la compilación GPL actual como caso negativo. **Medido de paso:** `ffprobe-static` declara MIT en npm pero su binario (ffprobe 4.0.2) también viene con `--enable-gpl --enable-version3`.
 
-**Falta:** obtener las compilaciones LGPL reales para `win32-x64` y, más adelante, `darwin-arm64`, y colocarlas en la carpeta. Compilarlas desde fuente o adoptar una publicada verificando su línea `configuration:`. Ambas cosas requieren decisión del usuario sobre origen y sobre reproducibilidad del build.
+**Decisión tomada:** compilar desde fuente, por reproducibilidad y porque un release firmado no debería depender de un binario de terceros. `scripts/build-ffmpeg-sidecar.ps1` y su guion de MSYS2 quedan escritos, con la configuración justificada bandera por bandera, y `pnpm ffmpeg:verify` comprueba licencia y capacidades.
+
+**Falta:** ejecutar el build. Requiere instalar MSYS2 y varias horas de compilación, y produce `sidecars/ffmpeg/win32-x64/`. La variante `darwin-arm64` espera a MAC-1.
 
 
 **Motivo:** el binario actual proviene de `ffmpeg-static`, que se declara `GPL-3.0-or-later` y se compiló con `--enable-gpl --enable-version3`. Distribuirlo dentro de una aplicación propietaria de pago abre la discusión de si la obra combinada queda sujeta a GPL. No es terreno donde deba apoyarse un producto que se vende.  
