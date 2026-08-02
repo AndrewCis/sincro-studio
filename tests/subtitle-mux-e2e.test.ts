@@ -8,14 +8,14 @@ import type { DesktopJobProgress, DesktopJobResult, StartLocalJobRequest } from 
 import {
   inspectMediaStreams,
   muxSoftSubtitles,
-  resolveMediaBinary,
   runCommand
 } from "../packages/media-core/src/index.js";
+import { resolveFixtureFfmpeg } from "./fixture-ffmpeg.js";
 
 const SRT = "1\r\n00:00:00,100 --> 00:00:01,600\r\nLa revolución del cacao.\r\n";
 
 async function generateMedia(path: string): Promise<void> {
-  const ffmpeg = await resolveMediaBinary("ffmpeg");
+  const ffmpeg = await resolveFixtureFfmpeg();
   const result = await runCommand(ffmpeg, [
     "-hide_banner", "-loglevel", "error", "-y",
     "-f", "lavfi", "-i", "color=c=black:s=160x90:d=2",

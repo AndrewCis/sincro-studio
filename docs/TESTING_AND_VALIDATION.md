@@ -19,6 +19,7 @@ Estas pruebas no equivalen a ejecutar Cohere/Qwen/Hy-MT2 completos ni a consumir
 
 | Archivo | Cobertura principal | Tipo de evidencia |
 | --- | --- | --- |
+| `fixture-ffmpeg.ts` | ayudante, no suite: separa el FFmpeg que **fabrica** los medios de prueba del que se **prueba** | Infraestructura |
 | `ffmpeg-license.test.ts` | detección de compilaciones GPL/nonfree, sidecar por plataforma y auditoría del binario resuelto | Unitaria pura + una comprobación sobre el binario real |
 | `platform-core.test.ts` | selección `cuda/mps/cpu`, memoria unificada, umbral de memoria y rutas por plataforma | Unitaria pura, sin hardware |
 | `azure-provider.test.ts` | normalización, API, clave/token, SAS, reanudación y limpieza | Integración simulada; no Azure real |

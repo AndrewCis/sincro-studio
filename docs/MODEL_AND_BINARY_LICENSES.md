@@ -70,7 +70,7 @@ Los componentes que fuerzan GPL en esta compilación —x264, x265, Xvid— son 
 
 **Acción:** sustituir `ffmpeg-static` por una compilación LGPL propia, sin `--enable-gpl` ni `--enable-version3` y sin codificadores GPL, fijada como *sidecar* por plataforma. La carpeta `sidecars/ffmpeg` ya existe para esto. Bajo LGPL, distribuir el binario junto a una aplicación propietaria es admisible siempre que se pueda reemplazar la biblioteca y se incluyan los avisos; usarlo como ejecutable separado encaja con holgura.
 
-Esto queda como **P0-09**, y bloquea la distribución comercial igual que lo haría un modelo mal licenciado.
+**Resuelto el 2 de agosto de 2026.** FFmpeg y ffprobe `n7.1.1` se compilan desde fuente con `--disable-gpl --disable-version3 --disable-nonfree --disable-autodetect` y enlazado estático, y viven en `sidecars/ffmpeg/win32-x64/` junto al texto de la LGPL. `pnpm ffmpeg:verify` comprueba licencia y capacidades; la suite completa pasa contra ellos. Falta la variante `darwin-arm64`, que espera a MAC-1.
 
 Nota aparte, ahora medida y no inferida: `ffprobe-static` declara MIT en su `package.json`, pero eso corresponde al envoltorio JavaScript. El binario que instala es **ffprobe 4.0.2 compilado con `--enable-gpl --enable-version3`**, es decir, igual de no distribuible. Entra en la misma sustitución.
 

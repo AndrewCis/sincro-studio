@@ -325,13 +325,19 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 
 La lista corta no decide nada por sí sola: la elección final se toma con las mediciones de P0-04 y **antes** de gastar en el corpus humano. Sólo hay que evitar llegar a esa fase sin candidatos preparados.
 
-#### P0-09 — Sustituir FFmpeg por una compilación LGPL — 🧪 mecanismo listo, faltan los binarios
+#### P0-09 — Sustituir FFmpeg por una compilación LGPL — ✅ completado el 2 de agosto de 2026
 
 **Hecho el 1 de agosto de 2026:** `resolveMediaBinary` ya prioriza `sidecars/ffmpeg/<plataforma>-<arquitectura>/` sobre los paquetes de desarrollo; `parseFfmpegBuild` e `inspectMediaBinaryBuild` leen la línea `configuration:` del propio binario y marcan como no distribuible cualquier compilación con `--enable-gpl`, `--enable-version3` o `--enable-nonfree` —y también una configuración ilegible, porque el silencio no es aprobación—; `pnpm preflight` lo informa por binario; 6 tests cubren la lógica, incluida la salida real de la compilación GPL actual como caso negativo. **Medido de paso:** `ffprobe-static` declara MIT en npm pero su binario (ffprobe 4.0.2) también viene con `--enable-gpl --enable-version3`.
 
-**Decisión tomada:** compilar desde fuente, por reproducibilidad y porque un release firmado no debería depender de un binario de terceros. `scripts/build-ffmpeg-sidecar.ps1` y su guion de MSYS2 quedan escritos, con la configuración justificada bandera por bandera, y `pnpm ffmpeg:verify` comprueba licencia y capacidades.
+**Resultado:** FFmpeg y ffprobe `n7.1.1` compilados desde fuente y colocados en `sidecars/ffmpeg/win32-x64/` (14,5 MB cada uno). `resolveMediaBinary` ya los prioriza y `pnpm preflight` los reporta como `redistributable: true`. La suite completa —incluidos los E2E de extracción, mux y forma de onda— pasa contra ellos.
 
-**Falta:** ejecutar el build. Requiere instalar MSYS2 y varias horas de compilación, y produce `sidecars/ffmpeg/win32-x64/`. La variante `darwin-arm64` espera a MAC-1.
+Tres problemas encontrados y resueltos durante el build, todos de los que explotan tarde:
+
+1. **Enlazado dinámico.** El binario necesitaba ocho DLLs de `/mingw64/bin` y moría en silencio fuera de MSYS2, es decir, en la máquina de cualquier usuario. Resuelto con `--extra-ldflags=-static`; el build ahora comprueba con `ldd` que no queden dependencias de MSYS2 y aborta si las hay.
+2. **Build no reproducible.** `configure` enlazó SDL2 y libva sólo porque estaban instaladas en la máquina, así que el mismo script habría producido binarios distintos en máquinas distintas. Resuelto con `--disable-autodetect` y declarando explícitamente lo necesario.
+3. **Nomenclatura de FFmpeg.** El componente de configure se llama `movtext` y el códec en ejecución `mov_text`. La verificación comprueba el segundo, que es el que usa el producto.
+
+**Pendiente:** la variante `darwin-arm64` espera a MAC-1.
 
 
 **Motivo:** el binario actual proviene de `ffmpeg-static`, que se declara `GPL-3.0-or-later` y se compiló con `--enable-gpl --enable-version3`. Distribuirlo dentro de una aplicación propietaria de pago abre la discusión de si la obra combinada queda sujeta a GPL. No es terreno donde deba apoyarse un producto que se vende.  

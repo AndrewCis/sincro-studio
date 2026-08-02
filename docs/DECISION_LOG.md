@@ -165,7 +165,7 @@ Este registro evita que otro desarrollador vuelva a discutir decisiones ya tomad
 
 ## D-025 — FFmpeg se distribuye en compilación LGPL, nunca GPL
 
-**Estado:** vigente; la sustitución es P0-09.  
+**Estado:** vigente; aplicado el 2 de agosto de 2026 para `win32-x64`, pendiente `darwin-arm64`.  
 **Decisión:** el binario que acompañe al producto debe compilarse sin `--enable-gpl` ni `--enable-version3` y sin codificadores GPL. El actual, procedente de `ffmpeg-static`, es GPL-3.0 y no puede distribuirse en un producto propietario de pago.  
 **Motivo:** una compilación GPL abre la discusión de si la obra combinada queda sujeta a GPL, es decir, si obligaría a publicar Sincro Studio entero bajo esa licencia. Existe el argumento de que invocarlo como proceso separado no crea obra derivada, pero es terreno discutido y no es donde debe apoyarse un producto que se vende.  
 **Por qué no cuesta nada:** D-002 ya garantiza que el video nunca se recodifica, así que el producto no invoca ningún codificador GPL. x264, x265 y Xvid están en la compilación actual y no se usan jamás. Demuxear, decodificar audio, escribir PCM y copiar streams no requiere GPL.  

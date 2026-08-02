@@ -10,12 +10,13 @@ import {
   resolveMediaBinary,
   runCommand
 } from "../packages/media-core/src/index.js";
+import { resolveFixtureFfmpeg } from "./fixture-ffmpeg.js";
 
 test("inspecciona un MP4 de más de una hora y extrae correctamente su último bloque", async (context) => {
   let ffmpeg: string;
   let ffprobe: string;
   try {
-    [ffmpeg, ffprobe] = await Promise.all([resolveMediaBinary("ffmpeg"), resolveMediaBinary("ffprobe")]);
+    [ffmpeg, ffprobe] = await Promise.all([resolveFixtureFfmpeg(), resolveMediaBinary("ffprobe")]);
   } catch {
     context.skip("FFmpeg/ffprobe no están disponibles.");
     return;

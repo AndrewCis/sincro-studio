@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Compila FFmpeg y ffprobe como sidecars LGPL para Windows x64.
 
@@ -76,7 +76,14 @@ $toolchainFlag = if ($SkipToolchain) { "skip" } else { "install" }
 $unixBuildScript = & $bash -lc "cygpath -u '$buildScript'"
 $unixSidecarDirectory = & $bash -lc "cygpath -u '$sidecarDirectory'"
 
-$env:MSYSTEM = "UCRT64"
+# Se respeta el entorno ya instalado en la máquina en lugar de imponer uno: si MSYS2 tiene una
+# cadena MinGW funcional, reutilizarla evita descargar un toolchain equivalente.
+if (-not $env:MSYSTEM) {
+    $env:MSYSTEM = if (Test-Path -LiteralPath (Join-Path $Msys2Root "ucrt64\bin\gcc.exe")) { "UCRT64" }
+                   elseif (Test-Path -LiteralPath (Join-Path $Msys2Root "mingw64\bin\gcc.exe")) { "MINGW64" }
+                   else { "UCRT64" }
+}
+Write-Host "Entorno:  $env:MSYSTEM"
 $env:CHERE_INVOKING = "1"
 
 & $bash -lc "'$unixBuildScript' '$Version' '$unixSidecarDirectory' '$toolchainFlag'"

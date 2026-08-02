@@ -94,6 +94,19 @@ async function main(): Promise<number> {
       problems.push(`No se encontró ${kind}.`);
       continue;
     }
+    // Un binario que no arranca y uno mal licenciado fallan igual en la comprobación de licencia,
+    // pero se arreglan de forma muy distinta. Distinguirlos ahorra el diagnóstico.
+    const probe = await runCommand(binary, ["-hide_banner", "-version"]).catch(() => null);
+    if (!probe || probe.exitCode !== 0 || probe.stdout.trim().length === 0) {
+      console.log(`\n${kind}: ${binary}`);
+      console.log("  NO SE EJECUTA");
+      console.log("  causa probable: faltan bibliotecas de runtime. Un binario MinGW enlazado");
+      console.log("  dinámicamente necesita DLLs de MSYS2 y muere en silencio fuera de ese entorno.");
+      console.log("  solución: compilar con --extra-ldflags=-static.");
+      problems.push(`${kind} no se ejecuta en este entorno; probablemente le faltan DLLs de runtime.`);
+      continue;
+    }
+
     const build = await inspectMediaBinaryBuild(binary);
     console.log(`\n${kind}: ${binary}`);
     console.log(`  versión        ${build.version}`);

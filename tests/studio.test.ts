@@ -24,7 +24,8 @@ import {
   studioTimeFromPointer
 } from "../apps/ui/src/studio-timeline.js";
 import { studioCueWarningDetails } from "../apps/ui/src/studio-warnings.js";
-import { resolveMediaBinary, runCommand } from "../packages/media-core/src/index.js";
+import { runCommand } from "../packages/media-core/src/index.js";
+import { resolveFixtureFfmpeg } from "./fixture-ffmpeg.js";
 
 const words = [
   { text: "La", startMs: 100, endMs: 300 },
@@ -286,7 +287,7 @@ test("genera una forma de onda PNG reutilizable desde la pista seleccionada", as
   try {
     const audioPath = join(root, "tone.wav");
     const waveformPath = join(root, "waveform.png");
-    const ffmpeg = await resolveMediaBinary("ffmpeg");
+    const ffmpeg = await resolveFixtureFfmpeg();
     const generated = await runCommand(ffmpeg, [
       "-hide_banner", "-loglevel", "error", "-y",
       "-f", "lavfi",

@@ -3,7 +3,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { inspectMedia, prepareAudioClip, resolveMediaBinary, runCommand, selectAudioTrack } from "../packages/media-core/src/index.js";
+import { inspectMedia, prepareAudioClip, runCommand, selectAudioTrack } from "../packages/media-core/src/index.js";
+import { resolveFixtureFfmpeg } from "./fixture-ffmpeg.js";
 
 test("integra inspección, selección de segunda pista y WAV sin video", { timeout: 30_000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), "sincro-media-test-"));
@@ -12,7 +13,7 @@ test("integra inspección, selección de segunda pista y WAV sin video", { timeo
     const output = join(directory, "selected.wav");
     const leftOutput = join(directory, "left.wav");
     const rightOutput = join(directory, "right.wav");
-    const ffmpeg = await resolveMediaBinary("ffmpeg");
+    const ffmpeg = await resolveFixtureFfmpeg();
     const generated = await runCommand(ffmpeg, [
       "-hide_banner", "-loglevel", "error", "-y",
       "-f", "lavfi", "-i", "color=c=black:s=160x90:d=2",
