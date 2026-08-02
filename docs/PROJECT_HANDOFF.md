@@ -40,7 +40,7 @@ La diferencia importante es:
 | 0. Banco de pruebas | Parcial | Corte real de 10 min en español y MP4 sintético de 61 min. Métricas de tiempo/VRAM/QA. | Faltan muestras reales 2/60/90 min, referencia humana, comparación Azure real y matriz VAD. La puerta pedía una hora real sin OOM. |
 | 1. Núcleo sin interfaz | Muy avanzado | Contratos, ffprobe/FFmpeg, CLI, bloques/checkpoints, SQLite, compositor, QA y exportación. | Formalizar migraciones, completar escenarios de fallo y confirmar reanudación end-to-end al matar el proceso. |
 | 2. Azure completo | Implementado, no validado en producción | Configuración segura, Batch, polling, reanudación, coste, normalización y limpieza con pruebas simuladas. | Prueba real con cuenta del usuario, >1 h, cierre/reanudación, caducidad SAS y auditoría de limpieza/coste. |
-| 3. Local completo | Implementado, parcialmente validado | VAD/Cohere/Qwen secuenciales, checkpoints, 10 min reales en RTX 3070. | Gestor de modelos, recuperación automática de OOM, 60–90 min reales, comparación contra referencia/Azure. |
+| 3. Local completo | Implementado, parcialmente validado | VAD/Cohere/Qwen secuenciales, checkpoints, 10 min reales en RTX 3070, gestor de modelos con descarga reanudable y verificación. | Recuperación automática de OOM, 60–90 min reales, comparación contra referencia/Azure. |
 | 4. Escritorio | Implementado como build de desarrollo | Electron seguro, React, cola, ajustes, temas, i18n, errores y flujos de entrada. | Onboarding, auditoría completa de teclado/WCAG, pruebas UI/Electron y distribución autónoma. |
 | 5. Editor y exportación | Avanzado | Reproductor, waveform, timeline editable, QA, recomposición, SRT/TXT/VTT/JSON. | Diccionario/glosario de proyecto, confianza/silencio mejor integrados y pruebas con proyectos largos reales. |
 | 6. Empaquetado y beta | Inicial | Diagnóstico redactado, icono y lanzador local. | Instalador firmado, runtimes incluidos, modelos postinstalación, updater, desinstalación, clean-machine E2E y beta. |
@@ -483,7 +483,7 @@ No cambiar estas ubicaciones sin migración y documentación. No borrar datos de
 2. `Sincro Studio.exe` es sólo un lanzador dependiente del árbol de desarrollo.
 3. No hay instalador, firma, updater ni desinstalación.
 4. No se empaquetan Python, CUDA runtime apropiado, FFmpeg/ffprobe, yt-dlp ni dependencias/modelos.
-5. No hay gestor de descarga/verificación/espacio/limpieza de modelos.
+5. ~~No hay gestor de descarga/verificación/espacio/limpieza de modelos.~~ Resuelto el 2 de agosto de 2026: `packages/model-core` y Configuración → Modelos. Queda decidir el origen de descarga, que es configuración y no código.
 6. No hay prueba clean-machine sin herramientas de desarrollo.
 7. Faltan inferencias reales de 60/90 min y recuperación forzada.
 8. Azure no tiene E2E real autorizado.
