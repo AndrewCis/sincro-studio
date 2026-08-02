@@ -303,7 +303,10 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 **Acciones:** CSP, dependencias, SBOM, licencias, redistribución de modelos/binarios, ACL de bridge/temporales, SSRF/redirects, manejo de symlinks, firma, política de privacidad/retención y consentimiento Azure/URL.  
 **Aceptación:** checklist firmado, sin secrets en paquete/logs, instalador firmado y avisos legales disponibles.
 
-#### P0-08 — Licencia comercial de los modelos
+#### P0-08 — Licencia comercial de los modelos — ✅ completado el 1 de agosto de 2026
+
+**Resultado:** los cinco modelos permiten uso comercial y redistribución (Apache 2.0 × 3, MIT × 2). No hace falta sustituir ninguno por motivos de licencia. El *gate* de Cohere resulta ser sólo de canal, no legal, y como Apache 2.0 permite redistribuir, los pesos pueden alojarse o incluirse y eliminar ese paso de onboarding. **El bloqueador real resultó ser otro:** el FFmpeg incluido es una compilación GPL-3.0. Ver `MODEL_AND_BINARY_LICENSES.md` y P0-09.
+
 
 **Motivo:** el plan de producto contempla vender el programa. Cohere Transcribe es un modelo *gated* en Hugging Face y el permiso de descarga no equivale a permiso de uso comercial ni de redistribución. Sin esto no hay precio ni empaquetado posibles.  
 **Acciones:** leer los términos de Cohere Transcribe, Qwen3 Forced Aligner, Silero VAD, Hy-MT2 y M2M100 en su versión vigente; determinar para cada uno si permiten uso comercial del usuario final, uso comercial del producto que los orquesta y redistribución dentro de un instalador; decidir en consecuencia si el modelo se empaqueta o lo descarga el usuario con su propia cuenta y aceptación; documentar el inventario de licencias.  
@@ -320,6 +323,15 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 5. huella que quepa con margen en 8 GB de VRAM.
 
 La lista corta no decide nada por sí sola: la elección final se toma con las mediciones de P0-04 y **antes** de gastar en el corpus humano. Sólo hay que evitar llegar a esa fase sin candidatos preparados.
+
+#### P0-09 — Sustituir FFmpeg por una compilación LGPL
+
+**Motivo:** el binario actual proviene de `ffmpeg-static`, que se declara `GPL-3.0-or-later` y se compiló con `--enable-gpl --enable-version3`. Distribuirlo dentro de una aplicación propietaria de pago abre la discusión de si la obra combinada queda sujeta a GPL. No es terreno donde deba apoyarse un producto que se vende.  
+**Por qué es barato:** D-002 garantiza que el video nunca se recodifica, así que el producto no invoca ningún codificador GPL. x264, x265 y Xvid están en la compilación pero nunca se usan. Demuxear, decodificar audio, escribir PCM y copiar streams no requiere GPL.  
+**Acciones:** compilar FFmpeg y ffprobe sin `--enable-gpl` ni `--enable-version3` y sin codificadores GPL; fijarlos como sidecars por plataforma en `sidecars/ffmpeg`; retirar `ffmpeg-static` y `ffprobe-static` de las dependencias del paquete distribuido; añadir el apartado de licencias de terceros al instalador.  
+**Aceptación:** `ffmpeg -version` del binario distribuido no muestra `--enable-gpl`; la suite multimedia y de mux sigue pasando; el instalador incluye los avisos LGPL y de atribución.  
+**Bloquea:** distribución comercial.  
+**Documento:** `MODEL_AND_BINARY_LICENSES.md` §4.
 
 ### P1 — Completar el producto después de estabilizar distribución
 
@@ -411,10 +423,12 @@ Subsistema nuevo completo: activación, límite de la versión gratuita, plan po
 
 Sin añadir nuevas funciones visibles, el orden más seguro es:
 
-1. P0-08 licencia comercial de los modelos. Es lectura y decisión, no código; puede avanzar en paralelo y bloquea el precio.
-2. P0-01 línea base Git.
-3. P0-00 portabilidad estructural Apple Silicon, sin detener la estabilización Windows.
-4. Diseñar P0-02 y P0-03 juntos: paquete base pequeño + modelos descargables reutilizables en ambas plataformas.
+~~1. P0-08 licencia comercial de los modelos.~~ Hecho: los modelos están limpios; apareció P0-09 en su lugar.  
+~~2. P0-01 línea base Git.~~ Hecho: `baseline-0.0.1`.  
+~~3. P0-00 portabilidad estructural Apple Silicon.~~ Hecho.
+
+1. P0-09 sustituir FFmpeg por una compilación LGPL. Bloquea la distribución comercial y conviene resolverlo antes de diseñar el instalador, no después.
+2. Diseñar P0-02 y P0-03 juntos: paquete base pequeño + modelos descargables reutilizables en ambas plataformas.
 5. Ejecutar MAC-1 en cuanto exista acceso a un Mac Apple Silicon.
 6. MAC-2 motor local MPS. Es la puerta que confirma o tumba el posicionamiento comercial; no publicar el titular “nativo en Mac” antes de cerrarla.
 7. P0-05 escenarios de recuperación antes de una prueba larga cara y antes de cobrar.

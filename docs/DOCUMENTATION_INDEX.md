@@ -27,6 +27,7 @@ Estado auditado: **1 de agosto de 2026**.
 | `STUDIO_REVIEW.md` | Operación y seguridad del editor sincronizado. |
 | `DIAGNOSTICS.md` | Contenido y redacción del diagnóstico exportable. |
 | `URL_AND_TEXT_OUTPUT.md` | Descarga segura por enlace y salida TXT/SRT. |
+| `MODEL_AND_BINARY_LICENSES.md` | Inventario de licencias de modelos y binarios, decisión de empaquetado y lista corta de candidatos. |
 | `REUSE.md` | Lógica consultada en `G:\Claude\Downloaders`; esa carpeta sigue siendo sólo lectura. |
 | `PHASE_0.md` | Protocolo y evidencia histórica de la primera validación técnica. |
 

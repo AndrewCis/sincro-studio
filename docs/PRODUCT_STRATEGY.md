@@ -35,10 +35,10 @@ Razones que sostienen la elección:
 
 Esta es la parte que el plan comercial no puede saltarse. Hoy:
 
-- **No existe una sola línea de código específica de macOS.** MAC-0 no está hecho; el contrato `ComputeCapabilities` no existe en el repositorio.
-- **Cohere Transcribe y Qwen Forced Aligner están marcados "no portables actualmente"** en `MACOS_APPLE_SILICON_PLAN.md`: los workers exigen `torch.cuda` y `cuda:0`.
+- **Nada se ha ejecutado nunca en hardware Apple.** MAC-0 está completo desde el 1 de agosto de 2026 —contrato `ComputeCapabilities`, backend `cuda/mps/cpu` y resolución de runtimes por plataforma— pero eso quita el obstáculo, no demuestra que funcione.
+- **Los modelos siguen sin validarse en Metal.** El worker ya resuelve el dispositivo en lugar de fijar `cuda:0`, así que la ruta existe; falta comprobar que las operaciones de ambos modelos estén cubiertas y a qué velocidad.
 - **No hay un Mac Apple Silicon disponible** para ejecutar el spike MAC-1.
-- La aceleración Apple no es un interruptor. Que PyTorch tenga backend `mps` no demuestra que las operaciones de estos dos modelos concretos funcionen ni a qué velocidad.
+- La aceleración Apple no es un interruptor. Que PyTorch tenga backend `mps` no demuestra que las operaciones de estos dos modelos concretos funcionen ni a qué velocidad. **Señal favorable del 1 de agosto de 2026:** Cohere Transcribe declara soporte de runtime en `mlx-audio` para Apple Silicon, lo que abriría un camino que no depende de la cobertura de PyTorch MPS. Falta confirmarlo en hardware real.
 
 Consecuencia práctica: el titular "nativo en Mac" **sólo puede publicarse después de la puerta MAC-2**, cuando existan 10 minutos completos en Apple Silicon sin fallback silencioso y con tiempos medidos. Antes de esa fecha, la comunicación honesta es Windows con Mac anunciado como próximo, no al revés.
 
@@ -109,7 +109,9 @@ Entran al backlog priorizado de `STATUS_AND_BACKLOG.md`.
 
 Cohere Transcribe es un modelo *gated* en Hugging Face: cada instalación acepta sus condiciones para descargarlo. `PROJECT_HANDOFF.md` §8 ya advierte que permiso de descarga no equivale a permiso de redistribución dentro de un instalador. Vender añade una dimensión más: hace falta comprobar si sus términos permiten **uso comercial** por parte del usuario final y por parte del producto que lo orquesta.
 
-Esto no es un detalle legal para el final. Determina si existe precio posible, si el modelo puede empaquetarse o debe descargarlo el usuario con su propia cuenta, y si el titular "todo local" es viable con estos modelos concretos. Debe resolverse antes de fijar tarifa y antes de escribir la primera línea de la landing. Ver P0-08.
+**Resuelto el 1 de agosto de 2026.** Los cinco modelos permiten uso comercial y redistribución. El *gate* de Cohere es de canal, no legal, y como Apache 2.0 permite redistribuir, los pesos pueden alojarse e incluirse: desaparece la obligación de que cada comprador cree cuenta en Hugging Face.
+
+**Pero apareció otro bloqueador en su lugar:** el FFmpeg que incluye el repositorio es una compilación GPL-3.0 y no puede distribuirse dentro de un producto propietario de pago. Se sustituye por una compilación LGPL en P0-09. Es barato porque D-002 garantiza que el producto no usa ningún codificador GPL. Ver `MODEL_AND_BINARY_LICENSES.md`.
 
 Otros huecos menores:
 
@@ -161,7 +163,7 @@ Cada uno de estos es un producto distinto y diluye el mensaje:
 
 ## 4. Empaquetado y precio
 
-**Propuesta. Los rangos no están ratificados y dependen de resolver P0-08.**
+**Propuesta. Los rangos no están ratificados y dependen de resolver P0-09.**
 
 | Plan | Precio | Contenido |
 | --- | --- | --- |
@@ -181,9 +183,11 @@ Criterios:
 
 El plan comercial de 90 días sólo puede empezar cuando existe algo instalable. Secuencia real:
 
-1. **P0-08** — resolver licencia comercial de los modelos. Bloquea el precio.
-2. **P0-01** — línea base Git.
-3. **P0-00 / MAC-0** — portabilidad estructural, `ComputeCapabilities`.
+~~1. P0-08 licencia de los modelos.~~ Hecho: limpios.  
+~~2. P0-01 línea base Git.~~ Hecho.  
+~~3. P0-00 / MAC-0 portabilidad estructural.~~ Hecho.
+
+1. **P0-09** — FFmpeg LGPL. Sustituye a P0-08 como bloqueador del precio.
 4. **P0-02 + P0-03** — empaquetado y gestor de modelos, diseñados para las dos plataformas a la vez.
 5. **MAC-1** — spike en Mac real en cuanto haya hardware. Puerta: una fixture procesada por Azure en Apple Silicon.
 6. **MAC-2** — motor local MPS. **Aquí se decide si el titular es viable.**
@@ -255,13 +259,13 @@ Reglas de decisión:
 1. **Vertical:** documental independiente, e-learning corporativo o medios regionales. Condiciona diarización/SDH y el límite de la versión gratuita. Ver 1.3.
 2. **Nombre y dominio del producto.** `Sincro Studio` sigue siendo nombre de trabajo según el blueprint.
 3. **Cuenta Apple Developer.** Bloquea toda distribución en Mac.
-4. **Licencia comercial de los modelos.** Ver P0-08; bloquea el precio.
+4. ~~Licencia comercial de los modelos.~~ Resuelto: no bloquea. El bloqueador vigente es P0-09, FFmpeg LGPL.
 
 La pregunta "¿Mac usa aceleración Apple Silicon o CPU genérico?" ya está respondida por `MACOS_APPLE_SILICON_PLAN.md`: debe ser acelerada, y MAC-2 determina si es posible. Ejecutar Cohere y Qwen en CPU como experiencia predeterminada está descartado.
 
 ## 10. Resumen ejecutable
 
-1. Resolver la licencia comercial de los modelos.
+1. Sustituir FFmpeg por una compilación LGPL (P0-09).
 2. Línea base Git y portabilidad estructural MAC-0.
 3. Empaquetado y gestor de modelos para las dos plataformas.
 4. Spike MAC-1 y motor MPS MAC-2; ahí se confirma o cae el titular.

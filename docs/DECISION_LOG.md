@@ -163,9 +163,19 @@ Este registro evita que otro desarrollador vuelva a discutir decisiones ya tomad
 **Motivo:** cada uno es un producto distinto, diluye el mensaje y multiplica la superficie de mantenimiento. Los resúmenes con IA además chocan con D-007.  
 **Consecuencia:** una petición que caiga en esta lista se responde con un no razonado, no con una versión pequeña “por si acaso”. El quemado de subtítulos sigue siendo la única excepción admitida y sólo como modo explícitamente separado, nunca por defecto.
 
+## D-025 — FFmpeg se distribuye en compilación LGPL, nunca GPL
+
+**Estado:** vigente; la sustitución es P0-09.  
+**Decisión:** el binario que acompañe al producto debe compilarse sin `--enable-gpl` ni `--enable-version3` y sin codificadores GPL. El actual, procedente de `ffmpeg-static`, es GPL-3.0 y no puede distribuirse en un producto propietario de pago.  
+**Motivo:** una compilación GPL abre la discusión de si la obra combinada queda sujeta a GPL, es decir, si obligaría a publicar Sincro Studio entero bajo esa licencia. Existe el argumento de que invocarlo como proceso separado no crea obra derivada, pero es terreno discutido y no es donde debe apoyarse un producto que se vende.  
+**Por qué no cuesta nada:** D-002 ya garantiza que el video nunca se recodifica, así que el producto no invoca ningún codificador GPL. x264, x265 y Xvid están en la compilación actual y no se usan jamás. Demuxear, decodificar audio, escribir PCM y copiar streams no requiere GPL.  
+**Consecuencia:** no volver a añadir `ffmpeg-static` ni una compilación “essentials” de terceros al paquete distribuido sin comprobar sus flags. Cualquier función futura que necesitara un codificador GPL —quemar subtítulos, por ejemplo— debe resolverse con otro códec o quedarse fuera. Ver `MODEL_AND_BINARY_LICENSES.md` §4.
+
 ## D-024 — El modelo local se mantiene sustituible, y se decide antes de P0-04
 
 **Estado:** vigente.  
 **Decisión:** no sustituir Cohere ni Qwen ahora. Mantener la costura genérica que ya existe y terminar de generalizarla dentro de MAC-0, sin abrir un trabajo aparte. El punto de no retorno es **P0-04**: el modelo debe quedar decidido antes de gastar en corpus humano y ejecuciones reales de 60/90 minutos.  
 **Motivo:** el contrato neutral de D-003 ya aísla el modelo y el acoplamiento real está acotado a dos funciones del worker. Lo caro no es reescribir esas funciones sino repetir la validación: el benchmark, los picos de VRAM, el WER/CER y el corpus pertenecen al modelo con el que se midieron. Cambiar antes de P0-04 cuesta días; cambiar después cuesta repetir toda la evidencia. Además hoy no hay datos para elegir un reemplazo: el corpus que serviría para compararlos es justamente el que aún no existe.  
+**Actualización del 1 de agosto de 2026:** P0-08 confirmó que los cinco modelos permiten uso comercial y redistribución, así que **no hay presión de licencia para sustituir ninguno**. La lista corta de candidatos queda sólo como seguro frente al riesgo de Apple Silicon. Además, Cohere Transcribe declara soporte de runtime en `mlx-audio`, lo que baja ese riesgo si se confirma en MAC-1. Ver `MODEL_AND_BINARY_LICENSES.md`.
+
 **Consecuencia:** ninguna función nueva puede asumir que el modelo es Cohere o Qwen fuera de `workers/local-asr/worker.py`. La elección de MAC-0 de separar dispositivo y métricas de `nvidia-smi` cubre la mitad del trabajo de sustitución, así que no se presupuesta dos veces. La evaluación de candidatos se hace dentro de P0-08, junto con la licencia, porque son la misma decisión: un modelo que no permita uso comercial obliga a cambiar igual. Ver `ARCHITECTURE.md`, sección “Cambiar el modelo del motor local”.

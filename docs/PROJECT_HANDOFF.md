@@ -471,6 +471,7 @@ No cambiar estas ubicaciones sin migración y documentación. No borrar datos de
 
 - Electron 43, React 19, Vite 8, TypeScript 5.8, Node 22+.
 - Python 3.12, PyTorch 2.10, torchaudio 2.10, Transformers 5.x, Accelerate, bitsandbytes 0.50, Silero VAD, soundfile/librosa y yt-dlp.
+- Inventario completo verificado el 1 de agosto de 2026 en `MODEL_AND_BINARY_LICENSES.md`: los cinco modelos permiten uso comercial y redistribución (Apache 2.0 × 3, MIT × 2). El FFmpeg incluido, en cambio, es GPL-3.0 y debe sustituirse antes de vender (P0-09).
 - Hy-MT2 figura como Apache 2.0 y M2M100 como MIT según la documentación ya auditada.
 - Cohere Transcribe es gated en Hugging Face: cada instalación debe aceptar sus condiciones y disponer de acceso.
 - Antes de distribuir, generar un inventario de licencias completo. No asumir que el permiso de descarga de un modelo equivale automáticamente a permiso de redistribución dentro del instalador.
@@ -488,6 +489,6 @@ No cambiar estas ubicaciones sin migración y documentación. No borrar datos de
 8. Azure no tiene E2E real autorizado.
 9. Sólo español tiene validación ASR real y la traducción tiene una muestra pequeña.
 10. Falta la auditoría de accesibilidad y seguridad de release.
-11. Si además se pretende vender: no está resuelta la licencia de uso comercial de los modelos (P0-08) ni existe subsistema de licenciamiento (P1-17). macOS, que es la plataforma del posicionamiento comercial, aún no tiene código.
+11. Si además se pretende vender: el FFmpeg incluido es GPL-3.0 y debe recompilarse como LGPL (P0-09), y no existe subsistema de licenciamiento (P1-17). Las licencias de los modelos ya no bloquean. macOS, la plataforma del posicionamiento comercial, aún no se ha ejecutado en hardware real.
 
 El backlog accionable y sus criterios están en `STATUS_AND_BACKLOG.md`.
