@@ -233,6 +233,42 @@ Hy-MT2 1.8B           3.452 MiB pico; funcional con pérdida menor de tiempo ver
 
 Son muestras funcionales pequeñas, no un benchmark comparable con Google Translate, ChatGPT u otros sistemas.
 
+## Reconformado sobre voz real — 2 de agosto de 2026
+
+Se construyó un remontaje a partir de una lección real de 8,2 minutos: cuatro bloques de 123 s
+(A B C D), se elimina B y se reordena a **C A D**. Como los bloques son de duración conocida, el
+resultado se compara contra la posición correcta en lugar de juzgarse a ojo.
+
+Se probaron las dos variantes que separan el caso ideal del caso real.
+
+```text
+                            cobertura   runs   reconformados   error
+remontaje sin recodificar        100 %      3       86 / 118    0 ms
+remontaje con AAC (dos pasadas)  1,8 %      5        0 / 118      —
+```
+
+**Sin recodificar el resultado es exacto**, no aproximado:
+
+```text
+86 cues trasladados          error máximo 0 ms · mediana 0 ms
+30 huérfanos                 todos del bloque eliminado, correctamente
+ 0 cues mal colocados        ninguno que debía ser huérfano acabó colocado
+```
+
+Los 2 cues restantes quedaron marcados como partidos por un corte, que es lo correcto: cruzaban una
+frontera de montaje.
+
+**Con recodificación no funciona.** Y la causa está identificada, no es un misterio: la huella
+combina energía absoluta y tasa de cruces por cero, y ambas se calculan sobre las muestras exactas.
+Un códec con pérdida altera la forma de onda —especialmente en agudos, que es donde vive la tasa de
+cruces por cero— y los códigos dejan de coincidir. El diseño partía de que «el audio que sobrevive
+es idéntico», y eso es cierto de la **línea de tiempo** pero no del **archivo exportado**.
+
+Consecuencia práctica: hoy el reconformado sirve cuando el montador entrega audio sin pérdida
+—WAV, AIFF, o un roundtrip que conserve las muestras— y no sirve con una exportación normal en AAC.
+Para el caso comercial hace falta una huella robusta a compresión: energía por sub-bandas y
+comparación por diferencias entre fotogramas en lugar de igualdad exacta de códigos.
+
 ## Comprobación del paquete
 
 `pnpm verify:package` se ejecuta sobre el instalador construido y cubre lo que una VM limpia tampoco enseñaría con claridad: qué viaja dentro del paquete y dónde resuelve sus rutas una instalación sin entorno de desarrollo. Veinte comprobaciones, todas sobre el paquete real.

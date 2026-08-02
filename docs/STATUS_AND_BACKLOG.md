@@ -112,7 +112,7 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Glosario/terminología | ⬜ | Útil tanto para revisión como traducción. |
 | QA humano validado por idioma | ⬜ | Matriz aún sin ejecutar. |
 | Diarización y hablantes | ➖ | El producto actual se optimiza para un hablante. **Atado a la elección de vertical:** si el vertical es documental (entrevistas multihablante) o si se persigue SDH como requisito legal, esto deja de ser opcional. Ver `PRODUCT_STRATEGY.md` §1.3. |
-| Reconformado a nueva versión del corte | 🧪 | Núcleo funcionando y medible por CLI (`pnpm conform`): localiza regiones conservadas incluso reordenadas, traslada los cues y marca los huérfanos. Falta interfaz y validación con material editorial real. Ver P1-13. |
+| Reconformado a nueva versión del corte | 🧪 | **Exacto con audio idéntico, inservible con audio reencodificado.** Medido el 2 de agosto de 2026 sobre voz real: sin recodificar, 86 cues trasladados con 0 ms de error y ningún falso positivo; con AAC de por medio, 0 de 118. Necesita otra huella antes de servir para un montador. Ver P1-13. |
 | Detección de cambios de plano y snap | ⬜ | Norma de distribución; viable con el FFmpeg del pipeline. Ver P1-15. |
 | Detección automática de idioma | ➖ | Cohere requiere idioma explícito. |
 
@@ -455,7 +455,29 @@ Un cue cuyos extremos caen en regiones distintas quedó partido por un corte y *
 
 Verificado de extremo a extremo sobre un remontaje real (v1 = A B C, v2 = C A): dos regiones localizadas, 100 % de cobertura, los dos cues supervivientes trasladados a su nueva posición siguiendo el reordenamiento, y el cue sobre el material eliminado listado como `material-eliminado`.
 
-**Falta:** interfaz en el estudio, y validación con material editorial real en vez de tonos sintéticos. La tolerancia efectiva es de un fotograma de huella (100 ms) y no se ha medido sobre audio con reencodificación intermedia.
+**Medido con voz real el 2 de agosto de 2026, y el resultado acota lo que se puede prometer:**
+
+```text
+                            cobertura   reconformados   error
+remontaje sin recodificar        100 %       86 / 118    0 ms
+remontaje con AAC                1,8 %        0 / 118      —
+```
+
+Con audio idéntico el traslado es **exacto**: 0 ms de error en los 86 cues, los 30 huérfanos son
+justo los del bloque eliminado y ningún cue acabó mal colocado. Con recodificación de por medio no
+localiza nada.
+
+La causa está identificada: la huella usa energía absoluta y tasa de cruces por cero sobre las
+muestras exactas, y un códec con pérdida altera ambas. El diseño asumía que «el audio que sobrevive
+es idéntico», cierto para la línea de tiempo pero no para el archivo exportado.
+
+**Falta, en este orden:**
+
+1. Una huella robusta a compresión —energía por sub-bandas y comparación por diferencias entre
+   fotogramas en vez de igualdad exacta de códigos— sin la cual la función no sirve para un montador
+   que exporta en AAC, que es el caso normal.
+2. Un remontaje hecho en DaVinci por el usuario, con sus ajustes reales de exportación.
+3. La interfaz en el estudio.
 
 
 Es la función diferencial del producto y también la de mayor riesgo técnico: es I+D, no una pantalla. Dado un SRT hecho sobre el corte v1 y un medio v2 con otro montaje, detectar qué segmentos sobreviven, cuáles se movieron y cuáles desaparecieron, y remapear los tiempos sin volver a transcribir. Base disponible: palabras temporizadas en `*.normalized.json`, extracción PCM y FFmpeg. Aceptación: sobre un par v1/v2 con cortes, reordenamientos y material eliminado, los cues supervivientes quedan sincronizados dentro de una tolerancia declarada, los huérfanos se marcan en lugar de colocarse a la fuerza, el original nunca se sobrescribe y el resultado es revisable en el estudio antes de guardar. Empezar por un prototipo medible en la CLI antes de tocar la interfaz.
