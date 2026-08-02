@@ -21,8 +21,10 @@ import {
   configureRuntimeLayout,
   detectComputeCapabilities,
   huggingFaceCacheDirectory,
+  pythonRuntimeCandidates,
   sidecarDirectory
 } from "../../../packages/platform-core/src/index.js";
+import { inspectPythonRuntime } from "../../../packages/python-runtime/src/index.js";
 import { runAzureDesktopJob } from "./azure-job.js";
 import { AzureRuntime } from "./azure-runtime.js";
 import type {
@@ -201,6 +203,16 @@ async function modelsSnapshot(): Promise<DesktopModelsSnapshot> {
  * el puente NLE, y fallar tres horas después por un modelo ausente es el peor momento posible.
  */
 async function assertLocalEngineReady(): Promise<void> {
+  // El motor primero: sin intérprete el trabajo moriría dentro del proveedor con un `spawn ENOENT`,
+  // que no le dice nada a nadie. Con modelos descargados y Python ausente pasaba exactamente eso.
+  const runtimeDirectory = pythonRuntimeCandidates().at(-1)!;
+  const runtime = await inspectPythonRuntime(runtimeDirectory);
+  if (runtime.status !== "ready") {
+    throw new Error(
+      `${runtime.detail} Instálalo desde Configuración → Modelos, o usa Azure Speech.`
+    );
+  }
+
   const cacheRoot = modelCacheRoot();
   const states = await inspectModelCatalog(cacheRoot);
   const missing = missingRequiredModels(states);

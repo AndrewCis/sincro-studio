@@ -314,7 +314,16 @@ Dos fallos reales que sólo aparecieron al ejecutarlo:
 **Acciones:** muestras autorizadas 2/10/60/90 min; transcripción humana; VAD conservative/balanced/strict; tres repeticiones de 10 min; local 60/90; Azure 10/60/90 sólo con autorización; medir WER/CER, puntuación, tiempos p50/p95, silencio, CPS, VRAM, tiempo/coste.  
 **Aceptación:** reporte versionado, cero OOM en equipo objetivo, pico <7,5 GiB, reanudación demostrada y afirmaciones de marketing limitadas a datos medidos.
 
-#### P0-05 — Recuperación y fallos de producción
+#### P0-05 — Recuperación y fallos de producción — 🧪 escenarios de datos cubiertos, faltan los de hardware
+
+**Hecho el 2 de agosto de 2026:** `tests/recovery.test.ts` y las pruebas de checkpoints del worker cubren los escenarios que se pueden provocar de verdad: matar el proceso a mitad conservando los bloques confirmados y descartando el que no llegó, checkpoint truncado, temporal huérfano de una escritura interrumpida, checkpoint de otro idioma, proveedor o rango temporal, cancelación conservando lo escrito, worker que muere sin resultado, y destino sin permiso de escritura. En Python: JSON truncado, archivo ausente, JSON que no es lista, hueco en medio del prefijo, entradas de más y entrada sin texto.
+
+**Hueco real corregido:** `assertLocalEngineReady` comprobaba modelos y disco pero no el intérprete. Con los modelos descargados y Python ausente, el trabajo moría dentro del proveedor con un `spawn ENOENT` que no le dice nada a nadie. Ahora se comprueba primero y el mensaje indica qué hacer.
+
+**Principio que comparten todas:** un checkpoint aceptado a medias es peor que ninguno, porque produce un subtítulo silenciosamente incompleto en vez de un error. Un hueco en el prefijo detiene la recuperación en lugar de saltárselo.
+
+**Falta:** los escenarios que dependen de hardware o de servicios reales —OOM de CUDA verdadero, disco lleno de verdad, SAS caducada contra Azure real, red caída a mitad de un trabajo largo— y matar Electron durante una transcripción real de una hora.
+
 
 **Motivo:** existen checkpoints, pero faltan pruebas destructivas completas.  
 **Escenarios:** matar Electron, matar Python, cancelar, apagar red, SAS caducada, disco lleno, sin permisos, archivo movido, modelo corrupto, CUDA OOM, FFmpeg fallido y cierre durante exportación.  
