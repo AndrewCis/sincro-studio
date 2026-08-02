@@ -1,0 +1,289 @@
+/**
+ * Descarga reanudable de modelos.
+ *
+ * Tres cosas que el motor no puede dar por supuestas:
+ *
+ *   1. **El origen.** La URL base es configurable para poder apuntar a Hugging Face, a un espejo o
+ *      a alojamiento propio sin tocar el motor. La decisión comercial de dónde servir los pesos no
+ *      debe obligar a reescribir la descarga.
+ *   2. **Que el servidor admita rangos.** Se pide `Range` y se comprueba que responda `206`. Si
+ *      responde `200` está mandando el archivo entero y hay que empezar de cero: dar por bueno el
+ *      rango produciría un archivo corrupto que además pasaría la comprobación de tamaño.
+ *   3. **Que lo descargado sea lo pedido.** Los archivos LFS traen `sha256` y se verifica. Un
+ *      tamaño correcto no demuestra contenido correcto.
+ */
+
+import { createHash } from "node:crypto";
+import { mkdir, open, rename, rm, stat } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import type { ModelDescriptor } from "./index.js";
+
+export interface ModelSource {
+  /** Origen de los archivos. Permite Hugging Face, un espejo o alojamiento propio. */
+  baseUrl: string;
+  /** Sólo necesario para repositorios restringidos. Nunca se registra ni se muestra. */
+  token?: string;
+}
+
+export const HUGGING_FACE_SOURCE: ModelSource = { baseUrl: "https://huggingface.co" };
+
+export interface RemoteFile {
+  path: string;
+  sizeBytes: number;
+  /** Sólo los archivos LFS lo traen; son justamente los pesos, que es lo que importa verificar. */
+  sha256: string | null;
+}
+
+export interface DownloadProgress {
+  modelId: string;
+  file: string;
+  fileIndex: number;
+  fileCount: number;
+  receivedBytes: number;
+  totalBytes: number;
+  fraction: number;
+}
+
+export interface DownloadOptions {
+  cacheRoot: string;
+  source?: ModelSource;
+  signal?: AbortSignal;
+  onProgress?: (progress: DownloadProgress) => void;
+  /** Inyectable para poder probar el motor sin red. */
+  fetchImplementation?: typeof fetch;
+}
+
+export interface DownloadResult {
+  modelId: string;
+  downloadedBytes: number;
+  resumedBytes: number;
+  files: number;
+}
+
+export class ModelDownloadError extends Error {
+  readonly code: "range_unsupported" | "checksum_mismatch" | "http_error" | "listing_failed";
+
+  constructor(message: string, code: ModelDownloadError["code"]) {
+    super(message);
+    this.name = "ModelDownloadError";
+    this.code = code;
+  }
+}
+
+export function listingUrl(source: ModelSource, repository: string, revision: string): string {
+  return `${source.baseUrl.replace(/\/+$/u, "")}/api/models/${repository}/tree/${revision}?recursive=1`;
+}
+
+export function fileUrl(
+  source: ModelSource,
+  repository: string,
+  revision: string,
+  path: string
+): string {
+  const encoded = path.split("/").map(encodeURIComponent).join("/");
+  return `${source.baseUrl.replace(/\/+$/u, "")}/${repository}/resolve/${revision}/${encoded}`;
+}
+
+/**
+ * Interpreta el listado de un repositorio. Se descartan directorios y entradas sin tamaño: el
+ * plan de descarga necesita bytes reales para poder avisar del espacio antes de empezar.
+ */
+export function parseRemoteListing(raw: unknown): RemoteFile[] {
+  if (!Array.isArray(raw)) return [];
+  const files: RemoteFile[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const record = entry as { type?: unknown; path?: unknown; size?: unknown; lfs?: unknown };
+    if (record.type !== "file") continue;
+    if (typeof record.path !== "string" || typeof record.size !== "number") continue;
+    const lfs = record.lfs as { oid?: unknown } | undefined;
+    const oid = typeof lfs?.oid === "string" ? lfs.oid.replace(/^sha256:/u, "") : null;
+    files.push({ path: record.path, sizeBytes: record.size, sha256: oid });
+  }
+  return files;
+}
+
+export interface ResumeDecision {
+  /** El archivo ya está completo y no hay que pedir nada. */
+  complete: boolean;
+  /** Byte por el que continuar. Cero significa empezar de nuevo. */
+  offset: number;
+}
+
+/**
+ * Decide desde dónde continuar. Un archivo parcial más grande de lo esperado no se reanuda: sólo
+ * puede venir de una descarga corrupta o de un cambio de revisión, y continuar lo empeoraría.
+ */
+export function resumeDecision(existingBytes: number, expectedBytes: number): ResumeDecision {
+  if (existingBytes <= 0) return { complete: false, offset: 0 };
+  if (existingBytes === expectedBytes) return { complete: true, offset: existingBytes };
+  if (existingBytes > expectedBytes) return { complete: false, offset: 0 };
+  return { complete: false, offset: existingBytes };
+}
+
+async function fileSize(path: string): Promise<number> {
+  const info = await stat(path).catch(() => null);
+  return info?.isFile() ? info.size : 0;
+}
+
+async function fetchListing(
+  descriptor: ModelDescriptor,
+  revision: string,
+  source: ModelSource,
+  request: typeof fetch,
+  signal: AbortSignal | undefined
+): Promise<RemoteFile[]> {
+  const headers: Record<string, string> = {};
+  if (source.token) headers.Authorization = `Bearer ${source.token}`;
+  const response = await request(listingUrl(source, descriptor.repository, revision), {
+    headers,
+    ...(signal ? { signal } : {})
+  }).catch(() => null);
+  if (!response || !response.ok) {
+    throw new ModelDownloadError(
+      `No se pudo listar ${descriptor.repository}${response ? ` (HTTP ${response.status})` : ""}.`,
+      "listing_failed"
+    );
+  }
+  return parseRemoteListing(await response.json());
+}
+
+/**
+ * Descarga un archivo con reanudación y verificación.
+ *
+ * Escribe en `<destino>.incomplete` y renombra sólo al terminar y verificar, de modo que un corte
+ * nunca deja un archivo aparentemente válido en su sitio definitivo.
+ */
+async function downloadFile(
+  url: string,
+  destination: string,
+  expected: RemoteFile,
+  source: ModelSource,
+  request: typeof fetch,
+  signal: AbortSignal | undefined,
+  onChunk: (bytes: number) => void
+): Promise<{ downloaded: number; resumed: number }> {
+  if (await fileSize(destination) === expected.sizeBytes && expected.sizeBytes > 0) {
+    return { downloaded: 0, resumed: expected.sizeBytes };
+  }
+
+  const partial = `${destination}.incomplete`;
+  await mkdir(dirname(destination), { recursive: true });
+  const decision = resumeDecision(await fileSize(partial), expected.sizeBytes);
+  if (decision.complete) {
+    await rename(partial, destination);
+    return { downloaded: 0, resumed: expected.sizeBytes };
+  }
+
+  const headers: Record<string, string> = {};
+  if (source.token) headers.Authorization = `Bearer ${source.token}`;
+  if (decision.offset > 0) headers.Range = `bytes=${decision.offset}-`;
+
+  const response = await request(url, { headers, ...(signal ? { signal } : {}) });
+  if (!response.ok || !response.body) {
+    throw new ModelDownloadError(`HTTP ${response.status} al descargar ${expected.path}.`, "http_error");
+  }
+
+  // Un 200 ante una petición con Range significa que el servidor manda el archivo completo.
+  // Continuar añadiendo produciría un archivo corrupto del tamaño correcto.
+  let offset = decision.offset;
+  if (offset > 0 && response.status !== 206) {
+    offset = 0;
+    await rm(partial, { force: true });
+  }
+
+  const hash = createHash("sha256");
+  // Reanudar impide calcular el hash del contenido ya escrito, así que sólo se verifica cuando la
+  // descarga fue íntegra. Reconstruir el hash releyendo el archivo sería posible pero costoso.
+  const verifiable = offset === 0 && expected.sha256 !== null;
+
+  // Cada trozo se escribe explícitamente en lugar de usar `pipeline`. Con un stream, una conexión
+  // cortada destruye el destino sin volcar el búfer y no queda nada que reanudar, que es justo lo
+  // contrario de lo que este motor promete.
+  let downloaded = 0;
+  const handle = await open(partial, offset > 0 ? "a" : "w");
+  try {
+    const reader = response.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = Buffer.from(value);
+      await handle.write(chunk);
+      downloaded += chunk.byteLength;
+      if (verifiable) hash.update(chunk);
+      onChunk(chunk.byteLength);
+    }
+  } finally {
+    await handle.close();
+  }
+
+  if (verifiable) {
+    const digest = hash.digest("hex");
+    if (digest !== expected.sha256) {
+      await rm(partial, { force: true });
+      throw new ModelDownloadError(
+        `El archivo ${expected.path} no coincide con su checksum; se descartó para volver a intentarlo.`,
+        "checksum_mismatch"
+      );
+    }
+  }
+
+  await rename(partial, destination);
+  return { downloaded, resumed: offset };
+}
+
+/** Descarga los archivos que falten de un modelo dejando la caché con el formato de Hugging Face. */
+export async function downloadModel(
+  descriptor: ModelDescriptor,
+  revision: string,
+  options: DownloadOptions
+): Promise<DownloadResult> {
+  const source = options.source ?? HUGGING_FACE_SOURCE;
+  const request = options.fetchImplementation ?? fetch;
+  const files = await fetchListing(descriptor, revision, source, request, options.signal);
+  if (files.length === 0) {
+    throw new ModelDownloadError(`El listado de ${descriptor.repository} vino vacío.`, "listing_failed");
+  }
+
+  const snapshot = join(
+    options.cacheRoot,
+    "hub",
+    `models--${descriptor.repository.replace(/\//gu, "--")}`,
+    "snapshots",
+    revision
+  );
+  const totalBytes = files.reduce((total, file) => total + file.sizeBytes, 0);
+
+  let receivedBytes = 0;
+  let downloadedBytes = 0;
+  let resumedBytes = 0;
+
+  for (const [index, file] of files.entries()) {
+    options.signal?.throwIfAborted();
+    const result = await downloadFile(
+      fileUrl(source, descriptor.repository, revision, file.path),
+      join(snapshot, file.path),
+      file,
+      source,
+      request,
+      options.signal,
+      (bytes) => {
+        receivedBytes += bytes;
+        options.onProgress?.({
+          modelId: descriptor.id,
+          file: file.path,
+          fileIndex: index,
+          fileCount: files.length,
+          receivedBytes,
+          totalBytes,
+          fraction: totalBytes > 0 ? Math.min(1, receivedBytes / totalBytes) : 0
+        });
+      }
+    );
+    downloadedBytes += result.downloaded;
+    resumedBytes += result.resumed;
+    if (result.downloaded === 0) receivedBytes += result.resumed;
+  }
+
+  return { modelId: descriptor.id, downloadedBytes, resumedBytes, files: files.length };
+}

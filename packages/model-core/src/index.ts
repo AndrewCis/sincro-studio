@@ -13,6 +13,8 @@
 import { readFile, readdir, stat, statfs } from "node:fs/promises";
 import { join } from "node:path";
 
+export * from "./download.js";
+
 export type ModelPurpose = "transcription" | "alignment" | "translation";
 export type ModelRequirement = "required" | "optional";
 export type ModelStatus = "ready" | "incomplete" | "missing";
