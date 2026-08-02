@@ -4,12 +4,31 @@ import { basename, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } from "electron";
 import { resolveMediaBinary, runCommand, sanitizeBaseName } from "../../../packages/media-core/src/index.js";
-import { detectComputeCapabilities } from "../../../packages/platform-core/src/index.js";
+import {
+  checkDiskSpace,
+  executeCleanupPlan,
+  fetchModel,
+  freeDiskBytes,
+  inspectModelCatalog,
+  missingRequiredModels,
+  planModelDownloads,
+  planModelRemoval,
+  planModelRepair,
+  MODEL_CATALOG,
+  type ModelDescriptor
+} from "../../../packages/model-core/src/index.js";
+import {
+  detectComputeCapabilities,
+  huggingFaceCacheDirectory
+} from "../../../packages/platform-core/src/index.js";
 import { runAzureDesktopJob } from "./azure-job.js";
 import { AzureRuntime } from "./azure-runtime.js";
 import type {
   AzureSettingsInput,
+  DesktopCleanupPlan,
   DesktopComputeCapabilities,
+  DesktopModelProgress,
+  DesktopModelsSnapshot,
   DesktopJobProgress,
   DesktopJobResult,
   DesktopStudioOpenRequest,
@@ -97,6 +116,88 @@ function allowedExternalUrl(value: unknown): string {
     throw new TypeError("El enlace externo no pertenece a Microsoft.");
   }
   return url.toString();
+}
+
+/** Descargas de modelos en curso, para poder cancelarlas desde la interfaz. */
+const modelDownloads = new Map<string, AbortController>();
+
+function modelCacheRoot(): string {
+  return process.env.HF_HOME ?? huggingFaceCacheDirectory();
+}
+
+function modelDescriptor(value: unknown): ModelDescriptor {
+  const descriptor = MODEL_CATALOG.find((candidate) => candidate.id === value);
+  if (!descriptor) throw new Error("El modelo solicitado no existe.");
+  return descriptor;
+}
+
+function cleanupAction(value: unknown): "repair" | "remove" {
+  if (value !== "repair" && value !== "remove") throw new Error("Acción de mantenimiento no válida.");
+  return value;
+}
+
+async function modelCleanupPlan(descriptor: ModelDescriptor, action: "repair" | "remove") {
+  const cacheRoot = modelCacheRoot();
+  return action === "repair"
+    ? planModelRepair(cacheRoot, descriptor)
+    : planModelRemoval(cacheRoot, descriptor);
+}
+
+async function modelsSnapshot(): Promise<DesktopModelsSnapshot> {
+  const cacheRoot = modelCacheRoot();
+  const states = await inspectModelCatalog(cacheRoot);
+  const pending = planModelDownloads(
+    states,
+    MODEL_CATALOG.filter((model) => model.requirement === "required").map((model) => model.id)
+  );
+  return {
+    cacheRoot,
+    freeBytes: await freeDiskBytes(cacheRoot).catch(() => null),
+    missingRequired: missingRequiredModels(states).length,
+    pendingRequiredBytes: pending.totalBytes,
+    models: states.map((state) => ({
+      id: state.descriptor.id,
+      repository: state.descriptor.repository,
+      purpose: state.descriptor.purpose,
+      requirement: state.descriptor.requirement,
+      status: state.status,
+      approximateBytes: state.descriptor.approximateBytes,
+      presentBytes: state.presentBytes,
+      neededFor: state.descriptor.neededFor,
+      detail: state.detail,
+      license: state.descriptor.license
+    }))
+  };
+}
+
+/**
+ * Impide arrancar un trabajo local que no puede terminar.
+ *
+ * Se comprueba en main y no sólo en la interfaz: un trabajo puede iniciarse desde la cola o desde
+ * el puente NLE, y fallar tres horas después por un modelo ausente es el peor momento posible.
+ */
+async function assertLocalEngineReady(): Promise<void> {
+  const cacheRoot = modelCacheRoot();
+  const states = await inspectModelCatalog(cacheRoot);
+  const missing = missingRequiredModels(states);
+  if (missing.length > 0) {
+    const names = missing.map((state) => state.descriptor.repository).join(", ");
+    throw new Error(
+      `Faltan modelos para transcribir en este equipo (${names}). `
+      + "Descárgalos desde Configuración → Modelos, o usa Azure Speech."
+    );
+  }
+  const plan = planModelDownloads(states, []);
+  const freeBytes = await freeDiskBytes(cacheRoot).catch(() => null);
+  if (freeBytes !== null) {
+    const verdict = checkDiskSpace(plan.totalBytes, freeBytes);
+    if (!verdict.ok) {
+      throw new Error(
+        `No hay espacio suficiente para trabajar: faltan aproximadamente `
+        + `${Math.ceil(verdict.shortfallBytes / 1024 ** 2)} MiB en el disco de la caché.`
+      );
+    }
+  }
 }
 
 function timestamp(): string {
@@ -447,6 +548,61 @@ function registerIpc(): void {
     target.setFullScreen(value);
     return value;
   });
+  ipcMain.handle("models:list", async (): Promise<DesktopModelsSnapshot> => modelsSnapshot());
+
+  ipcMain.handle("models:download", async (event, value: unknown): Promise<DesktopModelsSnapshot> => {
+    const descriptor = modelDescriptor(value);
+    if (modelDownloads.has(descriptor.id)) throw new Error("Ese modelo ya se está descargando.");
+    const controller = new AbortController();
+    modelDownloads.set(descriptor.id, controller);
+    const sender = event.sender;
+    try {
+      await fetchModel(descriptor, {
+        cacheRoot: modelCacheRoot(),
+        signal: controller.signal,
+        onProgress: (progress) => {
+          if (sender.isDestroyed()) return;
+          sender.send("models:progress", {
+            modelId: progress.modelId,
+            file: progress.file,
+            fraction: progress.fraction,
+            receivedBytes: progress.receivedBytes,
+            totalBytes: progress.totalBytes
+          } satisfies DesktopModelProgress);
+        }
+      });
+    } finally {
+      modelDownloads.delete(descriptor.id);
+    }
+    return modelsSnapshot();
+  });
+
+  ipcMain.handle("models:cancel", async (_event, value: unknown): Promise<boolean> => {
+    const controller = modelDownloads.get(modelDescriptor(value).id);
+    if (!controller) return false;
+    controller.abort();
+    return true;
+  });
+
+  ipcMain.handle("models:plan", async (_event, value: unknown, action: unknown): Promise<DesktopCleanupPlan> => {
+    const plan = await modelCleanupPlan(modelDescriptor(value), cleanupAction(action));
+    return {
+      modelId: plan.modelId,
+      items: plan.items.length,
+      freedBytes: plan.freedBytes,
+      removesRequiredModel: plan.removesRequiredModel,
+      detail: plan.detail
+    };
+  });
+
+  ipcMain.handle("models:apply", async (_event, value: unknown, action: unknown): Promise<DesktopModelsSnapshot> => {
+    const descriptor = modelDescriptor(value);
+    const plan = await modelCleanupPlan(descriptor, cleanupAction(action));
+    // La confirmación la da el usuario en la interfaz; este canal es el punto donde se materializa.
+    await executeCleanupPlan(modelCacheRoot(), plan, { confirmed: true });
+    return modelsSnapshot();
+  });
+
   ipcMain.handle("compute:capabilities", async (): Promise<DesktopComputeCapabilities> => {
     const capabilities = await detectComputeCapabilities();
     return {
@@ -492,6 +648,7 @@ function registerIpc(): void {
     await shell.openExternal(allowedExternalUrl(value));
   });
   ipcMain.handle("job:start", async (event, value: unknown) => {
+    if ((value as { provider?: unknown } | null)?.provider === "local") await assertLocalEngineReady();
     return executeDesktopJob(value, (update) => event.sender.send("job:progress", update));
   });
   ipcMain.handle("job:cancel", (_event, jobId: unknown) => {

@@ -12,6 +12,7 @@ import { isUiLanguage, LANGUAGE_FIELD_LABEL, stageLabel, UI_COPY, UI_LANGUAGE_OP
 import { buildSubtitlePreview, channelPositionLabel, formatBytes, formatDuration, outputFormatForDeliverables, stageIndex, transcriptionModelLabel } from "../apps/ui/src/presentation.js";
 import { createExportQueueItem, exportQueueCounts, replaceExportQueueItemRequest, runSequentialExportQueue } from "../apps/ui/src/queue.js";
 import { THEME_UI_COPY } from "../apps/ui/src/theme-i18n.js";
+import { MODELS_UI_COPY } from "../apps/ui/src/models-i18n.js";
 import { friendlyErrorMessage } from "../apps/ui/src/errors.js";
 import type { DesktopJobResult, DesktopMediaInspection, DesktopQueueItemRecord } from "../apps/desktop/src/contracts.js";
 import type { MediaInspection } from "../packages/media-core/src/index.js";
@@ -413,4 +414,20 @@ test("valida Azure sin devolver secretos a la interfaz", () => {
   assert.equal(preserved.key, stored.key);
   assert.equal(preserved.containerSasUrl, stored.containerSasUrl);
   assert.throws(() => validateAzureSettingsInput({ ...preserved, authMode: "entra", endpoint: "", clientId: "" }, stored), /endpoint personalizado/);
+});
+
+test("el gestor de modelos está traducido en los nueve idiomas de interfaz", () => {
+  const reference = Object.keys(MODELS_UI_COPY.es).sort();
+  assert.equal(UI_LANGUAGE_OPTIONS.length, 9);
+  for (const option of UI_LANGUAGE_OPTIONS) {
+    const copy = MODELS_UI_COPY[option.value];
+    assert.ok(copy, `falta el idioma ${option.value}`);
+    assert.deepEqual(Object.keys(copy).sort(), reference, `claves distintas en ${option.value}`);
+    for (const [key, value] of Object.entries(copy)) {
+      assert.ok(value.trim().length > 0, `${option.value}.${key} vacío`);
+    }
+  }
+  // Un texto sin traducir es peor que uno ausente: parece correcto y no lo es.
+  assert.notEqual(MODELS_UI_COPY.ja.download, MODELS_UI_COPY.en.download);
+  assert.notEqual(MODELS_UI_COPY.es.remove, MODELS_UI_COPY.en.remove);
 });

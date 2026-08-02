@@ -253,8 +253,56 @@ export interface DesktopComputeCapabilities {
   localEngineSupported: boolean;
 }
 
+export interface DesktopModelState {
+  id: string;
+  repository: string;
+  purpose: "transcription" | "alignment" | "translation";
+  requirement: "required" | "optional";
+  status: "ready" | "incomplete" | "missing";
+  approximateBytes: number;
+  presentBytes: number;
+  /** Qué deja de funcionar sin él, en lenguaje llano. */
+  neededFor: string;
+  detail: string;
+  license: string;
+}
+
+export interface DesktopModelsSnapshot {
+  cacheRoot: string;
+  /** Null cuando el sistema no lo reporta; nunca se presenta como cero. */
+  freeBytes: number | null;
+  models: DesktopModelState[];
+  /** Cuántos modelos obligatorios impiden usar la ruta local. */
+  missingRequired: number;
+  /** Bytes que faltan por descargar para dejar la ruta local operativa. */
+  pendingRequiredBytes: number;
+}
+
+export interface DesktopModelProgress {
+  modelId: string;
+  file: string;
+  fraction: number;
+  receivedBytes: number;
+  totalBytes: number;
+}
+
+/** Resultado de una acción de mantenimiento que aún no se ha confirmado. */
+export interface DesktopCleanupPlan {
+  modelId: string;
+  items: number;
+  freedBytes: number;
+  removesRequiredModel: boolean;
+  detail: string;
+}
+
 export interface SincroDesktopApi {
   getComputeCapabilities(): Promise<DesktopComputeCapabilities>;
+  getModels(): Promise<DesktopModelsSnapshot>;
+  downloadModel(id: string): Promise<DesktopModelsSnapshot>;
+  cancelModelDownload(id: string): Promise<boolean>;
+  planModelCleanup(id: string, action: "repair" | "remove"): Promise<DesktopCleanupPlan>;
+  applyModelCleanup(id: string, action: "repair" | "remove"): Promise<DesktopModelsSnapshot>;
+  onModelProgress(listener: (progress: DesktopModelProgress) => void): () => void;
   pickMedia(): Promise<string | null>;
   pickMediaFiles(): Promise<string[]>;
   getPathForFile(file: File): string;

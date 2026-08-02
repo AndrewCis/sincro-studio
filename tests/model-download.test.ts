@@ -8,6 +8,7 @@ import { AddressInfo } from "node:net";
 import test from "node:test";
 import {
   downloadModel,
+  fetchModel,
   fileUrl,
   listingUrl,
   ModelDownloadError,
@@ -44,6 +45,11 @@ interface ServerOptions {
 async function startServer(options: ServerOptions = {}): Promise<{ server: Server; baseUrl: string }> {
   const server = createServer((request, response) => {
     const url = request.url ?? "";
+    if (url.includes("/revision/")) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ sha: REVISION }));
+      return;
+    }
     if (url.includes("/api/models/")) {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify([
@@ -259,6 +265,26 @@ test("un listado vacío se reporta como fallo y no como éxito silencioso", asyn
       downloadModel(DESCRIPTOR, REVISION, { cacheRoot, source: { baseUrl: `http://127.0.0.1:${port}` } }),
       (error: unknown) => error instanceof ModelDownloadError && error.code === "listing_failed"
     );
+  } finally {
+    server.close();
+    await rm(cacheRoot, { recursive: true, force: true });
+  }
+});
+
+test("resuelve el commit real y deja la cache con la disposicion de Hugging Face", async () => {
+  const { server, baseUrl } = await startServer();
+  const cacheRoot = await mkdtemp(join(tmpdir(), "sincro-descarga-"));
+  try {
+    const result = await fetchModel(DESCRIPTOR, { cacheRoot, source: { baseUrl } });
+    assert.equal(result.revision, REVISION);
+    // refs/main con el commit real es lo que permite que huggingface_hub reconozca la cache y no
+    // vuelva a descargar los mismos gigabytes desde Python.
+    const reference = await readFile(
+      join(cacheRoot, "hub", "models--org--modelo", "refs", "main"),
+      "utf8"
+    );
+    assert.equal(reference.trim(), REVISION);
+    assert.deepEqual(await readFile(snapshotPath(cacheRoot, "model.safetensors")), WEIGHTS);
   } finally {
     server.close();
     await rm(cacheRoot, { recursive: true, force: true });

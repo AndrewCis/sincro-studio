@@ -1,8 +1,18 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { AzureDeviceCodePrompt, AzureSettingsInput, DesktopJobProgress, RemoteMediaProgress, SincroDesktopApi, StartLocalJobRequest } from "./contracts.js";
+import type { AzureDeviceCodePrompt, AzureSettingsInput, DesktopJobProgress, DesktopModelProgress, RemoteMediaProgress, SincroDesktopApi, StartLocalJobRequest } from "./contracts.js";
 
 const api: SincroDesktopApi = {
   getComputeCapabilities: () => ipcRenderer.invoke("compute:capabilities"),
+  getModels: () => ipcRenderer.invoke("models:list"),
+  downloadModel: (id: string) => ipcRenderer.invoke("models:download", id),
+  cancelModelDownload: (id: string) => ipcRenderer.invoke("models:cancel", id) as Promise<boolean>,
+  planModelCleanup: (id: string, action: "repair" | "remove") => ipcRenderer.invoke("models:plan", id, action),
+  applyModelCleanup: (id: string, action: "repair" | "remove") => ipcRenderer.invoke("models:apply", id, action),
+  onModelProgress: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: DesktopModelProgress) => listener(progress);
+    ipcRenderer.on("models:progress", handler);
+    return () => ipcRenderer.removeListener("models:progress", handler);
+  },
   pickMedia: () => ipcRenderer.invoke("dialog:pick-media") as Promise<string | null>,
   pickMediaFiles: () => ipcRenderer.invoke("dialog:pick-media-files") as Promise<string[]>,
   getPathForFile: (file) => webUtils.getPathForFile(file),

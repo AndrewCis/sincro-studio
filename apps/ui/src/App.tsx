@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AzureDeviceCodePrompt,
   AzureSettingsInput,
   AzureSettingsPublic,
+  DesktopCleanupPlan,
   DesktopComputeCapabilities,
   DesktopJobProgress,
+  DesktopModelsSnapshot,
   DesktopJobResult,
   DesktopMediaInspection,
   DesktopQueueItemRecord,
@@ -19,6 +21,7 @@ import type {
 import { AZURE_UI_COPY } from "./azure-i18n.js";
 import { AUDIO_CHANNEL_UI_COPY } from "./audio-channel-i18n.js";
 import { EXPORT_UI_COPY } from "./export-i18n.js";
+import { MODELS_UI_COPY } from "./models-i18n.js";
 import { DIAGNOSTICS_UI_COPY } from "./diagnostics-i18n.js";
 import {
   isUiLanguage,
@@ -115,6 +118,11 @@ function fileStem(filename: string): string {
   return filename.replace(/\.[^.]+$/, "");
 }
 
+/** Tamaños de modelo en GB con un decimal: los MiB exactos no ayudan a decidir si cabe. */
+function formatGigabytes(bytes: number): string {
+  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+}
+
 function errorMessage(error: unknown): string {
   return friendlyErrorMessage(error);
 }
@@ -179,7 +187,12 @@ export function App() {
     return saved === "files" || saved === "all" || saved === "custom" ? saved : "subtitles";
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<"general" | "azure" | "export">("general");
+  const [settingsTab, setSettingsTab] = useState<"general" | "azure" | "export" | "models">("general");
+  const [models, setModels] = useState<DesktopModelsSnapshot | null>(null);
+  const [modelProgress, setModelProgress] = useState<Record<string, number>>({});
+  const [modelBusy, setModelBusy] = useState<string | null>(null);
+  const [modelError, setModelError] = useState("");
+  const [pendingCleanup, setPendingCleanup] = useState<{ id: string; action: "repair" | "remove"; plan: DesktopCleanupPlan } | null>(null);
   const [azureSettings, setAzureSettings] = useState<AzureSettingsPublic | null>(null);
   const [computeCapabilities, setComputeCapabilities] = useState<DesktopComputeCapabilities | null>(null);
   const [azureForm, setAzureForm] = useState<AzureSettingsInput>(EMPTY_AZURE_FORM);
@@ -225,6 +238,7 @@ export function App() {
   const azureCopy = AZURE_UI_COPY[uiLanguage];
   const audioChannelCopy = AUDIO_CHANNEL_UI_COPY[uiLanguage];
   const exportCopy = EXPORT_UI_COPY[uiLanguage];
+  const modelsCopy = MODELS_UI_COPY[uiLanguage];
   const diagnosticsCopy = DIAGNOSTICS_UI_COPY[uiLanguage];
   const queueCopy = QUEUE_UI_COPY[uiLanguage];
   const recordingCopy = RECORDING_UI_COPY[uiLanguage];
@@ -348,6 +362,40 @@ export function App() {
     const sessionId = recordingSessionIdRef.current;
     if (sessionId) void window.sincro?.cancelAudioRecording(sessionId);
   }, []);
+
+  const refreshModels = useCallback(async () => {
+    const snapshot = await window.sincro?.getModels().catch(() => null);
+    if (snapshot) setModels(snapshot);
+  }, []);
+
+  useEffect(() => {
+    void refreshModels();
+    return window.sincro?.onModelProgress((progress) => {
+      setModelProgress((current) => ({ ...current, [progress.modelId]: progress.fraction }));
+    });
+  }, [refreshModels]);
+
+  async function runModelAction(id: string, action: () => Promise<DesktopModelsSnapshot>): Promise<void> {
+    setModelBusy(id);
+    setModelError("");
+    try {
+      setModels(await action());
+    } catch (caught) {
+      setModelError(errorMessage(caught));
+    } finally {
+      setModelBusy(null);
+      setModelProgress((current) => { const next = { ...current }; delete next[id]; return next; });
+    }
+  }
+
+  async function requestCleanup(id: string, action: "repair" | "remove"): Promise<void> {
+    const plan = await window.sincro?.planModelCleanup(id, action).catch((caught: unknown) => {
+      setModelError(errorMessage(caught));
+      return null;
+    });
+    // El plan se enseña antes de tocar nada: es la misma promesa que hace el motor de limpieza.
+    if (plan) setPendingCleanup({ id, action, plan });
+  }
 
   useEffect(() => {
     // Capabilities are read once: a machine does not grow a GPU while the window is open.
@@ -1418,7 +1466,7 @@ export function App() {
     {settingsOpen && <div className="modal-backdrop" role="presentation" onMouseDown={() => setSettingsOpen(false)}>
       <section className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" onMouseDown={(event) => event.stopPropagation()}>
         <header><div><span className="eyebrow">{copy.preferences}</span><h2 id="settings-title">{copy.settings}</h2></div><button type="button" aria-label={copy.closeSettings} onClick={() => setSettingsOpen(false)}><Icon name="x"/></button></header>
-        <div className="settings-tabs" role="tablist"><button className={settingsTab === "general" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "general"} onClick={() => setSettingsTab("general")}>{azureCopy.generalTab}</button><button className={settingsTab === "export" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "export"} onClick={() => setSettingsTab("export")}>{exportCopy.exportTab}</button><button className={settingsTab === "azure" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "azure"} onClick={() => setSettingsTab("azure")}>Azure Speech <i className={azureReady ? "connected" : ""}/></button></div>
+        <div className="settings-tabs" role="tablist"><button className={settingsTab === "general" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "general"} onClick={() => setSettingsTab("general")}>{azureCopy.generalTab}</button><button className={settingsTab === "export" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "export"} onClick={() => setSettingsTab("export")}>{exportCopy.exportTab}</button><button className={settingsTab === "models" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "models"} onClick={() => { setSettingsTab("models"); void refreshModels(); }}>{modelsCopy.modelsTab} <i className={models && models.missingRequired === 0 ? "connected" : ""}/></button><button className={settingsTab === "azure" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "azure"} onClick={() => setSettingsTab("azure")}>Azure Speech <i className={azureReady ? "connected" : ""}/></button></div>
         <div className="settings-modal-scroll">
           {settingsTab === "general" && <>
             <label className="settings-field" htmlFor="interface-language"><span>{LANGUAGE_FIELD_LABEL[uiLanguage]}</span><select id="interface-language" value={uiLanguage} onChange={(event) => setUiLanguage(event.target.value as UiLanguage)}>{UI_LANGUAGE_OPTIONS.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select><small>{copy.interfaceLanguageHint}</small></label>
@@ -1473,6 +1521,58 @@ export function App() {
             </fieldset>
             {inspection?.sourceType === "url" && <p className="export-link-hint">{exportCopy.linkFallback}</p>}
             <div className="settings-info export-safe"><Icon name="lock"/><span><strong>{exportCopy.originalSafe}</strong><small>{copy.noRecompress}</small></span></div>
+          </div>}
+          {settingsTab === "models" && <div className="models-settings">
+            <p className="models-intro">{modelsCopy.intro}</p>
+            <div className="models-summary">
+              <span>{modelsCopy.cacheLocation}: <code>{models?.cacheRoot ?? "—"}</code></span>
+              <span>{modelsCopy.freeSpace}: {models?.freeBytes == null ? modelsCopy.freeSpaceUnknown : formatGigabytes(models.freeBytes)}</span>
+            </div>
+            <p className={models && models.missingRequired > 0 ? "models-alert" : "models-ok"}>
+              {models && models.missingRequired > 0
+                ? `${modelsCopy.missingRequired} ${formatGigabytes(models.pendingRequiredBytes)} ${modelsCopy.pendingDownload}.`
+                : modelsCopy.allReady}
+            </p>
+            {modelError && <p className="models-alert">{modelError}</p>}
+            <ul className="models-list">
+              {(models?.models ?? []).map((model) => {
+                const fraction = modelProgress[model.id];
+                const busy = modelBusy === model.id;
+                return (
+                  <li key={model.id} className={`model-card ${model.status}`}>
+                    <div className="model-head">
+                      <strong>{model.purpose === "transcription" ? modelsCopy.purposeTranscription : model.purpose === "alignment" ? modelsCopy.purposeAlignment : modelsCopy.purposeTranslation}</strong>
+                      <span className="model-status">{model.status === "ready" ? modelsCopy.statusReady : model.status === "incomplete" ? modelsCopy.statusIncomplete : modelsCopy.statusMissing}</span>
+                      <span className="model-size">{formatGigabytes(model.approximateBytes)}</span>
+                      <span className="model-requirement">{model.requirement === "required" ? modelsCopy.required : modelsCopy.optional}</span>
+                    </div>
+                    <small className="model-repository">{model.repository} · {model.license}</small>
+                    <p className="model-detail">{model.status === "ready" ? model.detail : `${model.detail} ${model.neededFor}`}</p>
+                    {fraction !== undefined && <progress value={fraction} max={1} />}
+                    <div className="model-actions">
+                      {model.status !== "ready" && !busy && <button className="primary-button" type="button" onClick={() => void runModelAction(model.id, () => window.sincro!.downloadModel(model.id))}>{modelsCopy.download}</button>}
+                      {busy && <button className="secondary-button" type="button" onClick={() => void window.sincro?.cancelModelDownload(model.id)}>{modelsCopy.cancel}</button>}
+                      {model.status === "incomplete" && !busy && <button className="secondary-button" type="button" onClick={() => void requestCleanup(model.id, "repair")}>{modelsCopy.repair}</button>}
+                      {model.status !== "missing" && !busy && <button className="secondary-button danger" type="button" onClick={() => void requestCleanup(model.id, "remove")}>{modelsCopy.remove}</button>}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            <small className="models-footnote">{modelsCopy.keepOriginal}</small>
+            {pendingCleanup && <div className="model-confirm">
+              <p><strong>{pendingCleanup.action === "remove" ? modelsCopy.confirmRemove : modelsCopy.confirmRepair}</strong></p>
+              <p>{pendingCleanup.plan.detail}</p>
+              {pendingCleanup.plan.removesRequiredModel && <p className="models-alert">{modelsCopy.removeWarning}</p>}
+              <div className="model-actions">
+                <button className="secondary-button" type="button" onClick={() => setPendingCleanup(null)}>{modelsCopy.cancel}</button>
+                <button className="primary-button danger" type="button" disabled={pendingCleanup.action === "repair" && pendingCleanup.plan.items === 0} onClick={() => {
+                  const { id, action } = pendingCleanup;
+                  setPendingCleanup(null);
+                  void runModelAction(id, () => window.sincro!.applyModelCleanup(id, action));
+                }}>{pendingCleanup.action === "remove" ? modelsCopy.remove : modelsCopy.repair}</button>
+              </div>
+            </div>}
           </div>}
           {settingsTab === "azure" && <div className="azure-settings">
             <div className="azure-settings-intro"><span className="engine-icon azure"><Icon name="spark"/></span><div><strong>Azure Speech Batch</strong><p>{azureCopy.azureDescription}</p></div><span className={`azure-connection-state ${azureReady ? "connected" : ""}`}>{azureReady ? azureCopy.azureReady : azureCopy.azureNeedsSetup}</span></div>

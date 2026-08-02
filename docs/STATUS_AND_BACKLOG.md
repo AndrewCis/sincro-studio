@@ -70,7 +70,8 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Preflight de espacio en disco | ✅ | `pnpm preflight` informa espacio requerido, libre y faltante, con margen. Un volumen que no reporta espacio no bloquea, pero se marca como no verificado. |
 | Descarga reanudable de modelos | ✅ | Reanuda por rangos HTTP, verifica `sha256` de los pesos, cancela sin perder lo bajado y detecta un servidor que ignora `Range`. Origen configurable: Hugging Face, espejo o alojamiento propio. |
 | Reparar y eliminar modelos | ✅ | Plan y ejecución separados: sin `--confirm` no se borra nada, se conserva lo sano y una ruta fuera de la caché invalida el plan entero. `pnpm models`. |
-| UI de descarga, progreso y espacio | ⬜ | Único punto de P0-03 que falta, junto con bloquear un trabajo cuando falta un modelo obligatorio. |
+| UI de descarga, progreso y espacio | ✅ | Configuración → Modelos: estado por modelo, ubicación, espacio libre, descarga con progreso y cancelación, reparar y eliminar con confirmación. Traducida a los nueve idiomas. |
+| Bloqueo de trabajo sin modelos o sin espacio | ✅ | Se comprueba en main, no sólo en la interfaz: un trabajo puede arrancar desde la cola o desde el puente NLE. |
 | Benchmark real RTX 3070 10 min | ✅ | 4.614 MiB pico, 59 s. |
 | Benchmark real 60–90 min | ⬜ | Puerta de salida de Fase 3 aún abierta. |
 
@@ -278,7 +279,12 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 **Aceptación:** una VM Windows limpia instala, abre, procesa una fixture local sin Node/Python/FFmpeg preinstalados y desinstala sin borrar resultados del usuario.  
 **Dependencia:** decisión de redistribución/licencias de runtimes y modelos.
 
-#### P0-03 — Gestor de modelos y preflight de recursos
+#### P0-03 — Gestor de modelos y preflight de recursos — ✅ completado el 2 de agosto de 2026
+
+**Entregado:** `packages/model-core` con catálogo (tamaños medidos, propósito en lenguaje llano, licencia y memoria mínima), estado por modelo apoyado en los pesos y no en el recuento de archivos, descarga reanudable por rangos HTTP con verificación `sha256` y origen configurable, reparación que conserva lo sano, eliminación con plan y confirmación, y preflight de espacio. Interfaz en Configuración → Modelos en los nueve idiomas, y bloqueo en main de cualquier trabajo local sin los modelos obligatorios o sin espacio. `pnpm models` ofrece lo mismo desde la CLI. 35 tests nuevos.
+
+**Pendiente asociado:** decidir el origen de descarga —Hugging Face, espejo público o alojamiento propio—; el motor lo acepta como configuración y no requiere cambios de código.
+
 
 **Motivo:** el setup manual de Hugging Face no sirve para usuarios finales.  
 **Acciones:** onboarding de licencia/acceso Cohere, descarga reanudable, checksum/versión, estado por modelo, VRAM/CUDA, espacio requerido, ubicación de caché, reparar y limpiar.  

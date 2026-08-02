@@ -1235,3 +1235,24 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
   .azure-fields { grid-template-columns: 1fr; }
   .azure-wide { grid-column: 1; }
 }
+
+/* Gestor de modelos */
+.models-settings { display: flex; flex-direction: column; gap: 12px; }
+.models-intro { color: var(--muted); margin: 0; }
+.models-summary { display: flex; flex-wrap: wrap; gap: 16px; font-size: 0.85rem; color: var(--muted); }
+.models-summary code { font-size: 0.8rem; word-break: break-all; }
+.models-ok { color: var(--green); margin: 0; }
+.models-alert { color: var(--cocoa); margin: 0; }
+.models-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.model-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+.model-card.missing, .model-card.incomplete { border-color: var(--cocoa); }
+.model-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.model-head strong { flex: 1 1 auto; }
+.model-status, .model-size, .model-requirement { font-size: 0.78rem; color: var(--muted); }
+.model-repository { font-size: 0.75rem; color: var(--muted); word-break: break-all; }
+.model-detail { margin: 0; font-size: 0.85rem; }
+.model-card progress { width: 100%; height: 6px; }
+.model-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.models-footnote { color: var(--muted); }
+.model-confirm { border: 1px solid var(--cocoa); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.model-confirm p { margin: 0; }

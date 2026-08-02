@@ -14,7 +14,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { mkdir, open, rename, rm, stat } from "node:fs/promises";
+import { mkdir, open, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { ModelDescriptor } from "./index.js";
 
@@ -230,6 +230,68 @@ async function downloadFile(
 
   await rename(partial, destination);
   return { downloaded, resumed: offset };
+}
+
+/**
+ * Resuelve la revisión concreta a la que apunta una referencia.
+ *
+ * Descargar usando `main` como nombre de carpeta parecería funcionar y rompería lo importante: la
+ * caché quedaría con una disposición que `huggingface_hub` no reconoce, así que el worker de Python
+ * volvería a descargar los mismos gigabytes por su cuenta. La caché tiene que quedar exactamente
+ * como la dejaría Hugging Face, con el commit real.
+ */
+export async function resolveRevision(
+  source: ModelSource,
+  repository: string,
+  reference = "main",
+  request: typeof fetch = fetch,
+  signal?: AbortSignal
+): Promise<string> {
+  const headers: Record<string, string> = {};
+  if (source.token) headers.Authorization = `Bearer ${source.token}`;
+  const url = `${source.baseUrl.replace(/\/+$/u, "")}/api/models/${repository}/revision/${reference}`;
+  const response = await request(url, { headers, ...(signal ? { signal } : {}) }).catch(() => null);
+  if (!response || !response.ok) {
+    throw new ModelDownloadError(
+      `No se pudo resolver la revisión de ${repository}${response ? ` (HTTP ${response.status})` : ""}.`,
+      "listing_failed"
+    );
+  }
+  const payload = await response.json().catch(() => null);
+  const sha = (payload as { sha?: unknown } | null)?.sha;
+  if (typeof sha !== "string" || sha.length === 0) {
+    throw new ModelDownloadError(`La respuesta de ${repository} no incluyó la revisión.`, "listing_failed");
+  }
+  return sha;
+}
+
+/**
+ * Descarga un modelo dejando la caché exactamente como la dejaría Hugging Face: resuelve el commit
+ * real, baja los archivos que falten y escribe `refs/main`, para que el worker de Python la
+ * reconozca y no vuelva a descargar nada.
+ */
+export async function fetchModel(
+  descriptor: ModelDescriptor,
+  options: DownloadOptions & { reference?: string }
+): Promise<DownloadResult & { revision: string }> {
+  const source = options.source ?? HUGGING_FACE_SOURCE;
+  const request = options.fetchImplementation ?? fetch;
+  const revision = await resolveRevision(
+    source,
+    descriptor.repository,
+    options.reference ?? "main",
+    request,
+    options.signal
+  );
+  const result = await downloadModel(descriptor, revision, options);
+  const root = join(
+    options.cacheRoot,
+    "hub",
+    `models--${descriptor.repository.replace(/\//gu, "--")}`
+  );
+  await mkdir(join(root, "refs"), { recursive: true });
+  await writeFile(join(root, "refs", "main"), revision, "utf8");
+  return { ...result, revision };
 }
 
 /** Descarga los archivos que falten de un modelo dejando la caché con el formato de Hugging Face. */
