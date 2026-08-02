@@ -1,0 +1,25 @@
+:root { color-scheme: dark; --ink:#edf2ed; --muted:#98a29a; --line:#343c35; --panel:#1e241f; --panel2:#171c18; --green:#78b08b; --green2:#b8d8c2; --cocoa:#c18b67; font-family: Inter, "Segoe UI", sans-serif; }
+* { box-sizing: border-box; }
+body { margin:0; min-width:320px; color:var(--ink); background:radial-gradient(circle at 80% 0,rgba(88,126,99,.16),transparent 38%),#111411; font-size:12px; }
+button,select { font:inherit; }
+main { display:grid; gap:13px; padding:16px; }
+header { height:46px; display:grid; grid-template-columns:32px 1fr auto; gap:10px; align-items:center; }
+header strong,header small { display:block; } header strong { font-family:Georgia,serif;font-size:18px;font-weight:500; } header small { margin-top:2px;color:var(--muted);font-size:9px; }
+.brand-mark { height:28px;display:flex;gap:3px;align-items:center;justify-content:center; }
+.brand-mark i { width:3px;border-radius:3px;background:var(--green); } .brand-mark i:nth-child(1){height:12px}.brand-mark i:nth-child(2){height:22px;background:var(--cocoa)}.brand-mark i:nth-child(3){height:28px}.brand-mark i:nth-child(4){height:16px;background:var(--cocoa)}
+.status-dot { width:9px;height:9px;border-radius:50%;background:#795248;box-shadow:0 0 0 4px rgba(121,82,72,.13)} .status-dot.ready{background:#5ead7a;box-shadow:0 0 0 4px rgba(94,173,122,.13)}
+.timeline-card,.progress-card { padding:13px;border:1px solid var(--line);border-radius:10px;background:rgba(30,36,31,.94); }
+.eyebrow { color:#91b89d;font-size:8px;font-weight:800;letter-spacing:1.2px; }
+.timeline-title { margin-top:6px;display:flex;align-items:center;gap:8px; } .timeline-title strong { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px; } .timeline-title button { margin-left:auto;width:26px;height:26px;border:1px solid var(--line);border-radius:7px;color:var(--muted);background:#252c26; }
+.timeline-card>small { display:block;margin-top:4px;color:var(--muted);font-size:9px; }
+.section-head { display:flex;justify-content:space-between;align-items:end;margin-bottom:8px; } .section-head>span{font-weight:700}.section-head small{color:var(--muted);font-size:8px}
+.track-list { display:grid;gap:6px; }
+.track-row { min-height:52px;display:grid;grid-template-columns:16px 30px 1fr auto;gap:7px;align-items:center;padding:8px;border:1px solid var(--line);border-radius:9px;background:var(--panel2);cursor:pointer; }
+.track-row.selected { border-color:#668f74;background:#202e25;box-shadow:inset 0 0 0 1px rgba(120,176,139,.16)} .track-row.muted:not(.selected){opacity:.62}
+.track-row input { accent-color:var(--green); } .track-index{color:#8fb79b;font-size:9px;font-weight:800}.track-copy{min-width:0}.track-copy strong,.track-copy small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.track-copy strong{font-size:10px}.track-copy small{margin-top:3px;color:var(--muted);font-size:8px}
+.role { padding:4px 5px;border-radius:5px;color:#b9c0ba;background:#2b312c;font-size:7px;font-weight:800;letter-spacing:.4px}.role.dialogue{color:#b8d8c2;background:#294032}.role.music{color:#d2b79f;background:#3a3028}.role.effects{color:#c3b7d4;background:#332d3a}
+.compact-settings { display:grid;grid-template-columns:1fr 1fr;gap:8px; }.compact-settings label>span{display:block;margin:0 0 5px;color:var(--muted);font-size:8px;font-weight:700}.compact-settings select{width:100%;height:34px;padding:0 9px;border:1px solid var(--line);border-radius:8px;color:var(--ink);background:#1b201c;outline:0;font-size:9px}
+.progress-card>div:first-child{display:flex;justify-content:space-between;font-size:9px}.progress-track{height:5px;margin-top:9px;overflow:hidden;border-radius:5px;background:#303731}.progress-track i{display:block;width:0;height:100%;border-radius:5px;background:linear-gradient(90deg,var(--green),#9bc9a9);transition:width .2s ease}
+.primary { height:42px;border:0;border-radius:9px;color:white;background:#4d8561;font-weight:800;box-shadow:0 8px 22px rgba(40,90,59,.2)}.primary:hover{background:#58956d}.primary:disabled{opacity:.45}
+.message { min-height:28px;margin:0;color:var(--muted);font-size:8px;line-height:1.5;text-align:center}.message[data-state="error"]{color:#e1a99d}.message[data-state="success"]{color:#a9d2b6}
+.output-button { justify-self:center;padding:0;border:0;color:#9ac5a8;background:transparent;font-size:9px;font-weight:700 }

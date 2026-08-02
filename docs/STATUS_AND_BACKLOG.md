@@ -1,0 +1,434 @@
+# Estado y backlog completo
+
+Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control para continuar el proyecto.
+
+## 1. Leyenda
+
+- ✅ **Implementado:** recorrido presente y coherente.
+- 🧪 **Parcial/por validar:** código presente, pero falta evidencia real, cobertura o acabado de producción.
+- ⬜ **Pendiente:** no existe un recorrido completo.
+- ⛔ **Bloqueado externamente:** depende de una API, servicio, licencia, hardware o decisión externa.
+- ➖ **Fuera de alcance actual:** posible futuro, no requisito del primer lanzamiento.
+
+“Implementado” no significa automáticamente “listo para distribuir”.
+
+## 2. Matriz funcional
+
+### Repositorio y calidad de ingeniería
+
+| Elemento | Estado | Observación |
+| --- | --- | --- |
+| Repositorio Git inicializado | 🧪 | Existe `.git`, pero no hay commits; todo aparece sin seguimiento. |
+| Lockfile y versiones Node | ✅ | pnpm lock, Node >=22, pnpm 10.12.4. |
+| TypeScript estricto | ✅ | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`. |
+| Pruebas TypeScript | ✅ | 90 tests pasaron el 1 de agosto de 2026. |
+| Pruebas Python | ✅ | 16 tests pasaron el 1 de agosto de 2026. |
+| Build Electron/React de desarrollo | ✅ | `pnpm build` y `pnpm desktop:start`. |
+| CI en GitHub/otro proveedor | ⬜ | No hay workflow. |
+| Lint/format automatizado | ⬜ | No hay ESLint/Prettier/Ruff configurados. |
+| Versionado/release notes | ⬜ | Versión fija 0.0.1, sin tags ni changelog. |
+| Fixtures/corpus versionado legalmente | 🧪 | Hay pruebas generadas y evidencia local, no corpus humano completo. |
+
+### Multimedia e inputs
+
+| Elemento | Estado | Observación |
+| --- | --- | --- |
+| Inspección ffprobe | ✅ | Duración, formato, pistas, códec, idioma y canales. |
+| Selector de pista | ✅ | Por ordinal de audio. |
+| Selector de canal independiente | ✅ | Mezcla o canal específico. |
+| Arrastrar y soltar | ✅ | Uno o varios archivos. |
+| Selector nativo múltiple | ✅ | Puede poblar la cola. |
+| Enlace HTTPS público | ✅ | yt-dlp, un item, 2 GB, protección de redes privadas. |
+| Grabación de micrófono | ✅ | Fragmentos, finalización y elección SRT/TXT. |
+| Archivos hasta 24 h por contrato | 🧪 | Validación y bloques existen; no se ha inferido material real de 24 h. |
+| Muestras reales 60/90 min | ⬜ | El E2E de 61 min es sintético y no ejecuta ASR real. |
+| MP4/MKV E2E | ✅ | Extracción/mux verificados con FFmpeg. |
+| MOV/WebM/MP3/M4A/FLAC E2E | ⬜ | El código es genérico, pero faltan fixtures específicas. |
+| Preflight de lectura/escritura/espacio | ⬜ | El blueprint lo pide antes de crear el trabajo. |
+| Huella criptográfica completa del medio | 🧪 | Reanudación usa identidad/ruta, tamaño y fecha; no hashea todo archivo largo. |
+| Exportar pista de audio original | ⬜ | Blueprint lo prevé como acción secundaria. |
+| Importar carpetas/watch folder | ➖ | No requerido para primer lanzamiento. |
+
+### Transcripción local
+
+| Elemento | Estado | Observación |
+| --- | --- | --- |
+| Silero VAD CPU | ✅ | Perfil conservador por defecto. |
+| Cohere Transcribe GPU | ✅ | Modelo gated y checkpoints por fragmento. |
+| Liberación de Cohere antes de Qwen | ✅ | Invariante implementada. |
+| Qwen3 Forced Aligner GPU | ✅ | Timestamps por palabra. |
+| Restauración segura de puntuación | ✅ | Sólo si tokens léxicos coinciden. |
+| Bloques de 10 min | ✅ | Consolidación con offsets absolutos. |
+| Checkpoints locales | ✅ | Bloque, Cohere y Qwen. |
+| Cancelar conservando progreso | ✅ | AbortController + checkpoints escritos. |
+| Pausa/reanudación explícita | ⬜ | Cancelar y volver a ejecutar es el sustituto actual. |
+| Umbral de VRAM previo | ✅ | 4.800 MiB libres. |
+| Reducción automática tras OOM | 🧪 | Traducción sí baja de modelo; ASR no reduce fragmento automáticamente. |
+| Cuantización/offload de Cohere | ⬜ | Blueprint lo propone como fallback. |
+| Gestor/instalador de modelos | ⬜ | Setup manual por scripts/Hugging Face. |
+| Verificación de integridad de modelos | ⬜ | Se confía en caché de Hugging Face. |
+| UI de descarga, progreso y espacio | ⬜ | Necesaria para distribución. |
+| Benchmark real RTX 3070 10 min | ✅ | 4.614 MiB pico, 59 s. |
+| Benchmark real 60–90 min | ⬜ | Puerta de salida de Fase 3 aún abierta. |
+
+### Azure Speech
+
+| Elemento | Estado | Observación |
+| --- | --- | --- |
+| Configuración por API key | ✅ | UI, validación y almacenamiento seguro. |
+| Conexión Entra device code | ✅ | Token sólo en memoria. |
+| SAS de contenedor | ✅ | Tratada como secreto. |
+| Batch API 2025-10-15 | ✅ | Contrato aislado. |
+| Timestamps/puntuación/confianza | ✅ | Normalización cubierta por tests. |
+| Coste estimado configurable | ✅ | No es factura. |
+| Checkpoint de trabajo remoto | ✅ | Evita segunda carga/trabajo compatible. |
+| Limpieza blob/trabajo | ✅ | Cubierta con simulaciones. |
+| Prueba de conexión real desde UI | 🧪 | La función existe; depende de cuenta del usuario. |
+| E2E real de 10/60/90 min | ⬜ | Puede generar gasto; requiere permiso y evidencia. |
+| Recuperación real tras cierre/red/SAS | ⬜ | Automatizada con dobles, no validada contra Azure real. |
+| Auditoría de coste facturado vs estimado | ⬜ | Requiere datos reales de Azure. |
+
+### Idiomas, calidad y QA
+
+| Elemento | Estado | Observación |
+| --- | --- | --- |
+| Español EC/ES/MX | 🧪 | Compatible; validación real sólo EC y sin referencia humana. |
+| Inglés, francés, alemán, italiano, portugués | 🧪 | Modelos compatibles, sin benchmark propio. |
+| Japonés, coreano, chino | 🧪 | Modelos compatibles; requieren CER además de WER. |
+| WER | ✅ | Cálculo existe; falta corpus de referencia. |
+| Palabras fuera de VAD | ✅ | Benchmark local. |
+| Desviación temporal entre proveedores | ✅ | Cuando hay dos resultados comparables. |
+| Avisos de línea/CPS/duración/overlap | ✅ | Compositor y editor. |
+| Baja confianza en editor | 🧪 | Confianza se conserva, pero falta una regla/editorial completa. |
+| Texto en silencio por cue | 🧪 | Métrica existe, integración visual parcial. |
+| Diccionario de proyecto | ⬜ | Pedido por blueprint. |
+| Glosario/terminología | ⬜ | Útil tanto para revisión como traducción. |
+| QA humano validado por idioma | ⬜ | Matriz aún sin ejecutar. |
+| Diarización y hablantes | ➖ | El producto actual se optimiza para un hablante. **Atado a la elección de vertical:** si el vertical es documental (entrevistas multihablante) o si se persigue SDH como requisito legal, esto deja de ser opcional. Ver `PRODUCT_STRATEGY.md` §1.3. |
+| Reconformado a nueva versión del corte | ⬜ | Función diferencial del plan comercial: comparar audio v1/v2 y remapear tiempos. Ver P1-13. |
+| Detección de cambios de plano y snap | ⬜ | Norma de distribución; viable con el FFmpeg del pipeline. Ver P1-15. |
+| Detección automática de idioma | ➖ | Cohere requiere idioma explícito. |
+
+### Compositor y editor
+
+| Elemento | Estado | Observación |
+| --- | --- | --- |
+| 1–80 caracteres por línea | ✅ | Palabra indivisible se conserva completa. |
+| 1–4 líneas | ✅ | Previsualización real. |
+| Compositor común | ✅ | Azure/local/traducción. |
+| Recomposición sin ASR/coste | ✅ | CLI y estudio. |
+| Reproductor custom y contain | ✅ | Sin controles HTML nativos. |
+| Scrub y clic en cue | ✅ | Busca correctamente. |
+| Play/pausa y feedback animado | ✅ | Video y botón del cue. |
+| Waveform | ✅ | Pista/canal/rango correctos. |
+| Zoom anclado al mouse | ✅ | Timeline. |
+| Mover/redimensionar + imán | ✅ | Sin solapamientos. |
+| Texto e IN/OUT editables | ✅ | Con validación. |
+| Dividir/unir/repetir | ✅ | Herramientas rápidas. |
+| Buscar/reemplazar | ✅ | Global. |
+| Desplazar todos los tiempos | ✅ | Con límites. |
+| Undo/redo | ✅ | Hasta 100 estados. |
+| Explicación clara de avisos | ✅ | Medida, límite y recomendación. |
+| Marcar aviso como revisado | ⬜ | No hay estado editorial persistente. |
+| Edición por palabra | ➖ | No requisito inicial. |
+| Proyecto persistente/versiones | ⬜ | Se guardan copias, no una entidad proyecto editable. |
+| Atajos configurables | ➖ | Sólo atajos fijos. |
+
+### Traducción
+
+| Elemento | Estado | Observación |
+| --- | --- | --- |
+| Hy-MT2 7B int4 | ✅ | Perfil calidad/auto, prueba pequeña real. |
+| Hy-MT2 1.8B | ✅ | Perfil rápido/fallback, prueba pequeña real. |
+| M2M100 418M | ✅ | Compatibilidad amplia. |
+| Selección por VRAM | ✅ | Total/libre y fallback de 7B. |
+| Contexto de cues | ✅ | Bloques de hasta 8 con adyacentes. |
+| IDs y reintento estructural | ✅ | Evita pérdida/reordenamiento. |
+| Checkpoints de traducción | ✅ | Modelo/estrategia compatibles. |
+| Original preservado | ✅ | Nunca sustituido. |
+| Recomposición del texto traducido | ✅ | Dentro del tiempo fuente. |
+| Un destino por trabajo | 🧪 | Funciona, pero no múltiples destinos simultáneos. |
+| Múltiples pistas traducidas en un contenedor | 🧪 | Original + una traducción; no lote multilingüe. |
+| Evaluación humana de traducción | ⬜ | Sólo prueba funcional pequeña ES→EN. |
+| Glosario y nombres propios | ⬜ | No existe UI/contrato. |
+| Memoria de traducción | ➖ | Futuro. |
+| Proveedor nube alternativo | ➖ | No solicitado como requisito; local es la decisión actual. |
+
+### Cola y persistencia
+
+| Elemento | Estado | Observación |
+| --- | --- | --- |
+| SQLite WAL | ✅ | Esquema v1. |
+| Riesgo de `node:sqlite` | 🧪 | El runtime aún emite `ExperimentalWarning`; evaluar compatibilidad/alternativa antes de empaquetar. |
+| Restauración de running→pending | ✅ | Al abrir. |
+| Un trabajo a la vez | ✅ | Política GPU. |
+| Continúa tras un error | ✅ | Cola secuencial. |
+| Editar configuración por archivo | ✅ | Motor, pista/canal, idioma, traducción, outputs y layout. |
+| Detener cola | ✅ | Cancela activo y conserva pendientes. |
+| Reintentar fallo | 🧪 | Se puede devolver/editar a pendiente; falta UX dedicada de retry. |
+| Migraciones futuras | ⬜ | Sólo creación versión 1. |
+| Historial/log por trabajo | 🧪 | `run.json` y benchmark, no visor persistente completo. |
+| Prioridades/agendamiento | ➖ | No requerido. |
+
+### Exportación
+
+| Elemento | Estado | Observación |
+| --- | --- | --- |
+| SRT | ✅ | Principal. |
+| TXT | ✅ | Sin timestamps y puntuado. |
+| SRT + TXT | ✅ | Casillas/presets. |
+| WebVTT | 🧪 | Disponible al guardar desde el estudio, no como entregable inicial. |
+| JSON temporizado | 🧪 | Disponible desde el estudio; normalizado siempre queda interno. |
+| Junto al original | ✅ | Mismo nombre base y conflictos seguros. |
+| Carpeta Sincro | ✅ | Destino predeterminado. |
+| Subtítulos blandos en copia | ✅ | Sin recodificar A/V. |
+| Original + traducción en copia | ✅ | Dos tracks cuando hay una traducción. |
+| Exportar audio original | ⬜ | Falta. |
+| Múltiples idiomas en un trabajo | ⬜ | Falta contrato/UI/cola. |
+| TTML/iTT y EBU-STL | ⬜ | Reclasificados desde “evaluar” a requisito: son los formatos que exigen las plataformas grandes. Ver P1-16 y `PRODUCT_STRATEGY.md`. |
+| ASS/SSA | ⬜ | Entra con P1-16; sin estilos avanzados en la primera versión. |
+| MKS/IMSC | ➖ | Evaluar según usuarios/NLE. |
+| Subtítulos quemados | ➖ | Contradice “sin recodificar”; sólo como modo explícitamente separado, nunca por defecto. |
+| Perfiles de QC con nombre y reporte exportable | 🧪 | Las métricas existen en el compositor; faltan perfiles, perfil editable y exportación CSV/PDF. Ver P1-14. |
+
+### Interfaz, accesibilidad e i18n
+
+| Elemento | Estado | Observación |
+| --- | --- | --- |
+| UI de escritorio completa | ✅ | Importar→configurar→cola→resultado→revisar. |
+| Temas claro/oscuro | ✅ | Persistidos. |
+| 9 idiomas de interfaz | ✅ | Separados del idioma de audio. |
+| Etiqueta nativa / Language | ✅ | Pedido específico implementado. |
+| Ajustes avanzados plegados | ✅ | Reduce carga visual. |
+| Presets y Personalizado | ✅ | Entregables. |
+| Modelos técnicos visibles | ✅ | Texto secundario. |
+| Onboarding primer uso | ⬜ | Falta flujo guiado para modelos/HF/GPU. |
+| Accesibilidad completa | 🧪 | Semántica y foco parcial; falta auditoría WCAG/teclado. |
+| Reduced motion | 🧪 | Dirección definida; comprobar cobertura real. |
+| UI E2E automatizada | ⬜ | No Playwright/Spectron equivalente. |
+| Localización de errores backend | 🧪 | Muchos detalles siguen en español desde main/workers. |
+
+### NLE
+
+| Elemento | Estado | Observación |
+| --- | --- | --- |
+| Bridge loopback autenticado | ✅ | Token por sesión. |
+| Detección/recomendación de diálogo | ✅ | Compartida. |
+| Restaurar pistas tras fallo | ✅ | `finally`. |
+| Offset desde cabezal | ✅ | Incluye drop-frame en Resolve. |
+| Resolve Workflow Integration | 🧪 | Instalable y validado; necesita prueba editorial final repetible. |
+| Ventana ligada a Resolve | ✅ | No queda sobre otras apps. |
+| Premiere UXP 25.6+ | 🧪 | Bundle/validación estática; falta cargarlo en Premiere real. |
+| Insertar cues automáticamente | ⛔ | APIs actuales permiten importar SRT, no crear cues documentadamente. |
+| Final Cut Pro/FCPXML | ➖ | Requiere macOS. |
+| Avid | ➖ | Empezar por SRT/AAF si se prioriza. |
+
+### Distribución, operación y seguridad
+
+| Elemento | Estado | Observación |
+| --- | --- | --- |
+| Icono | ✅ | ICO y lanzador. |
+| Lanzador local | 🧪 | Depende del repo/build/dependencias. |
+| Instalador autónomo | ⬜ | Bloqueador principal. |
+| Firma de código | ⬜ | Bloqueador de confianza en Windows. |
+| Python/FFmpeg incluidos | ⬜ | El usuario actual necesita entorno de desarrollo. |
+| Modelos descargables postinstalación | ⬜ | Diseño del blueprint, no producto actual. |
+| Updater | ⬜ | Falta. |
+| Desinstalador/limpieza seleccionable | ⬜ | Falta. |
+| Diagnóstico redactado | ✅ | Exportable JSON. |
+| Logs estructurados/visor | ⬜ | Sólo consola y artefactos. |
+| Crash reporting opt-in | ➖ | No existe; decidir con política de privacidad. |
+| Telemetría | ➖ | No existe; no añadir sin consentimiento/diseño. |
+| Clean-machine E2E | ⬜ | Puerta de salida Fase 6. |
+| CSP/dependency audit/SBOM | ⬜ | Requerido antes de beta. |
+| Política y UI de limpieza de caché | ⬜ | Riesgo para archivos largos/modelos. |
+| Windows x64 | 🧪 | Desarrollo objetivo; falta instalador limpio. |
+| macOS Apple Silicon | ⬜ | **No existe código específico de macOS.** MAC-0 no está hecho y los workers ASR exigen `torch.cuda`. Es un carril planificado, no una versión parcial: portabilidad estructural ahora, spike temprano y motor MPS después de estabilizar contratos. Ver `MACOS_APPLE_SILICON_PLAN.md`. |
+| Intel Mac/Linux | ➖ | No son objetivos del primer port. |
+
+## 3. Backlog priorizado
+
+### P0 — Necesario antes de una beta distribuible
+
+#### P0-00 — Base multiplataforma para Apple Silicon
+
+**Motivo:** esperar hasta terminar Windows obligaría a descubrir demasiado tarde supuestos de CUDA, `nvidia-smi`, rutas y empaquetado.  
+**Acciones:** completar MAC-0 del plan Apple Silicon: contrato de capacidades `cuda/mps/cpu`, resolución de runtimes por plataforma, métricas desacopladas de NVIDIA y tests de selección sin duplicar UI/pipeline. Aprovechar el mismo paso para dejar genérico el nombrado del modelo —`cohereModel`/`qwenModel` y las claves JSONL pasan a `transcriptionModel`/`alignmentModel`— y para que el umbral de VRAM y el tamaño de fragmento sean parámetros del motor y no constantes de Cohere. Es la mitad del trabajo de sustitución de modelo y aquí no cuesta extra (D-024).  
+**Aceptación:** Windows no retrocede, ningún contrato nuevo presupone CUDA/PowerShell, ningún nombre de modelo concreto aparece fuera de `workers/local-asr/worker.py` y su catálogo, los checkpoints existentes siguen siendo válidos o se invalidan de forma explícita, y el spike MAC-1 puede empezar sin refactor estructural.  
+**Documento:** `MACOS_APPLE_SILICON_PLAN.md`.
+
+#### P0-01 — Crear una línea base Git recuperable
+
+**Motivo:** hoy no hay historial ni commit al cual volver.  
+**Acciones:** revisar secretos/artefactos, verificar `.gitignore`, ejecutar suite, añadir archivos intencionalmente y crear commit/tag inicial con autorización del usuario.  
+**Aceptación:** `git status` limpio, ningún modelo/secreto/artefacto pesado versionado, tag de baseline y comandos de restauración documentados.  
+**No hacer automáticamente:** commit/push sin petición expresa.
+
+#### P0-02 — Instalador Windows autónomo
+
+**Motivo:** el `.exe` actual no funciona fuera del repositorio.  
+**Acciones:** elegir electron-builder/Forge u otra estrategia; incluir Electron, app compilada, FFmpeg/ffprobe y runtime/worker Python; resolver yt-dlp; separar modelos como descarga postinstalación; icono, accesos, desinstalador y rutas estables.  
+**Aceptación:** una VM Windows limpia instala, abre, procesa una fixture local sin Node/Python/FFmpeg preinstalados y desinstala sin borrar resultados del usuario.  
+**Dependencia:** decisión de redistribución/licencias de runtimes y modelos.
+
+#### P0-03 — Gestor de modelos y preflight de recursos
+
+**Motivo:** el setup manual de Hugging Face no sirve para usuarios finales.  
+**Acciones:** onboarding de licencia/acceso Cohere, descarga reanudable, checksum/versión, estado por modelo, VRAM/CUDA, espacio requerido, ubicación de caché, reparar y limpiar.  
+**Aceptación:** instalación sin modelos explica qué falta, descarga con progreso recuperable, detecta caché incompleta y nunca empieza un trabajo largo sin espacio/memoria mínima.
+
+#### P0-04 — Validación real larga y corpus humano
+
+**Motivo:** las puertas de Fase 0/3 siguen abiertas.  
+**Acciones:** muestras autorizadas 2/10/60/90 min; transcripción humana; VAD conservative/balanced/strict; tres repeticiones de 10 min; local 60/90; Azure 10/60/90 sólo con autorización; medir WER/CER, puntuación, tiempos p50/p95, silencio, CPS, VRAM, tiempo/coste.  
+**Aceptación:** reporte versionado, cero OOM en equipo objetivo, pico <7,5 GiB, reanudación demostrada y afirmaciones de marketing limitadas a datos medidos.
+
+#### P0-05 — Recuperación y fallos de producción
+
+**Motivo:** existen checkpoints, pero faltan pruebas destructivas completas.  
+**Escenarios:** matar Electron, matar Python, cancelar, apagar red, SAS caducada, disco lleno, sin permisos, archivo movido, modelo corrupto, CUDA OOM, FFmpeg fallido y cierre durante exportación.  
+**Aceptación:** no se pierde un bloque confirmado, no se sobrescribe la fuente, no quedan estados `running` eternos, el error explica solución y el retry continúa cuando es seguro.
+
+#### P0-06 — Prueba end-to-end de instalación limpia
+
+**Motivo:** valida la distribución, no sólo el repo.  
+**Recorrido:** instalar → onboarding/modelos → importar → pista/canal → transcribir → traducir opcional → revisar → exportar → abrir SRT/copia en herramienta externa → reiniciar y reabrir cola.  
+**Aceptación:** automatización o protocolo repetible en VM limpia con evidencia de versiones y artefactos.
+
+#### P0-07 — Seguridad y cumplimiento de release
+
+**Acciones:** CSP, dependencias, SBOM, licencias, redistribución de modelos/binarios, ACL de bridge/temporales, SSRF/redirects, manejo de symlinks, firma, política de privacidad/retención y consentimiento Azure/URL.  
+**Aceptación:** checklist firmado, sin secrets en paquete/logs, instalador firmado y avisos legales disponibles.
+
+#### P0-08 — Licencia comercial de los modelos
+
+**Motivo:** el plan de producto contempla vender el programa. Cohere Transcribe es un modelo *gated* en Hugging Face y el permiso de descarga no equivale a permiso de uso comercial ni de redistribución. Sin esto no hay precio ni empaquetado posibles.  
+**Acciones:** leer los términos de Cohere Transcribe, Qwen3 Forced Aligner, Silero VAD, Hy-MT2 y M2M100 en su versión vigente; determinar para cada uno si permiten uso comercial del usuario final, uso comercial del producto que los orquesta y redistribución dentro de un instalador; decidir en consecuencia si el modelo se empaqueta o lo descarga el usuario con su propia cuenta y aceptación; documentar el inventario de licencias.  
+**Aceptación:** inventario escrito por modelo con las tres respuestas y la fecha de consulta; decisión de empaquetado justificada; si algún modelo no permite el uso previsto, existe una alternativa evaluada o el titular comercial se ajusta.  
+**Bloquea:** precio, landing y cualquier afirmación de “todo local” basada en estos modelos.  
+**Documento:** `PRODUCT_STRATEGY.md` §2.5.
+
+**Ampliación por D-024.** La misma tarea produce además una lista corta de modelos candidatos, porque licencia y sustitución son la misma decisión: un modelo que no permita uso comercial obliga a cambiar de todos modos. Criterios de la lista, en este orden:
+
+1. licencia que permita uso comercial y, si se quiere empaquetar, redistribución;
+2. viabilidad en Apple Silicon, dado que el posicionamiento depende de ello (D-021);
+3. marcas por palabra propias o compatibilidad con un alineador forzado;
+4. cobertura de los nueve idiomas ya expuestos;
+5. huella que quepa con margen en 8 GB de VRAM.
+
+La lista corta no decide nada por sí sola: la elección final se toma con las mediciones de P0-04 y **antes** de gastar en el corpus humano. Sólo hay que evitar llegar a esa fase sin candidatos preparados.
+
+### P1 — Completar el producto después de estabilizar distribución
+
+#### P1-01 — Pausa real
+
+Agregar estado `paused`, detener de forma cooperativa al próximo checkpoint, diferenciar pausa/cancelación y reanudar desde cola. Aceptación: pausar no marca fallo ni descarta el elemento y sobrevive a reinicio.
+
+#### P1-02 — Política automática de OOM para ASR
+
+Ante OOM seguro: liberar proceso, reducir fragmento, reintentar con límite, y ofrecer cuantización/offload sólo si está validado. Aceptación: no bucle infinito, mensaje claro, checkpoint intacto y métricas del fallback.
+
+#### P1-03 — QA editorial completo
+
+Integrar baja confianza, texto sobre silencio, final del medio y avisos de traducción por cue; permitir marcar “revisado”, filtrar y navegar. Aceptación: cero falsos “errores” presentados como definitivos; distinguir consejo de fallo.
+
+#### P1-04 — Proyecto, diccionario y glosario
+
+Persistir proyecto con términos, reemplazos, nombres propios, decisiones revisadas y versiones. Pasar glosario al traductor sin permitir reescritura creativa del ASR. Aceptación: reapertura conserva ediciones y las recomposiciones no destruyen trabajo manual.
+
+#### P1-05 — Múltiples traducciones y tracks
+
+Cambiar `translationTarget` único a colección, ejecutar modelos eficientemente, checkpoints por idioma y exportar sidecars/tracks múltiples. Aceptación: original + N idiomas, nombres/language tags correctos, fallar un idioma no borra los demás.
+
+#### P1-06 — Exportar audio original
+
+Reutilizar media-core para copiar la pista elegida sin recodificar y, cuando se elige canal individual, explicar que ese canal sí requiere un nuevo archivo PCM/codec. Aceptación: códec original conservado en copia de pista completa y verificación ffprobe.
+
+#### P1-07 — Accesibilidad, onboarding e i18n backend
+
+Recorrido sólo teclado, foco modal, lector de pantalla, contraste, reduced motion, tamaños táctiles, primer uso y traducción de errores de main/workers. Aceptación: auditoría WCAG AA y pruebas en los 9 idiomas de interfaz.
+
+#### P1-08 — UI/Electron E2E
+
+Automatizar drag/drop, cola, edición por archivo, grabación simulada, estudio, fullscreen, exportación y persistencia. No depender de modelos reales para el smoke diario; reservar una suite GPU separada.
+
+#### P1-09 — Azure real operativo
+
+Con cuenta autorizada: comprobar precio/locale, más de una hora, reinicio, limpieza y diagnóstico. Añadir indicador de limpieza pendiente y recuperación manual si Azure no permite borrar.
+
+#### P1-10 — Validación NLE real
+
+Protocolo repetible en Resolve y Premiere: pistas diálogo/música/SFX, estados previos, playhead normal/drop-frame, error del bridge, import al bin/Media Pool y ownership de ventana. Instalar UXP Developer Tool sólo con autorización.
+
+#### P1-11 — Caché, retención y mantenimiento
+
+Pantalla de uso de disco por modelos/jobs/links/waveforms/grabaciones; limpiar por categoría; conservar cola/resultados; política automática configurable. Aceptación: nunca elimina un artefacto referido por un trabajo sin confirmación.
+
+#### P1-12 — Migraciones y logs
+
+Framework de migraciones SQLite, backup antes de migrar, log estructurado por trabajo con redacción y visor/exportación. Aceptación: upgrade desde schema v1 conserva cola y resultados.
+
+Los siguientes derivan de `PRODUCT_STRATEGY.md` y definen el producto vendible.
+
+#### P1-13 — Reconformado a nueva versión del corte
+
+Es la función diferencial del producto y también la de mayor riesgo técnico: es I+D, no una pantalla. Dado un SRT hecho sobre el corte v1 y un medio v2 con otro montaje, detectar qué segmentos sobreviven, cuáles se movieron y cuáles desaparecieron, y remapear los tiempos sin volver a transcribir. Base disponible: palabras temporizadas en `*.normalized.json`, extracción PCM y FFmpeg. Aceptación: sobre un par v1/v2 con cortes, reordenamientos y material eliminado, los cues supervivientes quedan sincronizados dentro de una tolerancia declarada, los huérfanos se marcan en lugar de colocarse a la fuerza, el original nunca se sobrescribe y el resultado es revisable en el estudio antes de guardar. Empezar por un prototipo medible en la CLI antes de tocar la interfaz.
+
+#### P1-14 — Perfiles de QC y reporte exportable
+
+El compositor ya calcula CPS, largo de línea, duración, gaps y solapamientos. Falta convertirlo en instrumento de entrega: perfiles con nombre para las normas habituales, al menos un perfil editable y persistente, y exportación del reporte en CSV y PDF. Aceptación: cambiar de perfil revalida sin volver a transcribir, el reporte identifica cada incidencia con cue, medida, límite y perfil aplicado, y el documento distingue consejo de incumplimiento.
+
+#### P1-15 — Detección de cambios de plano y snap
+
+Detectar cortes de plano con FFmpeg y permitir que los cues se imanten a ellos con tolerancia configurable. **Sólo lectura de video:** analizar fotogramas no viola D-002 porque no se escribe ni se recodifica nada; dejarlo explícito para que nadie lo “corrija” después. Aceptación: los cambios detectados se muestran en la timeline del estudio, el imán respeta el mínimo de separación entre cues, la detección se cachea por medio y desactivarla deja el comportamiento actual intacto.
+
+#### P1-16 — Formatos de entrega profesionales
+
+Añadir TTML/iTT y EBU-STL como entregables de primera clase, y ASS/SSA sin estilos avanzados. Serializar desde cues ya validados, respetando el plan transaccional de D-014. Aceptación: cada formato se valida contra su especificación, los tiempos coinciden con el SRT dentro de la precisión del formato, y un archivo generado abre en una herramienta externa de referencia.
+
+#### P1-17 — Licenciamiento, versión gratuita y gracia offline
+
+Subsistema nuevo completo: activación, límite de la versión gratuita, plan por puesto y funcionamiento sin internet durante 30 días. Debe respetar el posicionamiento: una comprobación de licencia que exija conexión permanente rompe la promesa de “todo local”. Aceptación: el límite gratuito se aplica sin marca de agua ni caducidad, la gracia offline sobrevive a reinicios y cambios de fecha razonables, un fallo de licencia nunca destruye trabajo ya hecho ni bloquea el acceso a resultados existentes, y ninguna credencial de licencia llega al renderer ni a los diagnósticos.
+
+### P2 — Expansión posterior
+
+- Actualizaciones automáticas firmadas con canal estable/beta y rollback.
+- Final Cut mediante FCPXML en macOS.
+- Avid mediante SRT/AAF según investigación.
+- TTML/IMSC, ASS/SSA, estilos y paquetes multilingües si lo piden los usuarios.
+- Diarización y speaker labels como modo separado; no activar por defecto.
+- Detección automática de idioma o audio multilingüe sólo con modelos/protocolo nuevos.
+- Importación de carpetas y watch folders.
+- Memoria de traducción y glosarios compartidos.
+- Export/import de proyectos Sincro Studio.
+- Intel Mac y Linux sólo después de estabilizar Windows y Apple Silicon; no prometer paridad anticipadamente.
+- Crash reporting/telemetría únicamente opt-in y con diseño de privacidad.
+
+## 4. Orden recomendado de las próximas tareas
+
+Sin añadir nuevas funciones visibles, el orden más seguro es:
+
+1. P0-08 licencia comercial de los modelos. Es lectura y decisión, no código; puede avanzar en paralelo y bloquea el precio.
+2. P0-01 línea base Git.
+3. P0-00 portabilidad estructural Apple Silicon, sin detener la estabilización Windows.
+4. Diseñar P0-02 y P0-03 juntos: paquete base pequeño + modelos descargables reutilizables en ambas plataformas.
+5. Ejecutar MAC-1 en cuanto exista acceso a un Mac Apple Silicon.
+6. MAC-2 motor local MPS. Es la puerta que confirma o tumba el posicionamiento comercial; no publicar el titular “nativo en Mac” antes de cerrarla.
+7. P0-05 escenarios de recuperación antes de una prueba larga cara y antes de cobrar.
+8. P0-04 corpus y benchmarks reales; MAC-2 usa el mismo corpus al portar modelos.
+9. P0-06 clean-machine E2E y P0-07 seguridad/firma por plataforma.
+10. P1-13 a P1-17, que son las funciones que definen el producto vendible.
+11. Luego el resto de P1 y MAC-3 según la estabilidad y el feedback de beta.
+
+## 5. Definición de terminado para cualquier tarea
+
+Una tarea no se considera terminada hasta que:
+
+1. El recorrido está implementado y maneja cancelación/error.
+2. Tiene pruebas relevantes.
+3. Pasa `pnpm check`, `pnpm test`, `pnpm test:python` y `pnpm build`.
+4. No rompe archivos, checkpoints, privacidad ni límites de VRAM.
+5. La UI está localizada cuando corresponde.
+6. Se actualizaron `PROJECT_HANDOFF.md` y esta matriz.
+7. Si afecta distribución, se probó fuera del árbol de desarrollo.
+8. La afirmación de calidad está respaldada por evidencia real, no sólo por compatibilidad declarada del modelo.

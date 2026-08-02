@@ -1,0 +1,35 @@
+{
+  "provider": "azure",
+  "language": "es-EC",
+  "text": "Bienvenidos a esta prueba de Sincro Studio. Hoy vamos a comparar dos motores con el mismo compositor de subtítulos.",
+  "words": [
+    { "text": "Bienvenidos", "startMs": 500, "endMs": 1150, "confidence": 0.94 },
+    { "text": "a", "startMs": 1180, "endMs": 1300, "confidence": 0.94 },
+    { "text": "esta", "startMs": 1320, "endMs": 1550, "confidence": 0.94 },
+    { "text": "prueba", "startMs": 1580, "endMs": 1970, "confidence": 0.94 },
+    { "text": "de", "startMs": 2000, "endMs": 2140, "confidence": 0.94 },
+    { "text": "Sincro", "startMs": 2160, "endMs": 2500, "confidence": 0.94 },
+    { "text": "Studio.", "startMs": 2520, "endMs": 3000, "confidence": 0.94 },
+    { "text": "Hoy", "startMs": 3900, "endMs": 4180, "confidence": 0.91 },
+    { "text": "vamos", "startMs": 4200, "endMs": 4510, "confidence": 0.91 },
+    { "text": "a", "startMs": 4530, "endMs": 4640, "confidence": 0.91 },
+    { "text": "comparar", "startMs": 4660, "endMs": 5200, "confidence": 0.91 },
+    { "text": "dos", "startMs": 5220, "endMs": 5420, "confidence": 0.91 },
+    { "text": "motores", "startMs": 5440, "endMs": 5900, "confidence": 0.91 },
+    { "text": "con", "startMs": 5920, "endMs": 6140, "confidence": 0.91 },
+    { "text": "el", "startMs": 6160, "endMs": 6290, "confidence": 0.91 },
+    { "text": "mismo", "startMs": 6310, "endMs": 6620, "confidence": 0.91 },
+    { "text": "compositor", "startMs": 6640, "endMs": 7240, "confidence": 0.91 },
+    { "text": "de", "startMs": 7260, "endMs": 7390, "confidence": 0.91 },
+    { "text": "subtítulos.", "startMs": 7410, "endMs": 8100, "confidence": 0.91 }
+  ],
+  "segments": [],
+  "metrics": {
+    "elapsedMs": 4200,
+    "peakVramMiB": 0,
+    "estimatedCostUsd": 0.006,
+    "stages": [{ "stage": "azure_batch", "elapsedMs": 4200 }]
+  },
+  "metadata": { "fixture": true }
+}
+

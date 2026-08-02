@@ -1,0 +1,944 @@
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type WheelEvent as ReactWheelEvent
+} from "react";
+import type {
+  DesktopStudioCue,
+  DesktopStudioDocument,
+  DesktopStudioSaveFormat,
+  DesktopStudioSaveResult
+} from "../../desktop/src/contracts.js";
+import { Icon } from "./icons.js";
+import type { UiLanguage } from "./i18n.js";
+import { STUDIO_UI_COPY } from "./studio-i18n.js";
+import {
+  absoluteStudioMediaSeconds,
+  clampStudioTime,
+  editStudioCueTiming,
+  shouldPauseCuePlayback,
+  studioScrollForZoomAnchor,
+  studioTimeFromPointer,
+  type StudioCueTimingEdit
+} from "./studio-timeline.js";
+import {
+  STUDIO_WARNING_COPY,
+  studioCueWarningDetails
+} from "./studio-warnings.js";
+
+interface SubtitleStudioProps {
+  document: DesktopStudioDocument;
+  filename: string;
+  language: UiLanguage;
+  onClose(): void;
+  onRecompose(charactersPerLine: number, maxLines: number): Promise<Pick<DesktopStudioDocument, "cues" | "warningCount">>;
+  onSave(cues: DesktopStudioCue[], charactersPerLine: number, maxLines: number, formats: DesktopStudioSaveFormat[]): Promise<DesktopStudioSaveResult>;
+  onOpenFolder(): void;
+}
+
+interface PlayerFeedback {
+  id: number;
+  kind: "play" | "pause";
+}
+
+interface TimelineEditGesture {
+  pointerId: number;
+  cueIndex: number;
+  mode: StudioCueTimingEdit;
+  startClientX: number;
+  originalCues: DesktopStudioCue[];
+  changed: boolean;
+}
+
+interface TimelineZoomAnchor {
+  ratio: number;
+  pointerOffset: number;
+}
+
+function cloneCues(cues: readonly DesktopStudioCue[]): DesktopStudioCue[] {
+  return cues.map((cue) => ({
+    ...cue,
+    lines: [...cue.lines],
+    warningCodes: [...cue.warningCodes]
+  }));
+}
+
+function normalizeCueIds(cues: readonly DesktopStudioCue[]): DesktopStudioCue[] {
+  return cues.map((cue, index) => ({ ...cue, id: index + 1 }));
+}
+
+function formatStudioTime(milliseconds: number): string {
+  const safe = Math.max(0, Math.round(milliseconds));
+  const hours = Math.floor(safe / 3_600_000);
+  const minutes = Math.floor((safe % 3_600_000) / 60_000);
+  const seconds = Math.floor((safe % 60_000) / 1_000);
+  const millis = safe % 1_000;
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${String(millis).padStart(3, "0")}`;
+}
+
+function matchingCue(cue: DesktopStudioCue, search: string): boolean {
+  return Boolean(search.trim()) && cue.text.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
+}
+
+export function SubtitleStudio({
+  document,
+  filename,
+  language,
+  onClose,
+  onRecompose,
+  onSave,
+  onOpenFolder
+}: SubtitleStudioProps) {
+  const copy = STUDIO_UI_COPY[language];
+  const playerRef = useRef<HTMLVideoElement | null>(null);
+  const playerFrameRef = useRef<HTMLDivElement | null>(null);
+  const timelineScrollRef = useRef<HTMLDivElement | null>(null);
+  const timelineCanvasRef = useRef<HTMLDivElement | null>(null);
+  const cuesContainerRef = useRef<HTMLElement | null>(null);
+  const saveMenuRef = useRef<HTMLDetailsElement | null>(null);
+  const pendingSeekRef = useRef<number | null>(0);
+  const scrubbingRef = useRef(false);
+  const timelineEditRef = useRef<TimelineEditGesture | null>(null);
+  const timelineZoomAnchorRef = useRef<TimelineZoomAnchor | null>(null);
+  const timelineManualUntilRef = useRef(0);
+  const directPlayerInteractionRef = useRef(false);
+  const interactionTimeoutRef = useRef<number | null>(null);
+  const feedbackTimeoutRef = useRef<number | null>(null);
+  const feedbackSequenceRef = useRef(0);
+  const cueElementsRef = useRef(new Map<number, HTMLElement>());
+  const undoRef = useRef<DesktopStudioCue[][]>([]);
+  const redoRef = useRef<DesktopStudioCue[][]>([]);
+  const [cues, setCues] = useState(() => cloneCues(document.cues));
+  const [charactersPerLine, setCharactersPerLine] = useState(document.charactersPerLine);
+  const [maxLines, setMaxLines] = useState(document.maxLines);
+  const [currentMs, setCurrentMs] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [timelineZoom, setTimelineZoom] = useState(1);
+  const [magneticSnap, setMagneticSnap] = useState(true);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [playerFeedback, setPlayerFeedback] = useState<PlayerFeedback | null>(null);
+  const [search, setSearch] = useState("");
+  const [replacement, setReplacement] = useState("");
+  const [shiftMs, setShiftMs] = useState(0);
+  const [revision, setRevision] = useState(0);
+  const [openWarningCueId, setOpenWarningCueId] = useState<number | null>(null);
+  const [busy, setBusy] = useState<"recompose" | "save" | null>(null);
+  const [message, setMessage] = useState("");
+  const [savedResult, setSavedResult] = useState<DesktopStudioSaveResult | null>(null);
+
+  const activeCueIndex = useMemo(
+    () => cues.findIndex((cue) => currentMs >= cue.startMs && currentMs <= cue.endMs),
+    [cues, currentMs]
+  );
+  const matchCount = useMemo(
+    () => search.trim() ? cues.filter((cue) => matchingCue(cue, search)).length : 0,
+    [cues, search]
+  );
+  const manualCount = useMemo(() => cues.filter((cue) => cue.manuallyEdited).length, [cues]);
+  const cueWarnings = useMemo(
+    () => cues.map((_cue, index) =>
+      studioCueWarningDetails(cues, index, charactersPerLine, document.durationMs, language)
+    ),
+    [charactersPerLine, cues, document.durationMs, language]
+  );
+  const warningCount = useMemo(
+    () => cueWarnings.reduce((total, warnings) => total + warnings.length, 0),
+    [cueWarnings]
+  );
+
+  function markDirectPlayerInteraction(): void {
+    directPlayerInteractionRef.current = true;
+    if (interactionTimeoutRef.current !== null) window.clearTimeout(interactionTimeoutRef.current);
+    interactionTimeoutRef.current = window.setTimeout(() => {
+      directPlayerInteractionRef.current = false;
+      interactionTimeoutRef.current = null;
+    }, 800);
+  }
+
+  function showPlayerFeedback(kind: PlayerFeedback["kind"]): void {
+    feedbackSequenceRef.current += 1;
+    setPlayerFeedback({ id: feedbackSequenceRef.current, kind });
+    if (feedbackTimeoutRef.current !== null) window.clearTimeout(feedbackTimeoutRef.current);
+    feedbackTimeoutRef.current = window.setTimeout(() => {
+      setPlayerFeedback(null);
+      feedbackTimeoutRef.current = null;
+    }, 620);
+  }
+
+  function consumeDirectPlayerInteraction(kind: PlayerFeedback["kind"]): void {
+    if (!directPlayerInteractionRef.current) return;
+    directPlayerInteractionRef.current = false;
+    if (interactionTimeoutRef.current !== null) {
+      window.clearTimeout(interactionTimeoutRef.current);
+      interactionTimeoutRef.current = null;
+    }
+    showPlayerFeedback(kind);
+  }
+
+  function commit(update: (current: DesktopStudioCue[]) => DesktopStudioCue[]): void {
+    setCues((current) => {
+      const next = normalizeCueIds(update(cloneCues(current)));
+      if (next === current) return current;
+      undoRef.current = [...undoRef.current.slice(-99), cloneCues(current)];
+      redoRef.current = [];
+      setRevision((value) => value + 1);
+      setMessage("");
+      setSavedResult(null);
+      return next;
+    });
+  }
+
+  function undo(): void {
+    const previous = undoRef.current.pop();
+    if (!previous) return;
+    setCues((current) => {
+      redoRef.current.push(cloneCues(current));
+      return cloneCues(previous);
+    });
+    setRevision((value) => value + 1);
+    setMessage("");
+  }
+
+  function redo(): void {
+    const next = redoRef.current.pop();
+    if (!next) return;
+    setCues((current) => {
+      undoRef.current.push(cloneCues(current));
+      return cloneCues(next);
+    });
+    setRevision((value) => value + 1);
+    setMessage("");
+  }
+
+  function seek(relativeMs: number, autoplay = false): void {
+    const player = playerRef.current;
+    const target = clampStudioTime(relativeMs, document.durationMs);
+    pendingSeekRef.current = target;
+    setCurrentMs(target);
+    if (!player) return;
+    if (player.readyState === HTMLMediaElement.HAVE_NOTHING) {
+      player.load();
+      return;
+    }
+    player.currentTime = Math.min(
+      absoluteStudioMediaSeconds(target, document.sourceStartMs, document.durationMs),
+      Number.isFinite(player.duration) ? Math.max(0, player.duration - 0.001) : Number.POSITIVE_INFINITY
+    );
+    pendingSeekRef.current = null;
+    if (autoplay) void player.play();
+  }
+
+  function toggleCuePlayback(index: number): void {
+    const cue = cues[index];
+    if (!cue) return;
+    const player = playerRef.current;
+    if (player && shouldPauseCuePlayback(player.paused, activeCueIndex, index)) {
+      player.pause();
+      return;
+    }
+    seek(cue.startMs, true);
+  }
+
+  function togglePlayerPlayback(): void {
+    const player = playerRef.current;
+    if (!player) return;
+    markDirectPlayerInteraction();
+    if (player.paused) void player.play();
+    else player.pause();
+  }
+
+  function toggleMuted(): void {
+    const player = playerRef.current;
+    if (!player) return;
+    const next = !player.muted;
+    player.muted = next;
+    setMuted(next);
+  }
+
+  async function toggleFullscreen(): Promise<void> {
+    const next = !fullscreen;
+    setFullscreen(next);
+    try {
+      if (window.sincro) {
+        await window.sincro.setWindowFullscreen(next);
+      } else if (!next && window.document.fullscreenElement) {
+        await window.document.exitFullscreen();
+      } else {
+        await playerFrameRef.current?.requestFullscreen();
+      }
+    } catch (caught) {
+      setFullscreen(!next);
+      setMessage(caught instanceof Error ? caught.message : String(caught));
+    }
+  }
+
+  function pointerTime(event: ReactPointerEvent<HTMLDivElement>): number {
+    const progressTrack = event.currentTarget.querySelector<HTMLElement>(".studio-progress-track");
+    const bounds = (progressTrack ?? event.currentTarget).getBoundingClientRect();
+    return studioTimeFromPointer(event.clientX, bounds.left, bounds.width, document.durationMs);
+  }
+
+  function beginScrub(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    scrubbingRef.current = true;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    seek(pointerTime(event));
+  }
+
+  function moveScrub(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (!scrubbingRef.current) return;
+    event.preventDefault();
+    seek(pointerTime(event));
+  }
+
+  function finishScrub(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (!scrubbingRef.current) return;
+    event.preventDefault();
+    seek(pointerTime(event));
+    scrubbingRef.current = false;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  function cancelScrub(event: ReactPointerEvent<HTMLDivElement>): void {
+    scrubbingRef.current = false;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  function timelineWheel(event: ReactWheelEvent<HTMLDivElement>): void {
+    const scroller = timelineScrollRef.current;
+    if (!scroller) return;
+    event.preventDefault();
+    if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
+      scroller.scrollLeft += event.deltaX + event.deltaY;
+      return;
+    }
+    const bounds = scroller.getBoundingClientRect();
+    const pointerOffset = Math.max(0, Math.min(bounds.width, event.clientX - bounds.left));
+    const contentPosition = (scroller.scrollLeft + pointerOffset) / Math.max(1, scroller.scrollWidth);
+    const direction = event.deltaY < 0 ? 1 : -1;
+    const nextZoom = Math.max(1, Math.min(24, Number((timelineZoom * (direction > 0 ? 1.22 : 1 / 1.22)).toFixed(3))));
+    if (nextZoom === timelineZoom) return;
+    timelineZoomAnchorRef.current = { ratio: contentPosition, pointerOffset };
+    timelineManualUntilRef.current = window.performance.now() + 900;
+    setTimelineZoom(nextZoom);
+  }
+
+  function beginTimelineCueEdit(
+    event: ReactPointerEvent<HTMLElement>,
+    cueIndex: number,
+    mode: StudioCueTimingEdit
+  ): void {
+    if (event.button !== 0 || busy !== null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    timelineEditRef.current = {
+      pointerId: event.pointerId,
+      cueIndex,
+      mode,
+      startClientX: event.clientX,
+      originalCues: cloneCues(cues),
+      changed: false
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    seek(cues[cueIndex]?.startMs ?? currentMs);
+  }
+
+  function moveTimelineCueEdit(event: ReactPointerEvent<HTMLElement>): void {
+    const gesture = timelineEditRef.current;
+    const canvas = timelineCanvasRef.current;
+    if (!gesture || gesture.pointerId !== event.pointerId || !canvas) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const canvasWidth = canvas.getBoundingClientRect().width;
+    if (canvasWidth <= 0) return;
+    const deltaMs = (event.clientX - gesture.startClientX) / canvasWidth * document.durationMs;
+    const timing = editStudioCueTiming(
+      gesture.originalCues,
+      gesture.cueIndex,
+      gesture.mode,
+      deltaMs,
+      document.durationMs,
+      magneticSnap,
+      document.durationMs / canvasWidth * 10
+    );
+    const original = gesture.originalCues[gesture.cueIndex];
+    if (!original) return;
+    gesture.changed = timing.startMs !== original.startMs || timing.endMs !== original.endMs;
+    setCues(gesture.originalCues.map((cue, index) => index === gesture.cueIndex
+      ? { ...cue, ...timing, manuallyEdited: true }
+      : { ...cue }
+    ));
+    setCurrentMs(timing.startMs);
+  }
+
+  function finishTimelineCueEdit(event: ReactPointerEvent<HTMLElement>): void {
+    const gesture = timelineEditRef.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    timelineEditRef.current = null;
+    if (!gesture.changed) return;
+    undoRef.current = [...undoRef.current.slice(-99), cloneCues(gesture.originalCues)];
+    redoRef.current = [];
+    setRevision((value) => value + 1);
+    setMessage("");
+    setSavedResult(null);
+  }
+
+  function cancelTimelineCueEdit(event: ReactPointerEvent<HTMLElement>): void {
+    const gesture = timelineEditRef.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    timelineEditRef.current = null;
+    setCues(cloneCues(gesture.originalCues));
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  function timelineKeyDown(event: ReactKeyboardEvent<HTMLDivElement>): void {
+    const step = event.shiftKey ? 5_000 : 1_000;
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      seek(currentMs + (event.key === "ArrowLeft" ? -step : step));
+    } else if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      seek(event.key === "Home" ? 0 : document.durationMs);
+    }
+  }
+
+  function updateText(index: number, text: string): void {
+    commit((current) => current.map((cue, cueIndex) =>
+      cueIndex === index
+        ? { ...cue, text, lines: text.split(/\r?\n/u), manuallyEdited: true }
+        : cue
+    ));
+  }
+
+  function updateTime(index: number, field: "startMs" | "endMs", seconds: number): void {
+    if (!Number.isFinite(seconds)) return;
+    commit((current) => current.map((cue, cueIndex) => {
+      if (cueIndex !== index) return cue;
+      const requested = Math.round(seconds * 1_000);
+      if (field === "startMs") {
+        const minimum = cueIndex === 0 ? 0 : current[cueIndex - 1]!.endMs + 1;
+        return { ...cue, startMs: Math.max(minimum, Math.min(cue.endMs - 1, requested)), manuallyEdited: true };
+      }
+      const maximum = cueIndex === current.length - 1
+        ? document.durationMs
+        : current[cueIndex + 1]!.startMs - 1;
+      return { ...cue, endMs: Math.min(maximum, Math.max(cue.startMs + 1, requested)), manuallyEdited: true };
+    }));
+  }
+
+  function splitCue(index: number): void {
+    commit((current) => {
+      const cue = current[index];
+      if (!cue) return current;
+      const tokens = cue.text.trim().split(/\s+/u).filter(Boolean);
+      if (tokens.length < 2 || cue.endMs - cue.startMs < 4) return current;
+      const requested = currentMs > cue.startMs + 1 && currentMs < cue.endMs - 1
+        ? currentMs
+        : Math.round((cue.startMs + cue.endMs) / 2);
+      const ratio = (requested - cue.startMs) / (cue.endMs - cue.startMs);
+      const tokenIndex = Math.max(1, Math.min(tokens.length - 1, Math.round(tokens.length * ratio)));
+      const left: DesktopStudioCue = {
+        ...cue,
+        endMs: requested - 1,
+        text: tokens.slice(0, tokenIndex).join(" "),
+        lines: [tokens.slice(0, tokenIndex).join(" ")],
+        warningCodes: [],
+        manuallyEdited: true
+      };
+      const right: DesktopStudioCue = {
+        ...cue,
+        startMs: requested,
+        text: tokens.slice(tokenIndex).join(" "),
+        lines: [tokens.slice(tokenIndex).join(" ")],
+        warningCodes: [],
+        manuallyEdited: true
+      };
+      return [...current.slice(0, index), left, right, ...current.slice(index + 1)];
+    });
+  }
+
+  function mergePrevious(index: number): void {
+    if (index < 1) return;
+    commit((current) => {
+      const previous = current[index - 1];
+      const cue = current[index];
+      if (!previous || !cue) return current;
+      const merged: DesktopStudioCue = {
+        ...previous,
+        endMs: cue.endMs,
+        text: `${previous.text.trim()} ${cue.text.trim()}`.trim(),
+        lines: [`${previous.text.trim()} ${cue.text.trim()}`.trim()],
+        warningCodes: [],
+        manuallyEdited: true
+      };
+      return [...current.slice(0, index - 1), merged, ...current.slice(index + 1)];
+    });
+  }
+
+  function replaceAll(): void {
+    if (!search) return;
+    const expression = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "giu");
+    if (matchCount === 0) {
+      setMessage(copy.noMatches);
+      return;
+    }
+    commit((current) => current.map((cue) => matchingCue(cue, search)
+      ? {
+        ...cue,
+        text: cue.text.replace(expression, replacement),
+        lines: [cue.text.replace(expression, replacement)],
+        manuallyEdited: true
+      }
+      : cue
+    ));
+  }
+
+  function applyShift(): void {
+    if (!Number.isFinite(shiftMs) || shiftMs === 0 || cues.length === 0) return;
+    const minimum = -cues[0]!.startMs;
+    const maximum = document.durationMs - cues.at(-1)!.endMs;
+    const safeShift = Math.max(minimum, Math.min(maximum, Math.round(shiftMs)));
+    commit((current) => current.map((cue) => ({
+      ...cue,
+      startMs: cue.startMs + safeShift,
+      endMs: cue.endMs + safeShift,
+      manuallyEdited: true
+    })));
+    setShiftMs(0);
+  }
+
+  async function recompose(): Promise<void> {
+    if (manualCount > 0 && !window.confirm(copy.recomposeConfirm)) return;
+    setBusy("recompose");
+    setMessage("");
+    try {
+      const recomposed = await onRecompose(charactersPerLine, maxLines);
+      undoRef.current = [...undoRef.current.slice(-99), cloneCues(cues)];
+      redoRef.current = [];
+      setCues(cloneCues(recomposed.cues));
+      setRevision((value) => value + 1);
+      setSavedResult(null);
+    } catch (caught) {
+      setMessage(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function save(formats: DesktopStudioSaveFormat[]): Promise<void> {
+    saveMenuRef.current?.removeAttribute("open");
+    setBusy("save");
+    setMessage("");
+    try {
+      const saved = await onSave(cues, charactersPerLine, maxLines, formats);
+      setSavedResult(saved);
+      setMessage(`${copy.saved} · ${saved.warningCount} ${copy.issues}`);
+    } catch (caught) {
+      setMessage(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  useEffect(() => {
+    const player = playerRef.current;
+    if (!player) return;
+    const onTime = () => {
+      if (scrubbingRef.current) return;
+      const relative = player.currentTime * 1_000 - document.sourceStartMs;
+      if (relative >= document.durationMs) {
+        player.pause();
+        setPlaying(false);
+        setCurrentMs(document.durationMs);
+      } else {
+        setCurrentMs(Math.max(0, relative));
+      }
+    };
+    const onPlay = () => {
+      setPlaying(true);
+      consumeDirectPlayerInteraction("play");
+    };
+    const onPause = () => {
+      setPlaying(false);
+      consumeDirectPlayerInteraction("pause");
+    };
+    const onLoaded = () => {
+      const target = pendingSeekRef.current ?? 0;
+      player.currentTime = Math.min(
+        absoluteStudioMediaSeconds(target, document.sourceStartMs, document.durationMs),
+        Number.isFinite(player.duration) ? Math.max(0, player.duration - 0.001) : Number.POSITIVE_INFINITY
+      );
+      pendingSeekRef.current = null;
+    };
+    player.addEventListener("timeupdate", onTime);
+    player.addEventListener("play", onPlay);
+    player.addEventListener("pause", onPause);
+    player.addEventListener("loadedmetadata", onLoaded);
+    return () => {
+      player.removeEventListener("timeupdate", onTime);
+      player.removeEventListener("play", onPlay);
+      player.removeEventListener("pause", onPause);
+      player.removeEventListener("loadedmetadata", onLoaded);
+    };
+  }, [document.durationMs, document.sourceStartMs]);
+
+  useEffect(() => () => {
+    if (interactionTimeoutRef.current !== null) window.clearTimeout(interactionTimeoutRef.current);
+    if (feedbackTimeoutRef.current !== null) window.clearTimeout(feedbackTimeoutRef.current);
+  }, []);
+
+  useLayoutEffect(() => {
+    const anchor = timelineZoomAnchorRef.current;
+    const scroller = timelineScrollRef.current;
+    if (!anchor || !scroller) return;
+    scroller.scrollLeft = studioScrollForZoomAnchor(
+      anchor.ratio,
+      anchor.pointerOffset,
+      scroller.scrollWidth,
+      scroller.clientWidth
+    );
+    timelineZoomAnchorRef.current = null;
+  }, [timelineZoom]);
+
+  useEffect(() => {
+    const unsubscribe = window.sincro?.onWindowFullscreenChange((enabled) => setFullscreen(enabled));
+    return () => {
+      unsubscribe?.();
+      void window.sincro?.setWindowFullscreen(false);
+    };
+  }, []);
+
+  useEffect(() => {
+    const container = cuesContainerRef.current;
+    const cue = activeCueIndex >= 0 ? cueElementsRef.current.get(activeCueIndex) : null;
+    if (!container || !cue) return;
+    const containerBounds = container.getBoundingClientRect();
+    const cueBounds = cue.getBoundingClientRect();
+    if (cueBounds.top < containerBounds.top) {
+      container.scrollTop -= containerBounds.top - cueBounds.top;
+    } else if (cueBounds.bottom > containerBounds.bottom) {
+      container.scrollTop += cueBounds.bottom - containerBounds.bottom;
+    }
+  }, [activeCueIndex]);
+
+  useEffect(() => {
+    if (!playing) return;
+    if (window.performance.now() < timelineManualUntilRef.current) return;
+    const scroller = timelineScrollRef.current;
+    if (!scroller) return;
+    const playhead = currentMs / document.durationMs * scroller.scrollWidth;
+    const safeLeft = scroller.scrollLeft + 44;
+    const safeRight = scroller.scrollLeft + scroller.clientWidth - 44;
+    if (playhead < safeLeft || playhead > safeRight) {
+      scroller.scrollLeft = Math.max(0, playhead - scroller.clientWidth * .34);
+    }
+  }, [currentMs, document.durationMs, playing, timelineZoom]);
+
+  useEffect(() => {
+    const body = window.document.body;
+    const root = window.document.documentElement;
+    const previousBodyOverflow = body.style.overflow;
+    const previousRootOverflow = root.style.overflow;
+    body.style.overflow = "hidden";
+    root.style.overflow = "hidden";
+    return () => {
+      body.style.overflow = previousBodyOverflow;
+      root.style.overflow = previousRootOverflow;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const editing = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT";
+      if (event.code === "Space" && !editing) {
+        event.preventDefault();
+        const player = playerRef.current;
+        markDirectPlayerInteraction();
+        if (player?.paused) void player.play();
+        else player?.pause();
+      }
+      if (event.key === "Escape" && !editing && fullscreen) {
+        event.preventDefault();
+        void toggleFullscreen();
+      } else if (event.key === "Escape" && !editing && helpOpen) {
+        setHelpOpen(false);
+      } else if (event.key === "Escape" && !editing && openWarningCueId !== null) {
+        setOpenWarningCueId(null);
+      } else if (event.key === "Escape" && !editing && busy === null) {
+        onClose();
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === "z" && !editing) {
+        event.preventDefault();
+        if (event.shiftKey) redo();
+        else undo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
+  return <div className="studio-shell" role="dialog" aria-modal="true" aria-labelledby="studio-title">
+    <header className="studio-topbar">
+      <div><span className="eyebrow">{copy.review}</span><h1 id="studio-title">{copy.title}</h1><p>{filename}</p></div>
+      <div className="studio-history">
+        <button type="button" onClick={undo} disabled={undoRef.current.length === 0 || busy !== null}><Icon name="undo"/> {copy.undo}</button>
+        <button type="button" onClick={redo} disabled={redoRef.current.length === 0 || busy !== null}><Icon name="redo"/> {copy.redo}</button>
+        <button type="button" className="studio-close" onClick={onClose} aria-label={copy.close}><Icon name="x"/></button>
+      </div>
+    </header>
+
+    <div className="studio-workspace">
+      <section className="studio-monitor">
+        <div
+          className={`studio-player ${fullscreen ? "fullscreen" : ""}`}
+          ref={playerFrameRef}
+          onClick={togglePlayerPlayback}
+          role="button"
+          tabIndex={0}
+          aria-label={copy.playPause}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") togglePlayerPlayback();
+          }}
+        >
+          <video
+            ref={playerRef}
+            src={document.mediaUrl}
+            preload="metadata"
+            playsInline
+          />
+          {fullscreen && <button
+            type="button"
+            className="studio-fullscreen-exit"
+            title={copy.fullscreen}
+            aria-label={copy.fullscreen}
+            onClick={(event) => {
+              event.stopPropagation();
+              void toggleFullscreen();
+            }}
+          ><Icon name="fullscreenExit"/></button>}
+          {playerFeedback && <div
+            className={`studio-player-feedback ${playerFeedback.kind}`}
+            key={playerFeedback.id}
+            role="status"
+            aria-label={playerFeedback.kind === "play" ? copy.playingFeedback : copy.pausedFeedback}
+          ><span><Icon name={playerFeedback.kind}/></span></div>}
+          <div className="studio-caption-preview">{activeCueIndex >= 0 && cues[activeCueIndex]?.text}</div>
+        </div>
+        <div
+          className="studio-progress"
+          role="slider"
+          tabIndex={0}
+          aria-label={copy.playPause}
+          aria-valuemin={0}
+          aria-valuemax={document.durationMs}
+          aria-valuenow={Math.round(currentMs)}
+          onPointerDown={beginScrub}
+          onPointerMove={moveScrub}
+          onPointerUp={finishScrub}
+          onPointerCancel={cancelScrub}
+          onKeyDown={timelineKeyDown}
+        >
+          <strong>{formatStudioTime(currentMs)}</strong>
+          <span className="studio-progress-track"><i style={{ width: `${currentMs / document.durationMs * 100}%` }}/><b style={{ left: `${currentMs / document.durationMs * 100}%` }}/></span>
+          <strong>{formatStudioTime(document.durationMs)}</strong>
+        </div>
+      </section>
+
+      <aside className="studio-tools">
+        <div className="studio-player-controls">
+          <button type="button" onClick={togglePlayerPlayback} title={copy.playPause} aria-label={copy.playPause}><Icon name={playing ? "pause" : "play"}/></button>
+          <button type="button" onClick={toggleMuted} title={muted ? copy.unmute : copy.mute} aria-label={muted ? copy.unmute : copy.mute}><Icon name={muted ? "volumeOff" : "volume"}/></button>
+          <button type="button" onClick={() => { void toggleFullscreen(); }} title={copy.fullscreen} aria-label={copy.fullscreen}><Icon name="fullscreen"/></button>
+          <button
+            type="button"
+            className={`studio-snap-button ${magneticSnap ? "active" : ""}`}
+            onClick={() => setMagneticSnap((current) => !current)}
+            title={copy.magneticSnap}
+            data-tooltip={copy.magneticSnap}
+            aria-label={copy.magneticSnap}
+            aria-pressed={magneticSnap}
+          ><Icon name="magnet"/></button>
+          <div className={`studio-help ${helpOpen ? "open" : ""}`}>
+            <button type="button" onClick={() => setHelpOpen((current) => !current)} aria-label={copy.editorHelp} aria-expanded={helpOpen}><Icon name="help"/></button>
+            <div className="studio-help-popover" role="dialog" aria-label={copy.editorHelpTitle}>
+              <strong>{copy.editorHelpTitle}</strong>
+              <p>{copy.editorHelpBody}</p>
+            </div>
+          </div>
+        </div>
+        <div className="studio-search">
+          <label><Icon name="search"/><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={copy.searchPlaceholder}/><span>{matchCount}</span></label>
+          <label><input value={replacement} onChange={(event) => setReplacement(event.target.value)} placeholder={copy.replacePlaceholder}/><button type="button" onClick={replaceAll} disabled={!search || busy !== null}>{copy.replaceAll}</button></label>
+        </div>
+        <div className="studio-layout-tools">
+          <label><span>{copy.characters}</span><input type="number" min="1" max="80" value={charactersPerLine} onChange={(event) => setCharactersPerLine(Math.max(1, Math.min(80, Number(event.target.value) || 1)))}/></label>
+          <label><span>{copy.lines}</span><select value={maxLines} onChange={(event) => setMaxLines(Number(event.target.value))}>{[1, 2, 3, 4].map((value) => <option value={value} key={value}>{value}</option>)}</select></label>
+          <button type="button" onClick={() => { void recompose(); }} disabled={busy !== null}><Icon name="spark"/> {copy.recompose}</button>
+        </div>
+        <div className="studio-shift">
+          <label><span>{copy.shiftMs}</span><input type="number" step="10" value={shiftMs} onChange={(event) => setShiftMs(Number(event.target.value) || 0)}/></label>
+          <button type="button" onClick={applyShift} disabled={shiftMs === 0 || busy !== null}>{copy.applyShift}</button>
+        </div>
+        <div className="studio-health">
+          <span><strong>{cues.length}</strong> {copy.cues}</span>
+          <span><strong>{warningCount}</strong> {copy.issues}</span>
+          <span><strong>{manualCount}</strong> {copy.manualEdits}</span>
+        </div>
+      </aside>
+
+      <section className="studio-timeline-panel" aria-label={copy.timeline}>
+        <div className="studio-timeline-heading">
+          <span>{copy.timeline}</span>
+          <b>{copy.zoomLevel} {timelineZoom.toFixed(1)}×</b>
+        </div>
+        <div className="studio-timeline-scroll" ref={timelineScrollRef} onWheel={timelineWheel}>
+          <div
+            className="studio-timeline-canvas"
+            ref={timelineCanvasRef}
+            style={{ width: `${timelineZoom * 100}%` }}
+            role="slider"
+            tabIndex={0}
+            aria-label={copy.timeline}
+            aria-valuemin={0}
+            aria-valuemax={document.durationMs}
+            aria-valuenow={Math.round(currentMs)}
+            onPointerDown={(event) => {
+              if ((event.target as Element).closest(".studio-timeline-cue")) return;
+              beginScrub(event);
+            }}
+            onPointerMove={moveScrub}
+            onPointerUp={finishScrub}
+            onPointerCancel={cancelScrub}
+            onKeyDown={timelineKeyDown}
+          >
+            {document.waveformDataUrl
+              ? <img src={document.waveformDataUrl} alt="" draggable={false}/>
+              : <p>{copy.waveformUnavailable}</p>}
+            <div className="studio-timeline-cues">
+              {cues.map((cue, index) => <div
+                className={`studio-timeline-cue ${index === activeCueIndex ? "active" : ""} ${cue.manuallyEdited ? "edited" : ""}`}
+                style={{
+                  left: `${cue.startMs / document.durationMs * 100}%`,
+                  width: `${Math.max(0.08, (cue.endMs - cue.startMs) / document.durationMs * 100)}%`
+                }}
+                key={`${revision}-${cue.id}`}
+                title={`${cue.id}. ${cue.text}`}
+                onPointerDown={(event) => beginTimelineCueEdit(event, index, "move")}
+                onPointerMove={moveTimelineCueEdit}
+                onPointerUp={finishTimelineCueEdit}
+                onPointerCancel={cancelTimelineCueEdit}
+              >
+                <i
+                  className="start"
+                  onPointerDown={(event) => beginTimelineCueEdit(event, index, "start")}
+                />
+                <span>{cue.text}</span>
+                <i
+                  className="end"
+                  onPointerDown={(event) => beginTimelineCueEdit(event, index, "end")}
+                />
+              </div>)}
+            </div>
+            <span className="studio-playhead" style={{ left: `${currentMs / document.durationMs * 100}%` }}/>
+          </div>
+        </div>
+      </section>
+
+      <section className="studio-cues" aria-label={copy.cues} ref={cuesContainerRef}>
+        {cues.map((cue, index) => {
+          const warnings = cueWarnings[index] ?? [];
+          const warningTitle = warnings
+            .map((warning) => `${warning.title}: ${warning.measurement} ${warning.recommendation}`)
+            .join("\n");
+          const warningOpen = openWarningCueId === cue.id;
+          const advisoryOnly = warnings.every((warning) => warning.severity === "advisory");
+          return <article
+          className={`${index === activeCueIndex ? "active" : ""} ${matchingCue(cue, search) ? "match" : ""}`}
+          key={`${cue.id}-${index}`}
+          ref={(element) => {
+            if (element) cueElementsRef.current.set(index, element);
+            else cueElementsRef.current.delete(index);
+          }}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            const target = event.target as Element;
+            if (target.closest(".studio-cue-actions")) return;
+            seek(cue.startMs);
+          }}
+        >
+          <span className="studio-cue-number">{cue.id}</span>
+          <div className="studio-cue-editor" onClick={(event) => event.stopPropagation()}>
+            <div className="studio-cue-times">
+              <label><span>IN</span><input type="number" min="0" step=".001" value={(cue.startMs / 1_000).toFixed(3)} onChange={(event) => updateTime(index, "startMs", Number(event.target.value))}/></label>
+              <label><span>OUT</span><input type="number" min="0" step=".001" value={(cue.endMs / 1_000).toFixed(3)} onChange={(event) => updateTime(index, "endMs", Number(event.target.value))}/></label>
+              <small>{formatStudioTime(cue.endMs - cue.startMs)}</small>
+            </div>
+            <textarea value={cue.text} onChange={(event) => updateText(index, event.target.value)} rows={Math.max(2, Math.min(4, cue.lines.length))}/>
+          </div>
+          <div className="studio-cue-actions">
+            {warnings.length > 0 && <div className={`studio-cue-warning ${warningOpen ? "open" : ""} ${advisoryOnly ? "advisory" : ""}`}>
+              <button
+                type="button"
+                className="studio-warning-trigger"
+                title={warningTitle}
+                aria-label={warningTitle}
+                aria-expanded={warningOpen}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setOpenWarningCueId((current) => current === cue.id ? null : cue.id);
+                }}
+              ><Icon name={advisoryOnly ? "clock" : "warning"}/></button>
+              <div className="studio-warning-popover" role="tooltip">
+                <strong>{STUDIO_WARNING_COPY[language].heading}</strong>
+                {warnings.map((warning) => <div key={warning.code}>
+                  <b>{warning.title}</b>
+                  <span>{warning.measurement}</span>
+                  <small>{warning.recommendation}</small>
+                </div>)}
+              </div>
+            </div>}
+            <button type="button" onClick={(event) => { event.stopPropagation(); toggleCuePlayback(index); }} title={copy.replay}><Icon name={playing && index === activeCueIndex ? "pause" : "play"}/></button>
+            <button type="button" onClick={(event) => { event.stopPropagation(); splitCue(index); }} title={copy.split}><Icon name="split"/></button>
+            <button type="button" onClick={(event) => { event.stopPropagation(); mergePrevious(index); }} disabled={index === 0} title={copy.mergePrevious}><Icon name="merge"/></button>
+          </div>
+        </article>;
+        })}
+      </section>
+    </div>
+
+    <footer className="studio-footer">
+      <div>{message && <span className={savedResult ? "success" : "error"}>{message}</span>}{savedResult && <button type="button" onClick={onOpenFolder}><Icon name="folder"/> {(savedResult.srtPath ?? savedResult.textPath ?? savedResult.vttPath ?? savedResult.jsonPath ?? savedResult.qaPath).split(/[\\/]/u).at(-1)}</button>}</div>
+      <details className="studio-save-menu" ref={saveMenuRef}>
+        <summary className={busy !== null || cues.length === 0 ? "disabled" : ""}><Icon name="save"/> {busy === "save" ? copy.saving : copy.save}</summary>
+        <div>
+          <button type="button" onClick={() => { void save(["srt"]); }} disabled={busy !== null || cues.length === 0}>{copy.saveSrt}</button>
+          <button type="button" onClick={() => { void save(["text"]); }} disabled={busy !== null || cues.length === 0}>{copy.saveText}</button>
+          <button type="button" onClick={() => { void save(["srt", "text"]); }} disabled={busy !== null || cues.length === 0}>{copy.saveBoth}</button>
+          <button type="button" onClick={() => { void save(["vtt"]); }} disabled={busy !== null || cues.length === 0}>{copy.saveVtt}</button>
+          <button type="button" onClick={() => { void save(["json"]); }} disabled={busy !== null || cues.length === 0}>{copy.saveJson}</button>
+          <button type="button" onClick={() => { void save(["srt", "text", "vtt", "json"]); }} disabled={busy !== null || cues.length === 0}>{copy.saveAll}</button>
+        </div>
+      </details>
+    </footer>
+  </div>;
+}

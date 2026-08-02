@@ -1,0 +1,334 @@
+#!/usr/bin/env node
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  buildBenchmarkReport,
+  writeBenchmarkReport,
+  type BenchmarkReport
+} from "../../../packages/benchmark-core/src/index.js";
+import {
+  mergeTranscriptionBlocks,
+  planTranscriptionBlocks,
+  readCompletedBlock,
+  writeCompletedBlock,
+  type CompletedTranscriptionBlock
+} from "../../../packages/job-core/src/index.js";
+import {
+  inspectMedia,
+  prepareAudioClip,
+  resolveMediaBinary,
+  runCommand,
+  sanitizeBaseName,
+  selectAudioTrack
+} from "../../../packages/media-core/src/index.js";
+import {
+  restoreSegmentPunctuation,
+  type TranscriptionProvider,
+  type TranscriptionResult
+} from "../../../packages/provider-contracts/src/index.js";
+import { AzureBatchProvider, LocalAsrProvider } from "../../../packages/providers/src/index.js";
+import {
+  composeSubtitles,
+  DEFAULT_SUBTITLE_CONFIG,
+  type SubtitleConfig
+} from "../../../packages/subtitle-core/src/index.js";
+
+interface ParsedArguments {
+  command: string;
+  positionals: string[];
+  flags: Map<string, string | boolean>;
+}
+
+export function parseArguments(argv: string[]): ParsedArguments {
+  const [command = "help", ...rest] = argv;
+  const positionals: string[] = [];
+  const flags = new Map<string, string | boolean>();
+  for (let index = 0; index < rest.length; index += 1) {
+    const item = rest[index]!;
+    if (item === "--") continue;
+    if (!item.startsWith("--")) {
+      positionals.push(item);
+      continue;
+    }
+    const equals = item.indexOf("=");
+    if (equals > 2) {
+      flags.set(item.slice(2, equals), item.slice(equals + 1));
+      continue;
+    }
+    const next = rest[index + 1];
+    if (next && !next.startsWith("--")) {
+      flags.set(item.slice(2), next);
+      index += 1;
+    } else {
+      flags.set(item.slice(2), true);
+    }
+  }
+  return { command, positionals, flags };
+}
+
+function stringFlag(args: ParsedArguments, name: string, fallback?: string): string | undefined {
+  const value = args.flags.get(name);
+  return typeof value === "string" ? value : fallback;
+}
+
+function numberFlag(args: ParsedArguments, name: string, fallback: number): number {
+  const raw = stringFlag(args, name);
+  const value = raw === undefined ? fallback : Number(raw);
+  if (!Number.isFinite(value)) throw new Error(`--${name} debe ser numérico.`);
+  return value;
+}
+
+function hasFlag(args: ParsedArguments, name: string): boolean {
+  return args.flags.has(name);
+}
+
+function subtitleConfig(args: ParsedArguments, durationMs: number): SubtitleConfig {
+  return {
+    ...DEFAULT_SUBTITLE_CONFIG,
+    maxCharactersPerLine: numberFlag(args, "chars", 42),
+    maxLines: numberFlag(args, "lines", 2),
+    mediaDurationMs: durationMs
+  };
+}
+
+function timestampName(): string {
+  return new Date().toISOString().replace(/[:.]/g, "-");
+}
+
+function progress(result: { provider: string; stage: string; fraction: number | null; detail?: string }): void {
+  const percent = result.fraction === null ? "" : ` ${(result.fraction * 100).toFixed(0)}%`;
+  const detail = result.detail ? ` · ${result.detail}` : "";
+  process.stderr.write(`[${result.provider}] ${result.stage}${percent}${detail}\n`);
+}
+
+async function writeProviderArtifacts(directory: string, result: TranscriptionResult, config: SubtitleConfig) {
+  const restored = restoreSegmentPunctuation(result);
+  const composition = composeSubtitles(restored.words, config);
+  await Promise.all([
+    writeFile(join(directory, `${restored.provider}.normalized.json`), `${JSON.stringify(restored, null, 2)}\n`, "utf8"),
+    writeFile(join(directory, `${restored.provider}.srt`), composition.srt, "utf8"),
+    writeFile(join(directory, `${restored.provider}.qa.json`), `${JSON.stringify({ cues: composition.cues.length, warnings: composition.warnings }, null, 2)}\n`, "utf8")
+  ]);
+  return { result: restored, composition };
+}
+
+async function commandInspect(args: ParsedArguments): Promise<void> {
+  const input = args.positionals[0];
+  if (!input) throw new Error("Uso: inspect <archivo> [--ffprobe ruta]");
+  const inspection = await inspectMedia(input, stringFlag(args, "ffprobe"));
+  console.log(JSON.stringify(inspection, null, 2));
+}
+
+async function commandPreflight(args: ParsedArguments): Promise<void> {
+  const checks: Record<string, unknown> = {};
+  for (const kind of ["ffmpeg", "ffprobe"] as const) {
+    try {
+      const path = await resolveMediaBinary(kind, stringFlag(args, kind));
+      checks[kind] = { ok: true, path };
+    } catch (error) {
+      checks[kind] = { ok: false, detail: error instanceof Error ? error.message : String(error) };
+    }
+  }
+  const python = stringFlag(args, "python", process.env.SINCRO_PYTHON ?? "python")!;
+  const dependencyProbe = [
+    "import importlib.util as u, json;",
+    "names=['torch','torchaudio','transformers','silero_vad','soundfile'];",
+    "print(json.dumps({n: bool(u.find_spec(n)) for n in names}))"
+  ].join("");
+  const pythonResult = await runCommand(python, ["-c", dependencyProbe]).catch(() => null);
+  checks.python = pythonResult?.exitCode === 0
+    ? { ok: true, path: python, dependencies: JSON.parse(pythonResult.stdout) as unknown }
+    : { ok: false, path: python, detail: pythonResult?.stderr.trim() || "Python no disponible" };
+  const gpu = await runCommand("nvidia-smi", ["--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"]).catch(() => null);
+  checks.gpu = gpu?.exitCode === 0 ? { ok: true, detail: gpu.stdout.trim() } : { ok: false, detail: "nvidia-smi no disponible" };
+  checks.azure = {
+    keyConfigured: Boolean(process.env.AZURE_SPEECH_KEY),
+    regionOrEndpointConfigured: Boolean(process.env.AZURE_SPEECH_REGION || process.env.AZURE_SPEECH_ENDPOINT),
+    audioAccessConfigured: Boolean(process.env.AZURE_SPEECH_CONTAINER_SAS_URL || process.env.AZURE_SPEECH_CONTENT_URL)
+  };
+  checks.huggingFace = { tokenConfigured: Boolean(process.env.HF_TOKEN) };
+  console.log(JSON.stringify(checks, null, 2));
+}
+
+async function commandRun(args: ParsedArguments): Promise<void> {
+  const input = args.positionals[0];
+  if (!input) throw new Error("Uso: run <archivo> [--track 0] [--chars 42]");
+  const startSeconds = numberFlag(args, "start", 0);
+  const locale = stringFlag(args, "locale", "es-EC")!;
+  const inspection = await inspectMedia(input, stringFlag(args, "ffprobe"));
+  const requestedTrack = stringFlag(args, "track");
+  const track = selectAudioTrack(inspection, requestedTrack === undefined ? undefined : Number(requestedTrack));
+  const availableSeconds = Math.max(0, inspection.durationMs / 1_000 - startSeconds);
+  const requestedDuration = stringFlag(args, "duration") === undefined
+    ? availableSeconds
+    : numberFlag(args, "duration", availableSeconds);
+  if (requestedDuration <= 0 || requestedDuration > 86_400) throw new Error("--duration debe estar entre 1 segundo y 24 horas.");
+  const actualDurationSeconds = Math.min(requestedDuration, availableSeconds);
+  if (actualDurationSeconds <= 0) throw new Error("El corte solicitado empieza después del final del medio.");
+  const output = resolve(stringFlag(args, "output", join("artifacts", `${sanitizeBaseName(basename(input))}-${timestampName()}`))!);
+  await mkdir(output, { recursive: true });
+  const blocks = planTranscriptionBlocks(Math.round(actualDurationSeconds * 1_000));
+  process.stderr.write(`Pista ${track.audioOrdinal}: ${track.codec}, ${track.language || "idioma no declarado"}. ${blocks.length} bloque(s) reanudables para ${actualDurationSeconds}s.\n`);
+
+  const providerNames = stringFlag(args, "providers", "local")!.split(",").map((value) => value.trim()).filter(Boolean);
+  const providers: TranscriptionProvider[] = [];
+  if (providerNames.includes("azure")) {
+    const azureRate = numberFlag(args, "azure-rate", 1);
+    process.stderr.write(`Coste Azure estimado: $${(actualDurationSeconds / 3_600 * azureRate).toFixed(4)} (tarifa $${azureRate.toFixed(4)}/h).\n`);
+    const azureOptions = {
+      key: process.env.AZURE_SPEECH_KEY ?? "",
+      ratePerHourUsd: azureRate,
+      keepRemote: hasFlag(args, "keep-remote"),
+      ...(process.env.AZURE_SPEECH_REGION ? { region: process.env.AZURE_SPEECH_REGION } : {}),
+      ...(process.env.AZURE_SPEECH_ENDPOINT ? { endpoint: process.env.AZURE_SPEECH_ENDPOINT } : {}),
+      ...(process.env.AZURE_SPEECH_CONTAINER_SAS_URL ? { containerSasUrl: process.env.AZURE_SPEECH_CONTAINER_SAS_URL } : {}),
+      ...(process.env.AZURE_SPEECH_CONTENT_URL ? { contentUrl: process.env.AZURE_SPEECH_CONTENT_URL } : {})
+    };
+    providers.push(new AzureBatchProvider(azureOptions));
+  }
+  if (providerNames.includes("local")) {
+    providers.push(new LocalAsrProvider({
+      pythonPath: stringFlag(args, "python", process.env.SINCRO_PYTHON ?? "python")!,
+      vadProfile: (stringFlag(args, "vad", "conservative") as "conservative" | "balanced" | "strict"),
+      chunkTargetSeconds: numberFlag(args, "chunk-target", 90),
+      chunkMaximumSeconds: numberFlag(args, "chunk-max", 120)
+    }));
+  }
+  if (providers.length === 0) throw new Error("--providers debe incluir azure o local.");
+  const config = subtitleConfig(args, Math.round(actualDurationSeconds * 1_000));
+  const entries = [];
+  const preparedBlocks: unknown[] = [];
+  for (const provider of providers) {
+    const completed: CompletedTranscriptionBlock[] = [];
+    for (const block of blocks) {
+      const blockDirectory = join(output, "blocks", provider.id, `block-${String(block.index).padStart(4, "0")}`);
+      const checkpointPath = join(blockDirectory, "block.complete.json");
+      const cached = await readCompletedBlock(checkpointPath, block, provider.id, locale);
+      if (cached) {
+        process.stderr.write(`[${provider.id}] bloque ${block.index + 1}/${blocks.length} recuperado.\n`);
+        completed.push({ block, result: cached });
+        continue;
+      }
+      const audioPath = join(output, "blocks", "audio", `block-${String(block.index).padStart(4, "0")}.wav`);
+      const prepared = await prepareAudioClip({
+        inputPath: inspection.path,
+        outputPath: audioPath,
+        audioOrdinal: track.audioOrdinal,
+        startSeconds: startSeconds + block.startMs / 1_000,
+        durationSeconds: block.durationMs / 1_000
+      }, stringFlag(args, "ffmpeg"), undefined, stringFlag(args, "ffprobe"));
+      preparedBlocks.push({ block, prepared });
+      await mkdir(join(blockDirectory, "provider"), { recursive: true });
+      const rawResult = await provider.transcribe({
+        audioPath: prepared.path,
+        durationMs: prepared.verification.durationMs,
+        locale,
+        artifactDirectory: join(blockDirectory, "provider"),
+        onProgress: (event) => progress({
+          ...event,
+          detail: `bloque ${block.index + 1}/${blocks.length}${event.detail ? ` · ${event.detail}` : ""}`
+        })
+      });
+      const blockResult = restoreSegmentPunctuation(rawResult);
+      await writeCompletedBlock(checkpointPath, block, blockResult);
+      completed.push({ block, result: blockResult });
+    }
+    entries.push(await writeProviderArtifacts(output, mergeTranscriptionBlocks(completed), config));
+  }
+  const referencePath = stringFlag(args, "reference");
+  const referenceText = referencePath ? await readFile(resolve(referencePath), "utf8") : undefined;
+  const report = buildBenchmarkReport({
+    sourcePath: inspection.path,
+    audioTrackOrdinal: track.audioOrdinal,
+    startSeconds,
+    durationSeconds: actualDurationSeconds,
+    locale,
+    subtitleConfig: config,
+    ...(referenceText === undefined ? {} : { referenceText }),
+    entries
+  });
+  await writeBenchmarkReport(output, report);
+  await writeFile(join(output, "run.json"), `${JSON.stringify({ inspection, selectedTrack: track, transcriptionBlocks: blocks, preparedBlocks, providerNames }, null, 2)}\n`, "utf8");
+  console.log(`Benchmark terminado: ${output}`);
+}
+
+async function commandDemo(args: ParsedArguments): Promise<void> {
+  const output = resolve(stringFlag(args, "output", join("artifacts", `demo-${timestampName()}`))!);
+  await mkdir(output, { recursive: true });
+  const config = subtitleConfig(args, 10_000);
+  const entries = [];
+  for (const provider of ["azure", "local"]) {
+    const raw = await readFile(resolve("tests", "fixtures", `${provider}.normalized.json`), "utf8");
+    const result = JSON.parse(raw) as TranscriptionResult;
+    entries.push(await writeProviderArtifacts(output, result, config));
+  }
+  const referenceText = await readFile(resolve("tests", "fixtures", "reference.txt"), "utf8");
+  const report = buildBenchmarkReport({
+    sourcePath: "fixture://authorized-demo",
+    audioTrackOrdinal: 0,
+    startSeconds: 0,
+    durationSeconds: 10,
+    locale: "es-EC",
+    subtitleConfig: config,
+    referenceText,
+    entries
+  });
+  await writeBenchmarkReport(output, report);
+  console.log(`Demo determinista terminado: ${output}`);
+}
+
+async function commandRecompose(args: ParsedArguments): Promise<void> {
+  const input = args.positionals[0];
+  if (!input) throw new Error("Uso: recompose <resultado.normalized.json> [--chars 42] [--output carpeta]");
+  const inputPath = resolve(input);
+  const result = JSON.parse(await readFile(inputPath, "utf8")) as TranscriptionResult;
+  const output = resolve(stringFlag(args, "output", dirname(inputPath))!);
+  const inferredDuration = Math.max(1, ...result.words.map((word) => word.endMs));
+  const config = subtitleConfig(args, numberFlag(args, "duration-ms", inferredDuration));
+  const entry = await writeProviderArtifacts(output, result, config);
+
+  try {
+    const benchmarkPath = join(output, "benchmark.json");
+    const report = JSON.parse(await readFile(benchmarkPath, "utf8")) as BenchmarkReport;
+    const provider = report.providers.find((item) => item.provider === entry.result.provider);
+    if (provider) {
+      provider.wordCount = entry.result.words.length;
+      provider.cueCount = entry.composition.cues.length;
+      provider.qaWarningCount = entry.composition.warnings.length;
+      await writeBenchmarkReport(output, report);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+
+  console.log(`SRT recompuesto sin transcribir: ${join(output, `${result.provider}.srt`)}`);
+}
+
+function help(): void {
+  console.log(`Sincro Studio · núcleo de transcripción
+
+  preflight [--python ruta] [--ffmpeg ruta] [--ffprobe ruta]
+  inspect <medio> [--ffprobe ruta]
+  run <medio> [--track 0] [--start 0] [--duration segundos] [--chars 42]
+  recompose <resultado.normalized.json> [--chars 42] [--duration-ms 600000]
+  demo [--chars 42] [--output carpeta]
+`);
+}
+
+async function main(): Promise<void> {
+  const args = parseArguments(process.argv.slice(2));
+  if (args.command === "inspect") await commandInspect(args);
+  else if (args.command === "preflight") await commandPreflight(args);
+  else if (args.command === "run") await commandRun(args);
+  else if (args.command === "recompose") await commandRecompose(args);
+  else if (args.command === "demo") await commandDemo(args);
+  else help();
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main().catch((error: unknown) => {
+    process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
+    process.exitCode = 1;
+  });
+}

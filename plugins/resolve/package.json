@@ -1,0 +1,7 @@
+{
+  "name": "sincro-studio-resolve",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sincro Studio para DaVinci Resolve",
+  "main": "main.js"
+}

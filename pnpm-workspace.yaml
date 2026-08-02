@@ -1,0 +1,14 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+onlyBuiltDependencies:
+  - electron
+  - esbuild
+  - ffmpeg-static
+allowBuilds:
+  electron: true
+  esbuild: true
+  ffmpeg-static: true
+minimumReleaseAgeExclude:
+  - '@vitejs/plugin-react@6.0.4'

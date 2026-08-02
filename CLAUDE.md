@@ -1,0 +1,148 @@
+# Sincro Studio — guía principal para Claude
+
+Este archivo es la puerta de entrada para continuar Sincro Studio desde Claude u otro agente de desarrollo. La documentación refleja el repositorio auditado el **1 de agosto de 2026**.
+
+## Orden de autoridad
+
+Cuando dos documentos difieran, aplicar este orden:
+
+1. La petición más reciente del usuario.
+2. `PLAN_PIPELINE_PROGRAMA_SRT.md`, especificación de producto principal.
+3. `docs/PROJECT_HANDOFF.md`, verdad del estado implementado.
+4. `docs/STATUS_AND_BACKLOG.md`, trabajo pendiente y prioridades.
+5. `docs/ARCHITECTURE.md` y `docs/DECISION_LOG.md`, contratos y decisiones técnicas.
+6. `docs/PRODUCT_STRATEGY.md`, dirección comercial y prioridades de producto.
+7. Los documentos específicos dentro de `docs/`.
+8. El código y las pruebas deciden qué funciona realmente cuando un texto histórico quedó desactualizado.
+
+El blueprint describe el objetivo. No asumir que todo lo escrito allí ya existe. `PRODUCT_STRATEGY.md` describe hacia dónde se vende: ninguna afirmación comercial suya implica que la función esté implementada.
+
+## Lectura obligatoria antes de cambiar código
+
+1. Este archivo completo.
+2. `PLAN_PIPELINE_PROGRAMA_SRT.md`.
+3. `docs/PROJECT_HANDOFF.md`.
+4. `docs/STATUS_AND_BACKLOG.md`.
+5. La sección correspondiente de `docs/ARCHITECTURE.md`.
+6. `docs/TESTING_AND_VALIDATION.md` y los tests relacionados con el cambio.
+
+Índice completo: `docs/DOCUMENTATION_INDEX.md`.
+
+## Resumen del estado
+
+- Aplicación de escritorio Windows en Electron + React + TypeScript.
+- Ruta local funcional: Silero VAD en CPU → Cohere Transcribe en GPU → descarga de Cohere → Qwen3 Forced Aligner en GPU → compositor común.
+- Azure Speech Batch está implementado como opción conectable con credenciales propias, pero no cuenta con una validación end-to-end pagada y repetible en este repositorio.
+- Cola SQLite, trabajos largos por bloques reanudables, archivos locales/enlaces/grabación, pistas y canales, traducción local, exportación y estudio de revisión ya existen.
+- Integraciones delgadas para DaVinci Resolve y Premiere existen; tienen límites impuestos por sus APIs.
+- Hay un lanzador `Sincro Studio.exe`, pero **no es un instalador ni un ejecutable autónomo**. Depende de `dist`, `node_modules`, Electron y el entorno Python dentro del repositorio.
+- **macOS no existe todavía como código.** Es un carril planificado (MAC-0 a MAC-4) y los workers ASR exigen `torch.cuda`. Nunca describirlo como una versión parcial o disponible.
+- La dirección comercial apunta a Mac nativo y todo local, pero ese titular está condicionado a la puerta MAC-2. Ver `docs/PRODUCT_STRATEGY.md`.
+- La fase de producción sigue pendiente: instalador firmado, runtimes incluidos, gestor de modelos, actualización, desinstalación, pruebas de instalación limpia y beta.
+- El repositorio Git está inicializado, pero al momento de esta auditoría no tiene ningún commit. No hay una línea base recuperable.
+
+## Invariantes que no se deben romper
+
+1. No modificar nada dentro de `G:\Claude\Downloaders`. Es sólo referencia de lógica reutilizable.
+2. Nunca recodificar audio o video del medio original durante la transcripción. Para procesar se extrae una copia PCM; para integrar subtítulos se copian los streams A/V.
+3. No cargar Cohere, Qwen y el traductor simultáneamente en GPU.
+4. El compositor de subtítulos debe ser el mismo para Azure y local.
+5. Cambiar caracteres por línea o líneas por cue sólo recompone datos normalizados; no repite la transcripción ni genera coste.
+6. No usar un LLM para reescribir automáticamente la transcripción. Una traducción solicitada sí es una operación separada y el original se conserva.
+7. No sobrescribir el medio fuente ni una exportación existente.
+8. No exponer claves, SAS, tokens, credenciales o rutas con el nombre del usuario al renderer, diagnósticos o logs.
+9. Procesar un único trabajo pesado de GPU a la vez.
+10. Conservar checkpoints válidos al cancelar, cerrar o reintentar.
+11. La interfaz principal debe mantener lo avanzado en Configuración o menús plegables; los plugins NLE deben seguir compactos.
+12. No automatizar el mouse para insertar subtítulos en un NLE. Sólo usar APIs documentadas y dejar claros sus límites.
+
+## Reglas de trabajo para Claude
+
+- Revisar `git status` antes de editar. El árbol puede contener trabajo del usuario.
+- No borrar cachés, modelos, artefactos, colas o credenciales sin autorización explícita.
+- No crear consumo de Azure ni ejecutar pruebas pagadas sin autorización explícita del usuario.
+- No hacer commits, publicar, instalar plugins globales ni modificar `G:\Claude\Downloaders` salvo petición expresa.
+- Escribir archivos de texto en UTF-8. Evitar introducir mojibake; `docs/URL_AND_TEXT_OUTPUT.md` tuvo este problema históricamente.
+- Añadir o actualizar pruebas para cada corrección funcional.
+- Ejecutar, como mínimo, `pnpm check`, `pnpm test`, `pnpm test:python` y `pnpm build` antes de declarar un cambio terminado.
+- Si cambia una función, actualizar `docs/PROJECT_HANDOFF.md` y su fila en `docs/STATUS_AND_BACKLOG.md`.
+- Si cambia un contrato o una decisión, actualizar `docs/ARCHITECTURE.md` o `docs/DECISION_LOG.md`.
+- Distinguir siempre entre: implementado, probado automáticamente, probado con material real y listo para producción.
+
+## Comandos esenciales
+
+Requisitos actuales de desarrollo: Windows, Node.js 22+, pnpm 10.12.4, Python 3.12, FFmpeg/ffprobe, CUDA y GPU NVIDIA para el motor local.
+
+```powershell
+cd G:\Claude\SincroStudio
+pnpm install
+./scripts/setup-local-worker.ps1
+./scripts/hf-login.ps1
+pnpm preflight
+pnpm desktop:dev
+```
+
+Verificación completa:
+
+```powershell
+pnpm check
+pnpm test
+pnpm test:python
+pnpm build
+```
+
+Abrir la compilación de desarrollo:
+
+```powershell
+pnpm desktop:start
+```
+
+El lanzador en la raíz sólo funciona después de compilar y mientras permanezca junto al repositorio:
+
+```text
+G:\Claude\SincroStudio\Sincro Studio.exe
+```
+
+## Rutas de datos en Windows
+
+```text
+%APPDATA%\Sincro Studio\sincro-studio.sqlite   Cola persistente
+%APPDATA%\Sincro Studio\jobs\                 Checkpoints reanudables
+%APPDATA%\Sincro Studio\artifacts\            Artefactos internos por trabajo
+%APPDATA%\Sincro Studio\recordings\           Grabaciones temporales/finalizadas
+%APPDATA%\Sincro Studio\link-cache\           Descargas temporales de enlaces
+%APPDATA%\Sincro Studio\studio-cache\         Formas de onda
+%APPDATA%\Sincro Studio\nle-bridge.json       Descubrimiento del puente NLE
+%APPDATA%\Sincro Studio\azure-settings.bin     Configuración Azure no secreta/cifrada alternativa
+Documentos\Sincro Studio\Subtítulos\           Destino predeterminado de exportación
+workers\local-asr\.cache\huggingface\         Modelos locales; ignorados por Git
+```
+
+Los secretos Azure de Windows se almacenan en Credential Manager bajo `SincroStudio.AzureSpeech`.
+
+## Variables de entorno reconocidas
+
+- `SINCRO_PYTHON`: Python del worker; normalmente `.venv\Scripts\python.exe`.
+- `SINCRO_FFMPEG` / `SINCRO_FFPROBE`: binarios multimedia alternativos.
+- `SINCRO_YTDLP`: ejecutable yt-dlp alternativo.
+- `SINCRO_NODE`: runtime Node alternativo usado para yt-dlp cuando aplique.
+- `SINCRO_REPO_ROOT`: raíz resuelta por Electron.
+- `SINCRO_UI_URL`: URL de Vite en desarrollo.
+- `HF_TOKEN`: acceso a modelos gated durante descarga.
+- `HF_HOME`: caché compartida de Hugging Face.
+- Variables `AZURE_SPEECH_*`: ruta CLI/benchmark; la aplicación de escritorio usa Configuración y almacenamiento seguro.
+
+No guardar secretos reales en `.env` versionado.
+
+## Siguiente trabajo recomendado
+
+La secuencia recomendada está en `docs/STATUS_AND_BACKLOG.md`. Antes de añadir más funciones de interfaz:
+
+0. Resolver P0-08, la licencia comercial de los modelos. Es lectura y decisión, bloquea el precio y puede avanzar en paralelo.
+1. Crear, con aprobación del usuario, un commit base verificable.
+2. Completar MAC-0 de `docs/MACOS_APPLE_SILICON_PLAN.md` para no añadir más dependencias exclusivas de Windows/CUDA.
+3. Convertir el lanzador en un instalador autónomo reproducible y reutilizable por plataforma.
+4. Implementar preflight de disco/modelos y gestor de descargas/caché.
+5. Ejecutar un spike MAC-1 cuando haya un Mac Apple Silicon disponible.
+6. Completar la matriz real de 2/10/60/90 minutos, recuperación, OOM y Azure.
+7. Probar el producto en instalaciones limpias sin Node, Python o FFmpeg preinstalados.

@@ -1,0 +1,191 @@
+# Pruebas y validación
+
+Última ejecución completa: **1 de agosto de 2026**.
+
+## Resultado de la suite
+
+```text
+pnpm check         PASS
+pnpm test          PASS — 90/90 TypeScript
+pnpm test:python   PASS — 16/16 Python
+pnpm build         PASS
+```
+
+La ejecución completa tardó aproximadamente 25 segundos en el entorno auditado. Vite generó el bundle de producción correctamente.
+
+Estas pruebas no equivalen a ejecutar Cohere/Qwen/Hy-MT2 completos ni a consumir Azure. La suite diaria separa lógica reproducible de validaciones caras o dependientes de hardware/cuentas.
+
+## Cobertura TypeScript por archivo
+
+| Archivo | Cobertura principal | Tipo de evidencia |
+| --- | --- | --- |
+| `azure-provider.test.ts` | normalización, API, clave/token, SAS, reanudación y limpieza | Integración simulada; no Azure real |
+| `benchmark.test.ts` | WER, palabras fuera de VAD, comparación y gate | Unitaria/integración de archivos |
+| `cli-arguments.test.ts` | argumentos Windows/pnpm | Unitaria |
+| `desktop-flow.test.ts` | errores IPC, grabación, validación, cola, SQLite, modelos e i18n | Unitaria/integración |
+| `desktop-translation.test.ts` | archivos traducidos y preservación de original | Integración con provider controlado |
+| `diagnostics.test.ts` | secretos, URLs y rutas redactadas | Seguridad unitaria |
+| `export-job.test.ts` | nombres, conflictos y combinaciones de outputs | Integración de filesystem temporal |
+| `job-core.test.ts` | bloques, offsets y checkpoints | Unitaria/integración |
+| `local-provider.test.ts` | VRAM, error nativo y protocolo JSONL | Worker falso; no modelos reales |
+| `long-media-e2e.test.ts` | MP4 sintético de 61 min y último bloque | E2E multimedia, no ASR |
+| `media-core.test.ts` | pistas, argumentos PCM, nombres y mux | Unitaria |
+| `media-e2e.test.ts` | segunda pista y WAV mono sin video | E2E FFmpeg real |
+| `nle-bridge.test.ts` | token loopback, offset y progreso | Integración local |
+| `nle-core.test.ts` | diálogo/música/SFX y timecode/drop-frame | Unitaria |
+| `nle-plugins.test.ts` | estructura, estilo compacto y aislamiento/restauración | Estática; no host NLE real |
+| `provider-contracts.test.ts` | puntuación segura y TXT | Unitaria |
+| `remote-media.test.ts` | HTTPS, redes privadas y argumentos yt-dlp | Unitaria; smoke de red separado |
+| `studio.test.ts` | scrub, contain, player, zoom, imán, pausa, avisos, ranges, outputs y waveform | Unitaria/integración FFmpeg |
+| `subtitle-core.test.ts` | CPS, 1/20/32/37/42/48/60/80, solapamiento, SRT y wrapping | Unitaria parametrizada |
+| `subtitle-mux-e2e.test.ts` | MP4/MKV, códecs y copia subtitulada | E2E FFmpeg real |
+| `translation-core.test.ts` | idiomas y recomposición larga | Unitaria |
+| `translation-provider.test.ts` | perfil/VRAM, JSONL y fallback 7B→1.8B | Worker falso; no modelo real |
+
+Los 90 tests incluyen casos generados/parametrizados; por eso contar sólo llamadas literales `test()` produce un número menor.
+
+## Cobertura Python
+
+### Worker ASR — 9 pruebas
+
+- prefijos compatibles de checkpoints Cohere/Qwen;
+- agrupación hacia objetivo y límite máximo;
+- diferencias de perfiles VAD;
+- rechazo de más de cinco minutos y corte de voz continua;
+- mapeo de variantes regionales;
+- rechazo de idioma sin alineador;
+- protocolo JSONL/Unicode seguro.
+
+### Traductor — 7 pruebas
+
+- digest cambia con idioma/texto;
+- recuperación sólo de prefijo compatible;
+- contexto adyacente correcto;
+- límites por cues/caracteres;
+- parser conserva cardinalidad, orden y Unicode;
+- prompt con contexto e IDs;
+- checkpoint completo evita cargar el modelo.
+
+## Regresiones de interfaz protegidas
+
+La suite contiene casos específicos para errores ya encontrados durante el desarrollo:
+
+- ventana/editor no vuelve a usar controles HTML nativos;
+- video usa `contain` y no queda cortado;
+- byte ranges permiten scrub sin volver a cero;
+- clic/cabezal usa el tiempo correcto;
+- zoom se ancla al mouse;
+- cues no se solapan al mover/redimensionar con imán;
+- botón del cue pausa si ya reproduce ese cue;
+- avisos explican medida, límite y solución;
+- fullscreen tiene contrato IPC y control propio;
+- compositor de preview coincide con el real;
+- 1 carácter por línea no rompe palabras indivisibles;
+- cola conserva configuración individual y vuelve `running` a `pending`;
+- exportación no sobrescribe y conserva códecs A/V.
+
+## Evidencia manual/real
+
+### ASR español, 10 minutos, RTX 3070
+
+```text
+VAD                  48 intervalos / 8 fragmentos
+Palabras             1.422
+Cues                  139
+Tiempo total          59,0 s
+Pico VRAM             4.614 MiB
+Solapamientos         0
+Palabras fuera VAD    0
+Avisos CPS            52
+WER                   no medido: no había referencia humana
+```
+
+Esta prueba valida funcionamiento y memoria, no precisión lingüística cuantitativa.
+
+### Traducción ES→EN, RTX 3070
+
+```text
+Hy-MT2 7B int4        6.102 MiB pico; mejor contexto/tiempo verbal en muestra
+Hy-MT2 1.8B           3.452 MiB pico; funcional con pérdida menor de tiempo verbal
+```
+
+Son muestras funcionales pequeñas, no un benchmark comparable con Google Translate, ChatGPT u otros sistemas.
+
+## Matriz que aún falta ejecutar
+
+### Formatos
+
+| Formato | Inspección genérica | E2E específico actual | Pendiente |
+| --- | --- | --- | --- |
+| MP4 | Sí | Sí: pistas, duración, mux | Más códecs/timestamps no cero |
+| MKV | Sí | Sí: mux | Múltiples pistas/idiomas reales |
+| MOV | Sí por ffprobe/FFmpeg | No específico | Agregar fixture y mux |
+| WebM | Sí por ffprobe/FFmpeg | No específico | Agregar fixture |
+| MP3 | Sí por ffprobe/FFmpeg | No específico | Agregar fixture |
+| M4A | Sí por ffprobe/FFmpeg | No específico | Agregar fixture |
+| FLAC | Sí por ffprobe/FFmpeg | No específico | Agregar fixture |
+| WAV | Sí | Generado/consumido internamente | Fuente WAV multicanal/offset |
+
+### Duraciones reales
+
+- 2 min por idioma/acento prioritario.
+- 10 min repetido tres veces.
+- 60 min local completo.
+- 90 min local y Azure.
+- 180 min como E2E de lanzamiento.
+- 24 h sólo si se desea mantener esa cifra como promesa de producto.
+
+### Idiomas
+
+- Español EC con referencia humana; luego ES/MX.
+- Inglés, francés, alemán, italiano y portugués con WER.
+- Japonés, coreano y chino con CER/segmentación adecuada.
+- Puntuación, mayúsculas, cifras, nombres y terminología.
+
+### Fallos
+
+- proceso Electron terminado a mitad;
+- worker Python terminado a mitad;
+- OOM real y fragmento problemático;
+- disco lleno y sin permisos;
+- fuente movida/cambiada;
+- caché/modelo parcial o corrupto;
+- red perdida y SAS expirada;
+- Azure completado pero limpieza fallida;
+- cierre durante mux/exportación;
+- cola de muchos archivos con mezcla de éxitos/fallos.
+
+### Hosts/instalación
+
+- VM Windows limpia sin Node/Python/FFmpeg.
+- Resolve real con pistas, drop-frame y errores.
+- Premiere 25.6+/2026 real mediante UXP Developer Tool.
+- antivirus/SmartScreen con binarios firmados.
+- upgrade y desinstalación conservando resultados.
+
+## Protocolo de una nueva validación
+
+1. Registrar commit/tag, versión y si el árbol estaba limpio.
+2. Registrar permiso/origen del medio sin versionar datos privados.
+3. Fijar pista, canal, locale, inicio, duración y reglas.
+4. Registrar hardware, driver, runtimes y modelos exactos.
+5. Usar carpeta de artefactos nueva; no sobrescribir.
+6. Conservar `run.json`, `benchmark.json`, `benchmark.md`, QA y logs redactados.
+7. Para WER/CER, usar referencia humana revisada.
+8. Repetir para separar calentamiento de estabilidad.
+9. Documentar tanto fallos como éxitos.
+10. Actualizar `PROJECT_HANDOFF.md` y `STATUS_AND_BACKLOG.md` sólo con afirmaciones respaldadas.
+
+## Gate del primer lanzamiento
+
+No cerrar el gate hasta demostrar:
+
+- 90 min local y Azure sin corrupción/pérdida de progreso;
+- pico local seguro en 8 GB y modelos nunca simultáneos;
+- SRT válido, sin solapamientos y dentro del medio;
+- reanudación después de cierre forzado;
+- clean-machine install→export;
+- secretos ausentes de archivos/logs;
+- WER/CER y calidad de traducción descritos con corpus real;
+- formatos y NLE declarados realmente probados.
+

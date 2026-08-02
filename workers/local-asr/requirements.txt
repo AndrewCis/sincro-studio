@@ -1,0 +1,14 @@
+# Cohere's model card reports torch 2.10 and transformers 5.4 as its tested stack.
+torch>=2.10,<2.11
+torchaudio==2.10.0
+transformers>=5.4,<6
+accelerate>=1.10,<2
+bitsandbytes>=0.50,<0.51
+huggingface-hub>=0.35
+silero-vad>=6.2
+soundfile>=0.13
+librosa>=0.11
+sentencepiece>=0.2
+protobuf>=6
+numpy>=2
+yt-dlp[default]>=2026.1.29

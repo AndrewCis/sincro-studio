@@ -1,0 +1,491 @@
+# Traspaso integral del proyecto Sincro Studio
+
+Última auditoría del código: **1 de agosto de 2026**  
+Versión declarada: `0.0.1`  
+Plataforma implementada actual: Windows x64  
+Segunda plataforma planificada: macOS Apple Silicon arm64  
+Repositorio: `G:\Claude\SincroStudio`
+
+## 1. Propósito del producto
+
+Sincro Studio convierte audio o video en transcripciones y subtítulos profesionales. El usuario puede escoger pista y canal, motor, idioma, reglas de composición, traducción y entregables. El recorrido pretende funcionar con material de una hora o más, conservar el progreso y permitir corregir el resultado sin volver a transcribir.
+
+El producto tiene dos rutas de transcripción:
+
+- **Local privada:** Silero VAD en CPU → Cohere Transcribe en GPU → Qwen3 Forced Aligner en GPU.
+- **Azure opcional:** Azure Speech Batch con la cuenta, clave, almacenamiento y coste del usuario.
+
+Ambas rutas terminan en el mismo contrato normalizado y el mismo compositor determinista de subtítulos.
+
+## 2. Lectura honesta del estado
+
+Sincro Studio ya es una aplicación de desarrollo funcional, no sólo un prototipo visual. El núcleo, la cola, el editor, la traducción y gran parte de las integraciones existen. Sin embargo, aún **no es un producto instalable de forma autónoma** ni ha completado la validación del blueprint para un primer lanzamiento.
+
+macOS Apple Silicon se incorporó como carril temprano de portabilidad, no como una recreación posterior. El plan mantiene Windows como referencia actual, elimina desde ahora nuevos supuestos exclusivos de CUDA/Windows, realiza un spike temprano del shell/Azure/media en un Mac real y porta los modelos a MPS cuando los contratos estén estables. Ver `MACOS_APPLE_SILICON_PLAN.md`.
+
+La diferencia importante es:
+
+- **Funciona en el equipo de desarrollo:** sí, especialmente la ruta local en español.
+- **Tiene pruebas automatizadas amplias:** sí.
+- **Está validado en todos los idiomas, duraciones y fallos prometidos:** no.
+- **Se puede entregar a otra persona sin Node, Python, FFmpeg ni el repositorio:** no.
+- **Tiene instalador firmado, actualización y desinstalación:** no.
+
+## 3. Estado por fase del blueprint
+
+| Fase | Estado | Evidencia | Brecha para cerrar la fase |
+| --- | --- | --- | --- |
+| 0. Banco de pruebas | Parcial | Corte real de 10 min en español y MP4 sintético de 61 min. Métricas de tiempo/VRAM/QA. | Faltan muestras reales 2/60/90 min, referencia humana, comparación Azure real y matriz VAD. La puerta pedía una hora real sin OOM. |
+| 1. Núcleo sin interfaz | Muy avanzado | Contratos, ffprobe/FFmpeg, CLI, bloques/checkpoints, SQLite, compositor, QA y exportación. | Formalizar migraciones, completar escenarios de fallo y confirmar reanudación end-to-end al matar el proceso. |
+| 2. Azure completo | Implementado, no validado en producción | Configuración segura, Batch, polling, reanudación, coste, normalización y limpieza con pruebas simuladas. | Prueba real con cuenta del usuario, >1 h, cierre/reanudación, caducidad SAS y auditoría de limpieza/coste. |
+| 3. Local completo | Implementado, parcialmente validado | VAD/Cohere/Qwen secuenciales, checkpoints, 10 min reales en RTX 3070. | Gestor de modelos, recuperación automática de OOM, 60–90 min reales, comparación contra referencia/Azure. |
+| 4. Escritorio | Implementado como build de desarrollo | Electron seguro, React, cola, ajustes, temas, i18n, errores y flujos de entrada. | Onboarding, auditoría completa de teclado/WCAG, pruebas UI/Electron y distribución autónoma. |
+| 5. Editor y exportación | Avanzado | Reproductor, waveform, timeline editable, QA, recomposición, SRT/TXT/VTT/JSON. | Diccionario/glosario de proyecto, confianza/silencio mejor integrados y pruebas con proyectos largos reales. |
+| 6. Empaquetado y beta | Inicial | Diagnóstico redactado, icono y lanzador local. | Instalador firmado, runtimes incluidos, modelos postinstalación, updater, desinstalación, clean-machine E2E y beta. |
+
+## 4. Funciones implementadas
+
+### 4.1 Entradas
+
+- Selector nativo de uno o varios archivos.
+- Arrastrar y soltar archivos sobre la aplicación.
+- Inspección con ffprobe: duración, tamaño, contenedor, pistas, códec, idioma, canales y pista predeterminada.
+- Selección de pista de audio por ordinal.
+- Selección de mezcla completa o canal individual para pistas multicanal.
+- Enlace HTTPS público:
+  - valida DNS y rechaza localhost, redes privadas/reservadas y credenciales embebidas;
+  - limita a un elemento, no playlists;
+  - descarga la mejor pista de audio con yt-dlp;
+  - limita el archivo a 2 GB;
+  - no elude DRM, autenticación ni cifrado.
+- Grabación de micrófono con MediaRecorder, escritura por fragmentos y cierre mediante FFmpeg.
+- Después de grabar, elección independiente de SRT con tiempo, TXT sin tiempo o ambos.
+
+Límites actuales:
+
+- Un trabajo admite una fuente y una pista/canal; la cola permite muchos archivos.
+- No hay importación de carpetas recursiva ni vigilancia automática de carpetas.
+- El enlace se convierte en audio local temporal; por eso no se puede devolver un video subtitulado del enlace.
+- No existe detección automática de idioma.
+
+### 4.2 Duración, bloques y reanudación
+
+- Solicitudes entre 1 segundo y 24 horas.
+- División del intervalo completo en bloques deterministas de 10 minutos.
+- Extracción por bloque a WAV PCM s16le, mono, 16 kHz, con `-vn -sn -dn`.
+- Checkpoint completo por bloque para las rutas local y Azure.
+- En local, checkpoint adicional por fragmento de Cohere y por fragmento de Qwen.
+- Huella de reanudación basada en fuente, tamaño, modificación, proveedor, pista, canal, idioma e inicio.
+- La cola persistente devuelve un trabajo que quedó `running` a `pending` al iniciar.
+- Cancelar detiene el proceso activo y conserva checkpoints ya escritos.
+
+Límites actuales:
+
+- No hay una acción de **Pausar** distinta de cancelar y reanudar.
+- El worker local usa fragmentos de voz de 90 s objetivo y 120 s máximo. Aún no reduce automáticamente el tamaño tras un OOM; el proveedor sí impide iniciar cuando detecta menos de 4.800 MiB libres.
+- La reanudación conserva trabajo terminado, pero falta una prueba de instalación real que mate Electron/Python a mitad de una hora y confirme el recorrido completo.
+- No hay preflight de espacio libre ni estimación de temporales antes de empezar.
+
+### 4.3 Motor local
+
+Modelos por defecto, compartidos entre runtime e interfaz:
+
+```text
+VAD:            Silero VAD
+Transcripción:  CohereLabs/cohere-transcribe-03-2026
+Alineación:     Qwen/Qwen3-ForcedAligner-0.6B-hf
+```
+
+Comportamiento:
+
+1. Silero ejecuta VAD conservador en CPU.
+2. Los intervalos de voz se agrupan y se materializan en fragmentos WAV.
+3. Cohere se carga en `cuda:0`, transcribe lote 1 y guarda cada fragmento.
+4. Se registra el pico de VRAM, se destruye Cohere y se vacía caché CUDA.
+5. Qwen se carga en `cuda:0`, alinea cada palabra y guarda cada fragmento.
+6. Qwen se destruye antes de cualquier traducción.
+7. La puntuación del texto de Cohere se transfiere a los tokens alineados sólo cuando los tokens léxicos coinciden; no se fuerza si hay discrepancias.
+
+Idiomas expuestos porque ambos modelos los comparten:
+
+- Español: `es-EC`, `es-ES`, `es-MX`.
+- Inglés: `en-US`.
+- Francés: `fr-FR`.
+- Alemán: `de-DE`.
+- Italiano: `it-IT`.
+- Portugués: `pt-BR`.
+- Japonés: `ja-JP`.
+- Coreano: `ko-KR`.
+- Chino mandarín: `zh-CN`.
+
+Compatibilidad del modelo no equivale a validación propia. Sólo español ecuatoriano tiene prueba real documentada.
+
+### 4.4 Azure Speech
+
+Azure está oculto como opción utilizable hasta configurar y probar la conexión. Admite:
+
+- clave del recurso Azure Speech; o
+- Microsoft Entra mediante device-code flow, endpoint personalizado, tenant y client ID.
+
+También requiere una SAS de contenedor temporal. El recorrido:
+
+1. Extrae la pista/canal/rango elegido.
+2. Sube el WAV temporal.
+3. Crea una Batch Transcription con API `2025-10-15`.
+4. Persiste un checkpoint no secreto del trabajo remoto.
+5. Consulta con espera progresiva y reanuda el mismo trabajo cuando es compatible.
+6. Normaliza palabras, puntuación, confianza, tiempo y coste estimado.
+7. Elimina trabajo y blob remotos después de recuperar el resultado o confirmar un fallo terminal.
+
+Seguridad:
+
+- En Windows, clave y SAS van a Credential Manager bajo `SincroStudio.AzureSpeech`.
+- El renderer sólo recibe indicadores públicos, nunca secretos.
+- El token Entra vive en memoria y se vuelve a solicitar tras reiniciar.
+- Diagnósticos y checkpoints redactan queries, tokens y credenciales.
+
+Limitación crítica: las pruebas automatizadas usan dobles del servicio. La cuenta real puede generar coste y debe probarse sólo con autorización expresa.
+
+### 4.5 Modelo común, puntuación y TXT
+
+Cada proveedor devuelve:
+
+- texto;
+- palabras con inicio/fin y confianza opcional;
+- segmentos con palabras y confianza opcional;
+- intervalos de voz opcionales;
+- etapas, tiempo, VRAM, coste y metadatos.
+
+El TXT limpio prefiere el texto puntuado de segmentos. Si no existe, usa el texto normalizado o las palabras. La salida termina en salto de línea y no incluye códigos de tiempo.
+
+### 4.6 Compositor y QA
+
+Configuración actual:
+
+- 1–80 caracteres por línea; valor recomendado 42.
+- 1–4 líneas por cue; valor recomendado 2.
+- 1–7 segundos por cue.
+- objetivo 17 caracteres de lectura por segundo, con margen de 1 CPS antes de advertir.
+- corte preferente por capacidad, pausa real y puntuación.
+- palabra indivisible más larga que el límite permitida completa.
+- tiempos ordenados, mínimo 1 ms entre cues y precisión de milisegundos.
+- SRT UTF-8 con CRLF.
+
+Advertencias del compositor:
+
+- línea demasiado larga;
+- velocidad de lectura;
+- duración fuera del rango;
+- solapamiento;
+- cue vacío;
+- cue después del final del medio.
+
+El benchmark también puede contar palabras fuera de intervalos VAD y calcular WER si recibe referencia humana. No inventa WER cuando no existe referencia.
+
+Límites de QA:
+
+- La confianza existe en el contrato, pero todavía no se presenta como una regla integral de baja confianza en el editor.
+- “Texto en silencio” se calcula en benchmark, pero no es un diagnóstico semántico ni está completamente integrado en cada cue del editor.
+- No hay diccionario de proyecto, lista de términos ni glosario editorial.
+
+### 4.7 Traducción
+
+La traducción ocurre después de transcribir, alinear y liberar los modelos de ASR. Siempre conserva el original.
+
+Perfiles:
+
+| Perfil | Motor | Selección |
+| --- | --- | --- |
+| Automático | Hy-MT2 7B int4 o Hy-MT2 1.8B | 7B si hay al menos ~7.500 MiB totales y ~6.000 MiB libres; 1.8B en caso contrario. |
+| Calidad | `tencent/Hy-MT2-7B` int4 | Fuerza el modelo grande. |
+| Rápido | `tencent/Hy-MT2-1.8B` | Menor consumo. |
+| Compatibilidad | `facebook/m2m100_418M` | Pares no admitidos por Hy-MT2 o elección explícita. |
+
+Detalles de integridad:
+
+- Traduce hasta ocho cues por bloque con contexto adyacente.
+- Exige JSON con los mismos IDs.
+- Si la estructura falla, divide el bloque y reintenta.
+- Guarda checkpoints compatibles con modelo, idiomas y estrategia.
+- Recompone traducciones largas dentro del intervalo original.
+- Registra modelo, perfil, fallback, tiempo, VRAM y avisos.
+- El perfil automático baja de 7B a 1.8B ante OOM o cuantización no disponible.
+
+Prueba real pequeña español→inglés en RTX 3070:
+
+- Hy-MT2 7B int4: 6.102 MiB pico; mejor conservación contextual/temporal.
+- Hy-MT2 1.8B: 3.452 MiB pico; funcional, con una pérdida menor de tiempo verbal en la muestra.
+
+Límites actuales:
+
+- Un único idioma destino por trabajo.
+- La lista amplia de M2M100 expresa compatibilidad técnica, no calidad validada.
+- No existe glosario, memoria de traducción, traducción por nube ni comparación automática con referencia.
+- La edición de una traducción terminada no está enlazada bidireccionalmente con el original.
+
+### 4.8 Cola
+
+- SQLite de Node en modo WAL, `synchronous=NORMAL` y foreign keys activas.
+- Esquema versión 1 con tabla `queue_items`.
+- Hasta 1.000 elementos y 10 MiB máximos por JSON serializado.
+- Estados: `pending`, `running`, `completed`, `failed`.
+- Procesamiento secuencial; un trabajo pesado a la vez.
+- Continúa con el siguiente si uno falla.
+- Se puede detener la cola; el activo se cancela y lo pendiente permanece.
+- Se puede eliminar o editar un elemento cuando la cola no está ejecutándose.
+- Cada archivo conserva motor, idioma, pista/canal, traducción, entregables, composición y destino propios.
+- Los resultados completados se validan al volver a cargar la cola y se pueden reabrir en el estudio.
+
+Límites actuales:
+
+- Guardar la cola reemplaza su tabla completa dentro de una transacción; no hay historial de operaciones.
+- Sólo existe migración inicial a versión 1, no un framework de migraciones evolutivas.
+- No hay prioridad, programación por horario, concurrencia CPU separada ni agrupaciones/proyectos.
+
+### 4.9 Interfaz de escritorio
+
+- React 19 + TypeScript + Vite dentro de Electron.
+- Preload con API tipada; `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`.
+- Temas claro y oscuro persistidos localmente.
+- Interfaz localizada en español, inglés, alemán, francés, italiano, portugués, japonés, coreano y chino.
+- El idioma de la interfaz es independiente del audio.
+- El campo de idioma conserva la ayuda bilingüe pedida: por ejemplo `Lenguaje / Language` o `Sprache / Language`.
+- Selector de motor con los nombres técnicos pequeños de modelos.
+- Ajustes avanzados y entregables fuera del recorrido principal para no abrumar.
+- Presets generales de exportación y estado “Personalizado” al alterar casillas.
+- Vista previa con texto editable que usa el compositor real.
+- Progreso por etapas y errores normalizados para quitar envoltorios IPC técnicos.
+- El indicador redundante “Motor local listo” fue retirado de la cabecera.
+
+Pendiente de producto:
+
+- onboarding del primer uso;
+- comprobación visual y por teclado de todo el recorrido;
+- auditoría WCAG AA y `prefers-reduced-motion` completa;
+- tests automatizados de interacción/render de Electron;
+- ayuda integrada más allá de tooltips y documentos externos.
+
+### 4.10 Estudio de revisión
+
+Recorrido implementado:
+
+- abre resultados actuales o completados de la cola;
+- valida que medio, normalizado y carpeta pertenezcan a un trabajo aprobado;
+- sirve el medio mediante `sincro-media://` con token en memoria y soporte de byte ranges;
+- genera/cacha waveform de la pista, canal y rango transcritos;
+- video con `object-fit: contain`, controles propios y pantalla completa;
+- clic en video o espacio alterna reproducción con animación play/pausa;
+- barra de progreso compacta e inmutable bajo el video;
+- scrub por la barra, waveform o timeline;
+- clic en cue busca su tiempo y el botón del cue reproduce/pausa correctamente;
+- zoom de timeline con rueda anclado al instante bajo el mouse;
+- mover y ampliar/reducir cues con imán configurable y sin solapamientos;
+- texto e IN/OUT editables;
+- dividir, unir, repetir, buscar/reemplazar y desplazar todo;
+- recomponer caracteres/líneas sin transcribir;
+- hasta 100 estados de deshacer/rehacer;
+- avisos con medida, límite, explicación y recomendación;
+- salida editada SRT, TXT, WebVTT y JSON temporizado, más QA;
+- nunca sobrescribe; crea `- editado`, `- editado (2)`, etc.
+
+Límites actuales:
+
+- No hay edición visual de palabras individuales ni ajuste de alineación palabra a palabra.
+- No hay estilos ASS/SSA, posicionamiento, color, karaoke o regiones WebVTT.
+- No hay diccionario de proyecto ni flujo de “marcar advertencia como revisada”.
+- Las ediciones viven en la sesión hasta guardar; no existe entidad persistente de proyecto con versiones nombradas.
+
+### 4.11 Entregables y exportación
+
+Desde un trabajo:
+
+- SRT;
+- TXT limpio;
+- ambos;
+- copia del medio con subtítulos blandos integrados, cuando la fuente local contiene video.
+
+Desde el estudio también:
+
+- WebVTT;
+- JSON temporizado;
+- QA de la edición.
+
+Destino:
+
+- junto al archivo fuente, usando exactamente su nombre base; o
+- `Documentos\Sincro Studio\Subtítulos\<archivo-fecha>`.
+
+Protecciones:
+
+- busca un nombre libre y agrega `(2)`, `(3)`, etc.;
+- copia con exclusión para no sobrescribir;
+- comprueba tamaño y fecha del original antes/después;
+- si falla una exportación compuesta, elimina sólo los archivos nuevos de esa tentativa;
+- para integrar subtítulos usa `-c copy`, conserva streams, metadatos y capítulos;
+- MP4/M4V → MP4, MOV → MOV, MKV → MKV y otros contenedores → MKV;
+- puede integrar la pista original y una traducción como tracks separados en la misma copia.
+
+No implementado:
+
+- exportar la pista de audio original como entregable separado;
+- elegir códec/estilo/fuente de subtítulos quemados;
+- quemar subtítulos en imagen (requeriría recodificar video y contradice el recorrido principal);
+- múltiples traducciones destino en un solo trabajo/archivo;
+- un archivo MKS/TTML/IMSC o paquete multilingüe dedicado.
+
+### 4.12 Integraciones NLE
+
+Arquitectura:
+
+- panel delgado dentro del NLE;
+- detecta secuencia/timeline y pistas;
+- recomienda diálogo por nombres como VO, Narración, Boom, Lav o Mic;
+- evita recomendar música, SFX, foley y ambiente;
+- guarda estados, aísla las pistas elegidas, renderiza WAV y restaura la mezcla en `finally`;
+- habla con Sincro Studio por HTTP sólo en `127.0.0.1` con token aleatorio de sesión;
+- captura el cabezal, transcribe desde ese offset, crea `*.aligned.srt` e importa el SRT al proyecto.
+
+DaVinci Resolve Studio:
+
+- plugin Workflow Integration instalable con script;
+- panel compacto y oscuro;
+- ventana propiedad de Resolve: queda sobre Resolve, se minimiza con él y no queda sobre otras aplicaciones;
+- probado y cubierto de forma automatizada/estática; requiere la aplicación de escritorio abierta;
+- importa al Media Pool.
+
+Premiere Pro:
+
+- UXP Manifest v5 para 25.6+; objetivo local Premiere 2026;
+- bundle preparable por script;
+- importa al bin activo;
+- validación estática, porque UXP Developer Tool no está instalado en el equipo auditado.
+
+Límite externo: las APIs instaladas/documentadas permiten importar el SRT pero no crear programáticamente los cues de una pista de captions. La inserción directa no debe prometerse hasta que el NLE exponga una API compatible.
+
+### 4.13 CLI y banco de pruebas
+
+Comandos:
+
+```powershell
+pnpm preflight
+pnpm inspect -- "D:\medio.mp4"
+pnpm benchmark -- "D:\medio.mp4" --track 0 --chars 42
+pnpm recompose -- "artifacts\trabajo\local.normalized.json" --chars 37
+pnpm demo
+```
+
+- `preflight`: runtimes, binarios, GPU y presencia de configuración.
+- `inspect`: medio y pistas.
+- `benchmark`: proveedor local por defecto; puede usar Azure mediante variables de entorno y `--providers azure,local`.
+- `recompose`: crea otra composición desde normalizado.
+- `demo`: resultados deterministas sin servicios/modelos.
+
+Artefactos habituales de un trabajo:
+
+```text
+local.normalized.json / azure.normalized.json
+local.srt / azure.srt
+local.txt / azure.txt
+local.<idioma>.srt / azure.<idioma>.srt
+local.<idioma>.txt / azure.<idioma>.txt
+local.qa.json / azure.qa.json
+benchmark.json
+benchmark.md
+run.json
+```
+
+## 5. Evidencia disponible
+
+### Material real
+
+Corte autorizado en español ecuatoriano, primeros 10 minutos:
+
+- pista AAC estéreo a 48 kHz;
+- WAV verificado PCM s16le mono/16 kHz y 600 s;
+- 48 intervalos VAD y 8 fragmentos;
+- 1.422 palabras y 139 cues puntuados;
+- 59,0 s de extremo a extremo;
+- pico de 4.614 MiB de VRAM;
+- 0 solapamientos;
+- 0 palabras fuera de VAD;
+- 52 avisos de velocidad de lectura;
+- WER no medido por falta de transcripción humana.
+
+### Duración sintética
+
+Existe un E2E que genera/inspecciona un MP4 de 61 minutos y extrae correctamente el último bloque. Valida offsets y mecánica multimedia, no calidad ASR ni estabilidad de una inferencia real de una hora.
+
+### Automatización
+
+En la verificación del 1 de agosto de 2026 pasaron **90 pruebas TypeScript y 16 pruebas Python**. Cubren compositor, media, mux, cola, contratos, Azure simulado, local/translator JSONL, enlaces, estudio, diagnósticos y plugins. El conteo definitivo debe tomarse de la salida de `pnpm test` y `pnpm test:python`, no de documentos históricos.
+
+## 6. Seguridad y privacidad
+
+Protecciones presentes:
+
+- renderer aislado y sandboxed;
+- IPC tipado con validación en main;
+- allowlists para medios, artefactos y carpetas que el renderer puede abrir;
+- protocolo de preview con tokens sólo en memoria;
+- permisos de Electron limitados a micrófono de orígenes locales confiables;
+- enlaces externos limitados a HTTPS de Microsoft para el flujo Azure;
+- URL remota protegida contra SSRF básico por protocolo, DNS y rangos privados;
+- puente NLE limitado a loopback y token aleatorio;
+- secretos Azure fuera de SQLite, renderer y resultados;
+- diagnóstico con redacción recursiva;
+- modelos locales y cachés ignorados por Git.
+
+Trabajo de endurecimiento pendiente:
+
+- revisión de Content Security Policy y dependencias antes de release;
+- ACL explícita del archivo `nle-bridge.json` y temporales sensibles;
+- threat model y auditoría de rutas/symlinks;
+- escaneo de dependencias/SBOM/licencias;
+- firma del ejecutable/instalador;
+- política de retención y botón claro para borrar cachés, trabajos y grabaciones;
+- pruebas de URLs hostiles, redirects encadenados y DNS rebinding;
+- consentimiento/aviso legal consolidado para descargas y Azure.
+
+No existe telemetría, subida de diagnósticos ni crash reporting automático en el código auditado.
+
+## 7. Persistencia y rutas
+
+```text
+%APPDATA%\Sincro Studio\sincro-studio.sqlite
+%APPDATA%\Sincro Studio\jobs\
+%APPDATA%\Sincro Studio\artifacts\
+%APPDATA%\Sincro Studio\recordings\
+%APPDATA%\Sincro Studio\link-cache\
+%APPDATA%\Sincro Studio\studio-cache\
+%APPDATA%\Sincro Studio\nle-bridge.json
+%APPDATA%\Sincro Studio\azure-settings.bin
+Documentos\Sincro Studio\Subtítulos\
+G:\Claude\SincroStudio\workers\local-asr\.cache\huggingface\
+```
+
+No cambiar estas ubicaciones sin migración y documentación. No borrar datos del usuario durante pruebas ordinarias.
+
+## 8. Dependencias y licencias relevantes
+
+- Electron 43, React 19, Vite 8, TypeScript 5.8, Node 22+.
+- Python 3.12, PyTorch 2.10, torchaudio 2.10, Transformers 5.x, Accelerate, bitsandbytes 0.50, Silero VAD, soundfile/librosa y yt-dlp.
+- Hy-MT2 figura como Apache 2.0 y M2M100 como MIT según la documentación ya auditada.
+- Cohere Transcribe es gated en Hugging Face: cada instalación debe aceptar sus condiciones y disponer de acceso.
+- Antes de distribuir, generar un inventario de licencias completo. No asumir que el permiso de descarga de un modelo equivale automáticamente a permiso de redistribución dentro del instalador.
+- Si el producto se vende, hace falta una respuesta más: si los términos de cada modelo permiten **uso comercial**, tanto del usuario final como del producto que los orquesta. Es distinto de la redistribución y condiciona el precio y el empaquetado. Ver P0-08 en `STATUS_AND_BACKLOG.md`.
+
+## 9. Bloqueadores para llamar al programa “beta distribuible”
+
+1. El repositorio no tiene commit base.
+2. `Sincro Studio.exe` es sólo un lanzador dependiente del árbol de desarrollo.
+3. No hay instalador, firma, updater ni desinstalación.
+4. No se empaquetan Python, CUDA runtime apropiado, FFmpeg/ffprobe, yt-dlp ni dependencias/modelos.
+5. No hay gestor de descarga/verificación/espacio/limpieza de modelos.
+6. No hay prueba clean-machine sin herramientas de desarrollo.
+7. Faltan inferencias reales de 60/90 min y recuperación forzada.
+8. Azure no tiene E2E real autorizado.
+9. Sólo español tiene validación ASR real y la traducción tiene una muestra pequeña.
+10. Falta la auditoría de accesibilidad y seguridad de release.
+11. Si además se pretende vender: no está resuelta la licencia de uso comercial de los modelos (P0-08) ni existe subsistema de licenciamiento (P1-17). macOS, que es la plataforma del posicionamiento comercial, aún no tiene código.
+
+El backlog accionable y sus criterios están en `STATUS_AND_BACKLOG.md`.

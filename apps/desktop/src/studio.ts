@@ -1,0 +1,362 @@
+import { access, mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
+import {
+  resolveMediaBinary,
+  runCommand,
+  sanitizeBaseName
+} from "../../../packages/media-core/src/index.js";
+import type { WordTiming } from "../../../packages/provider-contracts/src/index.js";
+import {
+  composeSubtitles,
+  DEFAULT_SUBTITLE_CONFIG,
+  serializeSrt,
+  validateCues,
+  wrapWords,
+  type SubtitleConfig,
+  type SubtitleCue,
+  type SubtitleWarning
+} from "../../../packages/subtitle-core/src/index.js";
+import type {
+  DesktopStudioCue,
+  DesktopStudioSaveFormat,
+  DesktopStudioSaveResult
+} from "./contracts.js";
+
+const MAXIMUM_NORMALIZED_BYTES = 100 * 1024 * 1024;
+const MAXIMUM_WORDS = 1_000_000;
+const MAXIMUM_CUES = 250_000;
+
+function finiteNumber(value: unknown, label: string, minimum = 0): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < minimum) {
+    throw new TypeError(`${label} no es válido.`);
+  }
+  return value;
+}
+
+function studioConfig(
+  charactersPerLine: number,
+  maxLines: number,
+  mediaDurationMs: number
+): SubtitleConfig {
+  return {
+    ...DEFAULT_SUBTITLE_CONFIG,
+    maxCharactersPerLine: charactersPerLine,
+    maxLines,
+    mediaDurationMs
+  };
+}
+
+function warningMap(warnings: readonly SubtitleWarning[]): Map<number, string[]> {
+  const byCue = new Map<number, string[]>();
+  for (const warning of warnings) {
+    const codes = byCue.get(warning.cueId) ?? [];
+    codes.push(warning.code);
+    byCue.set(warning.cueId, codes);
+  }
+  return byCue;
+}
+
+function toDesktopCues(cues: readonly SubtitleCue[], warnings: readonly SubtitleWarning[]): DesktopStudioCue[] {
+  const warningsByCue = warningMap(warnings);
+  return cues.map((cue) => ({
+    id: cue.id,
+    startMs: cue.startMs,
+    endMs: cue.endMs,
+    text: cue.text,
+    lines: [...cue.lines],
+    warningCodes: warningsByCue.get(cue.id) ?? [],
+    manuallyEdited: false
+  }));
+}
+
+function validateWord(value: unknown, mediaDurationMs: number): WordTiming {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new TypeError("El resultado contiene una palabra inválida.");
+  }
+  const word = value as Record<string, unknown>;
+  if (typeof word.text !== "string" || word.text.trim().length === 0 || word.text.length > 1_024) {
+    throw new TypeError("El resultado contiene texto de palabra inválido.");
+  }
+  const startMs = Math.round(finiteNumber(word.startMs, "El inicio de palabra"));
+  const endMs = Math.round(finiteNumber(word.endMs, "El final de palabra"));
+  if (endMs <= startMs || endMs > mediaDurationMs + 30_000) {
+    throw new TypeError("El resultado contiene tiempos de palabra inválidos.");
+  }
+  const normalized: WordTiming = {
+    text: word.text.trim(),
+    startMs,
+    endMs
+  };
+  if (typeof word.confidence === "number" && Number.isFinite(word.confidence)) {
+    normalized.confidence = Math.max(0, Math.min(1, word.confidence));
+  }
+  return normalized;
+}
+
+export interface StudioSourceDocument {
+  words: WordTiming[];
+  cues: DesktopStudioCue[];
+  warningCount: number;
+}
+
+export async function readStudioSource(
+  normalizedPath: string,
+  charactersPerLine: number,
+  maxLines: number,
+  mediaDurationMs: number
+): Promise<StudioSourceDocument> {
+  const file = await stat(resolve(normalizedPath));
+  if (!file.isFile() || file.size > MAXIMUM_NORMALIZED_BYTES) {
+    throw new Error("El resultado normalizado no es válido para revisión.");
+  }
+  const parsed = JSON.parse(await readFile(resolve(normalizedPath), "utf8")) as { words?: unknown };
+  if (!Array.isArray(parsed.words) || parsed.words.length > MAXIMUM_WORDS) {
+    throw new Error("El resultado normalizado no contiene palabras válidas.");
+  }
+  const words = parsed.words.map((word) => validateWord(word, mediaDurationMs));
+  return recomposeStudioSource(words, charactersPerLine, maxLines, mediaDurationMs);
+}
+
+export function recomposeStudioSource(
+  words: readonly WordTiming[],
+  charactersPerLine: number,
+  maxLines: number,
+  mediaDurationMs: number
+): StudioSourceDocument {
+  const composition = composeSubtitles([...words], studioConfig(charactersPerLine, maxLines, mediaDurationMs));
+  return {
+    words: [...words],
+    cues: toDesktopCues(composition.cues, composition.warnings),
+    warningCount: composition.warnings.length
+  };
+}
+
+function validateEditedCues(
+  value: unknown,
+  charactersPerLine: number,
+  maxLines: number,
+  mediaDurationMs: number
+): { cues: SubtitleCue[]; warnings: SubtitleWarning[] } {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAXIMUM_CUES) {
+    throw new TypeError("La lista de subtítulos editados no es válida.");
+  }
+  const cues: SubtitleCue[] = value.map((candidate, index) => {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+      throw new TypeError("Uno de los subtítulos editados no es válido.");
+    }
+    const item = candidate as Record<string, unknown>;
+    const text = typeof item.text === "string" ? item.text.replace(/\r\n?/gu, "\n").trim() : "";
+    if (!text || text.length > 20_000) throw new TypeError("El texto de un subtítulo no es válido.");
+    const startMs = Math.round(finiteNumber(item.startMs, "El inicio del subtítulo"));
+    const endMs = Math.round(finiteNumber(item.endMs, "El final del subtítulo"));
+    if (endMs <= startMs || endMs > mediaDurationMs) {
+      throw new TypeError("Los tiempos de un subtítulo no son válidos.");
+    }
+    const explicitLines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+    const flattened = explicitLines.join(" ");
+    const lines = explicitLines.length > 1 && explicitLines.length <= maxLines
+      ? explicitLines
+      : wrapWords(flattened.split(/\s+/u), charactersPerLine, maxLines) ?? [flattened];
+    return {
+      id: index + 1,
+      startMs,
+      endMs,
+      text: flattened,
+      lines,
+      words: []
+    };
+  });
+  for (let index = 1; index < cues.length; index += 1) {
+    if (cues[index]!.startMs <= cues[index - 1]!.endMs) {
+      throw new Error(`El subtítulo ${index + 1} se solapa con el anterior.`);
+    }
+  }
+  return {
+    cues,
+    warnings: validateCues(cues, studioConfig(charactersPerLine, maxLines, mediaDurationMs))
+  };
+}
+
+interface EditedStudioPaths {
+  srtPath: string;
+  textPath: string;
+  vttPath: string;
+  jsonPath: string;
+  qaPath: string;
+}
+
+async function availableEditedPath(outputDirectory: string, sourcePath: string): Promise<EditedStudioPaths> {
+  const directory = resolve(outputDirectory);
+  const stem = sanitizeBaseName(basename(sourcePath));
+  for (let copy = 1; copy < 10_000; copy += 1) {
+    const suffix = copy === 1 ? " - editado" : ` - editado (${copy})`;
+    const srtPath = join(directory, `${stem}${suffix}.srt`);
+    const textPath = join(directory, `${stem}${suffix}.txt`);
+    const vttPath = join(directory, `${stem}${suffix}.vtt`);
+    const jsonPath = join(directory, `${stem}${suffix}.json`);
+    const qaPath = join(directory, `${stem}${suffix}.qa.json`);
+    const occupied = await Promise.all(
+      [srtPath, textPath, vttPath, jsonPath, qaPath].map((path) => access(path).then(() => true).catch(() => false))
+    );
+    if (!occupied.some(Boolean)) return { srtPath, textPath, vttPath, jsonPath, qaPath };
+  }
+  throw new Error("No se pudo encontrar un nombre disponible para la exportación editada.");
+}
+
+function normalizedStudioFormats(value: readonly DesktopStudioSaveFormat[] | undefined): DesktopStudioSaveFormat[] {
+  const formats = [...new Set(value ?? ["srt"])]
+    .filter((format): format is DesktopStudioSaveFormat =>
+      format === "srt" || format === "text" || format === "vtt" || format === "json"
+    );
+  if (formats.length === 0) throw new TypeError("Selecciona al menos un formato para guardar.");
+  return formats;
+}
+
+function serializeStudioText(cues: readonly SubtitleCue[]): string {
+  return `${cues.map((cue) => cue.text.trim()).filter(Boolean).join("\n\n")}\n`;
+}
+
+function formatVttTime(milliseconds: number): string {
+  const safe = Math.max(0, Math.round(milliseconds));
+  const hours = Math.floor(safe / 3_600_000);
+  const minutes = Math.floor((safe % 3_600_000) / 60_000);
+  const seconds = Math.floor((safe % 60_000) / 1_000);
+  const millis = safe % 1_000;
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${String(millis).padStart(3, "0")}`;
+}
+
+export function serializeStudioVtt(cues: readonly SubtitleCue[]): string {
+  const body = cues.map((cue) => [
+    String(cue.id),
+    `${formatVttTime(cue.startMs)} --> ${formatVttTime(cue.endMs)}`,
+    ...cue.lines,
+    ""
+  ].join("\r\n")).join("\r\n");
+  return `WEBVTT\r\n\r\n${body}`;
+}
+
+export async function saveEditedStudioOutputs(options: {
+  outputDirectory: string;
+  sourcePath: string;
+  cues: unknown;
+  charactersPerLine: number;
+  maxLines: number;
+  mediaDurationMs: number;
+  formats?: readonly DesktopStudioSaveFormat[];
+  words?: readonly WordTiming[];
+}): Promise<DesktopStudioSaveResult> {
+  const { cues, warnings } = validateEditedCues(
+    options.cues,
+    options.charactersPerLine,
+    options.maxLines,
+    options.mediaDurationMs
+  );
+  const formats = normalizedStudioFormats(options.formats);
+  await mkdir(resolve(options.outputDirectory), { recursive: true });
+  const paths = await availableEditedPath(options.outputDirectory, options.sourcePath);
+  const createdPaths: string[] = [];
+  try {
+    if (formats.includes("srt")) {
+      await writeFile(paths.srtPath, serializeSrt(cues), { encoding: "utf8", flag: "wx" });
+      createdPaths.push(paths.srtPath);
+    }
+    if (formats.includes("text")) {
+      await writeFile(paths.textPath, serializeStudioText(cues), { encoding: "utf8", flag: "wx" });
+      createdPaths.push(paths.textPath);
+    }
+    if (formats.includes("vtt")) {
+      await writeFile(paths.vttPath, serializeStudioVtt(cues), { encoding: "utf8", flag: "wx" });
+      createdPaths.push(paths.vttPath);
+    }
+    if (formats.includes("json")) {
+      await writeFile(paths.jsonPath, `${JSON.stringify({
+        formatVersion: 1,
+        editedAt: new Date().toISOString(),
+        durationMs: options.mediaDurationMs,
+        layout: {
+          charactersPerLine: options.charactersPerLine,
+          maxLines: options.maxLines
+        },
+        cues: cues.map((cue) => ({
+          id: cue.id,
+          startMs: cue.startMs,
+          endMs: cue.endMs,
+          text: cue.text,
+          lines: cue.lines
+        })),
+        words: (options.words ?? []).map((word) => ({
+          text: word.text,
+          startMs: word.startMs,
+          endMs: word.endMs,
+          ...(typeof word.confidence === "number" ? { confidence: word.confidence } : {})
+        })),
+        warnings
+      }, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
+      createdPaths.push(paths.jsonPath);
+    }
+    await writeFile(paths.qaPath, `${JSON.stringify({
+      editedAt: new Date().toISOString(),
+      formats,
+      charactersPerLine: options.charactersPerLine,
+      maxLines: options.maxLines,
+      cueCount: cues.length,
+      warnings
+    }, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
+    createdPaths.push(paths.qaPath);
+  } catch (error) {
+    await Promise.all(createdPaths.map((path) => unlink(path).catch(() => undefined)));
+    throw error;
+  }
+  return {
+    srtPath: formats.includes("srt") ? paths.srtPath : null,
+    textPath: formats.includes("text") ? paths.textPath : null,
+    vttPath: formats.includes("vtt") ? paths.vttPath : null,
+    jsonPath: formats.includes("json") ? paths.jsonPath : null,
+    qaPath: paths.qaPath,
+    cueCount: cues.length,
+    warningCount: warnings.length
+  };
+}
+
+export async function saveEditedStudioSrt(
+  options: Omit<Parameters<typeof saveEditedStudioOutputs>[0], "formats">
+): Promise<DesktopStudioSaveResult & { srtPath: string }> {
+  const result = await saveEditedStudioOutputs({ ...options, formats: ["srt"] });
+  if (!result.srtPath) throw new Error("No se generó el SRT editado.");
+  return { ...result, srtPath: result.srtPath };
+}
+
+export async function createWaveformDataUrl(options: {
+  sourcePath: string;
+  outputPath: string;
+  trackOrdinal: number;
+  channelIndex: number | null;
+  startSeconds: number;
+  durationSeconds: number;
+}): Promise<string> {
+  const outputPath = resolve(options.outputPath);
+  await mkdir(dirname(outputPath), { recursive: true });
+  try {
+    await access(outputPath);
+  } catch {
+    const ffmpeg = await resolveMediaBinary("ffmpeg");
+    const channelFilter = options.channelIndex === null
+      ? "aformat=channel_layouts=mono"
+      : `pan=mono|c0=c${options.channelIndex}`;
+    const filter = `[0:a:${options.trackOrdinal}]${channelFilter},showwavespic=s=2200x180:split_channels=0:colors=0x78B08B[wave]`;
+    const command = await runCommand(ffmpeg, [
+      "-hide_banner", "-loglevel", "error", "-y",
+      "-ss", String(options.startSeconds),
+      "-t", String(options.durationSeconds),
+      "-i", resolve(options.sourcePath),
+      "-filter_complex", filter,
+      "-map", "[wave]",
+      "-frames:v", "1",
+      outputPath
+    ]);
+    if (command.exitCode !== 0) {
+      throw new Error(`No se pudo generar la forma de onda: ${command.stderr.trim()}`);
+    }
+  }
+  return `data:image/png;base64,${(await readFile(outputPath)).toString("base64")}`;
+}

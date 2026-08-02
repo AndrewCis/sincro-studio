@@ -1,0 +1,41 @@
+param(
+  [string]$RepositoryRoot = (Split-Path -Parent $PSScriptRoot)
+)
+
+$ErrorActionPreference = "Stop"
+
+$sourceRoot = Join-Path $RepositoryRoot "plugins\resolve"
+$sharedSource = Join-Path $RepositoryRoot "plugins\shared\nle-core.cjs"
+$sdkBinary = "C:\ProgramData\Blackmagic Design\DaVinci Resolve\Support\Developer\Workflow Integrations\Examples\SamplePlugin\WorkflowIntegration.node"
+$pluginRoot = "C:\ProgramData\Blackmagic Design\DaVinci Resolve\Support\Workflow Integration Plugins\com.sincrostudio.resolve"
+$sharedTarget = Join-Path $pluginRoot "shared"
+
+if (-not (Test-Path -LiteralPath $sourceRoot -PathType Container)) {
+  throw "No se encontró el plugin de Resolve en $sourceRoot"
+}
+if (-not (Test-Path -LiteralPath $sdkBinary -PathType Leaf)) {
+  throw "No se encontró WorkflowIntegration.node del SDK oficial de Resolve."
+}
+
+New-Item -ItemType Directory -Path $pluginRoot -Force | Out-Null
+New-Item -ItemType Directory -Path $sharedTarget -Force | Out-Null
+
+$files = @("manifest.xml", "package.json", "main.js", "preload.js", "index.html", "renderer.js", "styles.css", "attach-to-resolve.ps1")
+foreach ($file in $files) {
+  Copy-Item -LiteralPath (Join-Path $sourceRoot $file) -Destination (Join-Path $pluginRoot $file) -Force
+}
+Copy-Item -LiteralPath $sharedSource -Destination (Join-Path $sharedTarget "nle-core.cjs") -Force
+$sdkTarget = Join-Path $pluginRoot "WorkflowIntegration.node"
+$copySdkBinary = -not (Test-Path -LiteralPath $sdkTarget -PathType Leaf)
+if (-not $copySdkBinary) {
+  $sourceHash = (Get-FileHash -LiteralPath $sdkBinary -Algorithm SHA256).Hash
+  $targetHash = (Get-FileHash -LiteralPath $sdkTarget -Algorithm SHA256).Hash
+  $copySdkBinary = $sourceHash -ne $targetHash
+}
+if ($copySdkBinary) {
+  Copy-Item -LiteralPath $sdkBinary -Destination $sdkTarget -Force
+}
+
+Write-Output "Sincro Studio instalado para DaVinci Resolve en:"
+Write-Output $pluginRoot
+Write-Output "Reinicia Resolve y abre Workspace > Workflow Integrations > Sincro Studio."

@@ -1,0 +1,43 @@
+{
+  "provider": "local",
+  "language": "es-EC",
+  "text": "Bienvenidos a esta prueba de Sincro Studio. Hoy vamos a comparar dos modelos con el mismo compositor de subtítulos.",
+  "words": [
+    { "text": "Bienvenidos", "startMs": 520, "endMs": 1130 },
+    { "text": "a", "startMs": 1160, "endMs": 1280 },
+    { "text": "esta", "startMs": 1300, "endMs": 1540 },
+    { "text": "prueba", "startMs": 1560, "endMs": 1950 },
+    { "text": "de", "startMs": 1980, "endMs": 2120 },
+    { "text": "Sincro", "startMs": 2140, "endMs": 2490 },
+    { "text": "Studio.", "startMs": 2510, "endMs": 2980 },
+    { "text": "Hoy", "startMs": 3920, "endMs": 4160 },
+    { "text": "vamos", "startMs": 4180, "endMs": 4490 },
+    { "text": "a", "startMs": 4510, "endMs": 4620 },
+    { "text": "comparar", "startMs": 4640, "endMs": 5180 },
+    { "text": "dos", "startMs": 5200, "endMs": 5400 },
+    { "text": "modelos", "startMs": 5420, "endMs": 5880 },
+    { "text": "con", "startMs": 5900, "endMs": 6120 },
+    { "text": "el", "startMs": 6140, "endMs": 6270 },
+    { "text": "mismo", "startMs": 6290, "endMs": 6600 },
+    { "text": "compositor", "startMs": 6620, "endMs": 7220 },
+    { "text": "de", "startMs": 7240, "endMs": 7370 },
+    { "text": "subtítulos.", "startMs": 7390, "endMs": 8080 }
+  ],
+  "segments": [],
+  "speechIntervals": [
+    { "startMs": 200, "endMs": 3300 },
+    { "startMs": 3600, "endMs": 8500 }
+  ],
+  "metrics": {
+    "elapsedMs": 7100,
+    "peakVramMiB": 6120,
+    "estimatedCostUsd": 0,
+    "stages": [
+      { "stage": "silero_vad", "elapsedMs": 300, "peakVramMiB": 0 },
+      { "stage": "cohere", "elapsedMs": 4800, "peakVramMiB": 6120 },
+      { "stage": "qwen_align", "elapsedMs": 2000, "peakVramMiB": 2820 }
+    ]
+  },
+  "metadata": { "fixture": true, "modelsLoadedSimultaneously": false }
+}
+

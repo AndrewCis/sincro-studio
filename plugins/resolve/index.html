@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sincro Studio</title>
+    <link rel="stylesheet" href="styles.css" />
+    <script defer src="renderer.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <span class="brand-mark"><i></i><i></i><i></i><i></i></span>
+        <div><strong>Sincro Studio</strong><small>DaVinci Resolve</small></div>
+        <span id="engine-status" class="status-dot" title="Motor"></span>
+      </header>
+
+      <section class="timeline-card">
+        <span class="eyebrow">TIMELINE ACTUAL</span>
+        <div class="timeline-title"><strong id="timeline-name">Conectando…</strong><button id="refresh" type="button" aria-label="Actualizar">↻</button></div>
+        <small id="project-name">DaVinci Resolve</small>
+      </section>
+
+      <section class="tracks-section">
+        <div class="section-head"><span>Pistas de voz</span><small>Excluye música y efectos</small></div>
+        <div id="tracks" class="track-list"></div>
+      </section>
+
+      <section class="compact-settings">
+        <label><span>Idioma</span><select id="locale">
+          <option value="es-EC">Español · Ecuador</option>
+          <option value="es-MX">Español · México</option>
+          <option value="es-ES">Español · España</option>
+          <option value="en-US">English</option>
+          <option value="fr-FR">Français</option>
+          <option value="de-DE">Deutsch</option>
+          <option value="it-IT">Italiano</option>
+          <option value="pt-BR">Português</option>
+          <option value="ja-JP">日本語</option>
+          <option value="ko-KR">한국어</option>
+          <option value="zh-CN">中文</option>
+        </select></label>
+        <label><span>Motor</span><select id="provider"><option value="local">Este equipo</option><option value="azure">Azure Speech</option></select></label>
+      </section>
+
+      <section id="progress-card" class="progress-card" hidden>
+        <div><span id="progress-detail">Preparando…</span><strong id="progress-value">0%</strong></div>
+        <div class="progress-track"><i id="progress-bar"></i></div>
+      </section>
+
+      <button id="transcribe" class="primary" type="button">Transcribir desde cabezal</button>
+      <p id="message" class="message">Se usarán sólo las pistas marcadas desde la posición actual.</p>
+      <button id="open-output" class="output-button" type="button" hidden>Abrir SRT</button>
+    </main>
+  </body>
+</html>

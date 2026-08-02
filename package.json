@@ -1,0 +1,51 @@
+{
+  "name": "sincro-studio",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.12.4",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && vite build --config apps/ui/vite.config.ts",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "tsx --test tests/subtitle-core.test.ts tests/media-core.test.ts tests/media-e2e.test.ts tests/subtitle-mux-e2e.test.ts tests/export-job.test.ts tests/nle-core.test.ts tests/nle-bridge.test.ts tests/nle-plugins.test.ts tests/long-media-e2e.test.ts tests/azure-provider.test.ts tests/local-provider.test.ts tests/translation-provider.test.ts tests/translation-core.test.ts tests/desktop-translation.test.ts tests/benchmark.test.ts tests/cli-arguments.test.ts tests/provider-contracts.test.ts tests/desktop-flow.test.ts tests/remote-media.test.ts tests/job-core.test.ts tests/studio.test.ts tests/diagnostics.test.ts",
+    "test:python": "\".\\.venv\\Scripts\\python.exe\" scripts/run-python-tests.py",
+    "preflight": "tsx apps/cli/src/index.ts preflight",
+    "inspect": "tsx apps/cli/src/index.ts inspect",
+    "benchmark": "tsx apps/cli/src/index.ts run",
+    "recompose": "tsx apps/cli/src/index.ts recompose",
+    "demo": "tsx apps/cli/src/index.ts demo",
+    "ui:dev": "vite --config apps/ui/vite.config.ts",
+    "desktop:prepare": "node node_modules/electron/install.js",
+    "predesktop:dev": "pnpm desktop:prepare",
+    "desktop:dev:wait": "wait-on http://127.0.0.1:5173 && tsc -p tsconfig.json && cross-env SINCRO_UI_URL=http://127.0.0.1:5173 electron dist/apps/desktop/src/main.js",
+    "desktop:dev": "concurrently -k -s first \"pnpm ui:dev\" \"pnpm desktop:dev:wait\"",
+    "predesktop:start": "pnpm desktop:prepare",
+    "desktop:start": "pnpm build && electron dist/apps/desktop/src/main.js",
+    "desktop:launcher": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows-launcher.ps1"
+  },
+  "dependencies": {
+    "@azure/identity": "^4.13.1",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.0.4",
+    "concurrently": "^10.0.3",
+    "cross-env": "^10.1.0",
+    "electron": "^43.2.0",
+    "tsx": "^4.20.3",
+    "typescript": "^5.8.3",
+    "vite": "^8.1.5",
+    "wait-on": "^9.1.0"
+  },
+  "optionalDependencies": {
+    "ffmpeg-static": "^5.2.0",
+    "ffprobe-static": "^3.1.0"
+  }
+}

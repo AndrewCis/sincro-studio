@@ -1,0 +1,1484 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type {
+  AzureDeviceCodePrompt,
+  AzureSettingsInput,
+  AzureSettingsPublic,
+  DesktopJobProgress,
+  DesktopJobResult,
+  DesktopMediaInspection,
+  DesktopQueueItemRecord,
+  DesktopStudioCue,
+  DesktopStudioDocument,
+  DesktopStudioSaveFormat,
+  DesktopStudioSaveResult,
+  ExportDestination,
+  RemoteMediaProgress,
+  StartLocalJobRequest
+} from "../../desktop/src/contracts.js";
+import { AZURE_UI_COPY } from "./azure-i18n.js";
+import { AUDIO_CHANNEL_UI_COPY } from "./audio-channel-i18n.js";
+import { EXPORT_UI_COPY } from "./export-i18n.js";
+import { DIAGNOSTICS_UI_COPY } from "./diagnostics-i18n.js";
+import {
+  isUiLanguage,
+  LANGUAGE_FIELD_LABEL,
+  numberLocale,
+  stageLabel,
+  UI_COPY,
+  UI_LANGUAGE_OPTIONS,
+  type UiLanguage
+} from "./i18n.js";
+import { Icon } from "./icons.js";
+import { friendlyErrorMessage } from "./errors.js";
+import { buildSubtitlePreview, channelPositionLabel, formatBytes, formatDuration, outputFormatForDeliverables, STAGE_IDS, transcriptionModelLabel } from "./presentation.js";
+import { QUEUE_UI_COPY } from "./queue-i18n.js";
+import {
+  createExportQueueItem,
+  exportQueueCounts,
+  replaceExportQueueItemRequest,
+  runSequentialExportQueue,
+  type ExportQueueItem
+} from "./queue.js";
+import { RECORDING_UI_COPY } from "./recording-i18n.js";
+import { SOURCE_UI_COPY } from "./source-i18n.js";
+import { SubtitleStudio } from "./Studio.js";
+import { STUDIO_UI_COPY } from "./studio-i18n.js";
+import { THEME_UI_COPY } from "./theme-i18n.js";
+import { TRANSLATION_UI_COPY } from "./translation-i18n.js";
+import {
+  LOCAL_TRANSLATION_PROFILES,
+  TRANSLATION_LANGUAGES,
+  type LocalTranslationProfile,
+  type TranslationLanguage
+} from "../../../packages/translation-core/src/index.js";
+
+type ViewState = "empty" | "inspecting" | "ready" | "running" | "complete" | "error";
+type ThemeMode = "light" | "dark";
+type ExportPreset = "subtitles" | "files" | "all" | "custom";
+type SourceMode = "file" | "url" | "recording";
+type RecordingState = "idle" | "starting" | "recording" | "stopping";
+
+interface QueueEditorState {
+  itemId: string;
+  request: StartLocalJobRequest;
+}
+
+interface StudioTarget {
+  inspection: DesktopMediaInspection;
+  request: StartLocalJobRequest;
+  result: DesktopJobResult;
+}
+
+const LANGUAGE_OPTIONS: Array<{ value: StartLocalJobRequest["locale"]; label: string }> = [
+  { value: "es-EC", label: "Español · Ecuador" },
+  { value: "es-ES", label: "Español · España" },
+  { value: "es-MX", label: "Español · México" },
+  { value: "en-US", label: "English · United States" },
+  { value: "fr-FR", label: "Français · France" },
+  { value: "de-DE", label: "Deutsch · Deutschland" },
+  { value: "it-IT", label: "Italiano · Italia" },
+  { value: "pt-BR", label: "Português · Brasil" },
+  { value: "ja-JP", label: "日本語 · Japón" },
+  { value: "ko-KR", label: "한국어 · Corea" },
+  { value: "zh-CN", label: "中文 · China" }
+];
+const mockInspection: DesktopMediaInspection = {
+  path: "F:\\Studio\\Proyecto\\documental-cacao.mp4",
+  filename: "La Revolución del Cacao.mp4",
+  sizeBytes: 1_589_425_131,
+  durationMs: 785_076,
+  formatName: "mov,mp4,m4a,3gp,3g2,mj2",
+  audioTracks: [{ audioOrdinal: 0, codec: "aac", channels: 2, channelLayout: "stereo", sampleRate: 48_000, language: "es", title: "Programa", isDefault: true }],
+  sourceType: "file",
+  sourceUrl: null
+};
+
+const EMPTY_AZURE_FORM: AzureSettingsInput = {
+  authMode: "api-key",
+  region: "",
+  endpoint: "",
+  tenantId: "organizations",
+  clientId: "",
+  key: "",
+  containerSasUrl: "",
+  ratePerHourUsd: 1
+};
+const TRANSLATION_LANGUAGE_FALLBACKS: Partial<Record<TranslationLanguage, string>> = {
+  ba: "Bashkir",
+  ff: "Fula",
+  ns: "Northern Sotho",
+  ss: "Swati"
+};
+
+function fileStem(filename: string): string {
+  return filename.replace(/\.[^.]+$/, "");
+}
+
+function errorMessage(error: unknown): string {
+  return friendlyErrorMessage(error);
+}
+
+function formatRecordingElapsed(milliseconds: number): string {
+  const totalSeconds = Math.floor(milliseconds / 1_000);
+  const hours = Math.floor(totalSeconds / 3_600);
+  const minutes = Math.floor(totalSeconds % 3_600 / 60);
+  const seconds = totalSeconds % 60;
+  return hours > 0
+    ? `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
+    : `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+export function App() {
+  const [view, setView] = useState<ViewState>("empty");
+  const [inspection, setInspection] = useState<DesktopMediaInspection | null>(null);
+  const [sourceMode, setSourceMode] = useState<SourceMode>("file");
+  const [dragActive, setDragActive] = useState(false);
+  const dragDepth = useRef(0);
+  const [remoteUrl, setRemoteUrl] = useState("");
+  const [remoteProgress, setRemoteProgress] = useState<RemoteMediaProgress | null>(null);
+  const [trackOrdinal, setTrackOrdinal] = useState(0);
+  const [channelIndex, setChannelIndex] = useState<number | null>(null);
+  const [locale, setLocale] = useState<StartLocalJobRequest["locale"]>(() => {
+    const saved = localStorage.getItem("sincro.transcriptionLocale");
+    return LANGUAGE_OPTIONS.some((option) => option.value === saved) ? saved as StartLocalJobRequest["locale"] : "es-EC";
+  });
+  const [uiLanguage, setUiLanguage] = useState<UiLanguage>(() => {
+    const saved = localStorage.getItem("sincro.interfaceLanguage");
+    if (isUiLanguage(saved)) return saved;
+    const browserLanguage = navigator.language.split("-")[0] ?? "es";
+    return isUiLanguage(browserLanguage) ? browserLanguage : "es";
+  });
+  const [theme, setTheme] = useState<ThemeMode>(() => localStorage.getItem("sincro.theme") === "dark" ? "dark" : "light");
+  const [provider, setProvider] = useState<StartLocalJobRequest["provider"]>("local");
+  const [durationSeconds, setDurationSeconds] = useState(1);
+  const [charactersPerLine, setCharactersPerLine] = useState(42);
+  const [maxLines, setMaxLines] = useState(2);
+  const [translationTarget, setTranslationTarget] = useState<TranslationLanguage | null>(() => {
+    const saved = localStorage.getItem("sincro.translationTarget");
+    return TRANSLATION_LANGUAGES.some((language) => language.code === saved)
+      ? saved as TranslationLanguage
+      : null;
+  });
+  const [translationProfile, setTranslationProfile] = useState<LocalTranslationProfile>(() => {
+    const saved = localStorage.getItem("sincro.translationProfile");
+    return LOCAL_TRANSLATION_PROFILES.includes(saved as LocalTranslationProfile)
+      ? saved as LocalTranslationProfile
+      : "auto";
+  });
+  const [exportDestination, setExportDestination] = useState<ExportDestination>(() =>
+    localStorage.getItem("sincro.exportDestination") === "source-folder" ? "source-folder" : "sincro-folder"
+  );
+  const [exportSrt, setExportSrt] = useState(() => localStorage.getItem("sincro.exportSrt") !== "false");
+  const [exportText, setExportText] = useState(() => localStorage.getItem("sincro.exportText") === "true");
+  const [embedSubtitles, setEmbedSubtitles] = useState(() =>
+    localStorage.getItem("sincro.embedSubtitles") === "true"
+  );
+  const [exportPreset, setExportPreset] = useState<ExportPreset>(() => {
+    const saved = localStorage.getItem("sincro.exportPreset");
+    return saved === "files" || saved === "all" || saved === "custom" ? saved : "subtitles";
+  });
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<"general" | "azure" | "export">("general");
+  const [azureSettings, setAzureSettings] = useState<AzureSettingsPublic | null>(null);
+  const [azureForm, setAzureForm] = useState<AzureSettingsInput>(EMPTY_AZURE_FORM);
+  const [azureBusy, setAzureBusy] = useState(false);
+  const [azureMessage, setAzureMessage] = useState("");
+  const [diagnosticBusy, setDiagnosticBusy] = useState(false);
+  const [diagnosticMessage, setDiagnosticMessage] = useState("");
+  const [azureDeviceCode, setAzureDeviceCode] = useState<AzureDeviceCodePrompt | null>(null);
+  const [previewText, setPreviewText] = useState(() => UI_COPY[uiLanguage].previewText);
+  const [previewTextEdited, setPreviewTextEdited] = useState(false);
+  const [progress, setProgress] = useState<DesktopJobProgress | null>(null);
+  const [result, setResult] = useState<DesktopJobResult | null>(null);
+  const [completedRequest, setCompletedRequest] = useState<StartLocalJobRequest | null>(null);
+  const [error, setError] = useState("");
+  const [queue, setQueue] = useState<ExportQueueItem[]>([]);
+  const [queueRunning, setQueueRunning] = useState(false);
+  const [queuePreparing, setQueuePreparing] = useState(false);
+  const [queueEditor, setQueueEditor] = useState<QueueEditorState | null>(null);
+  const [queueHydrated, setQueueHydrated] = useState(false);
+  const [queuePersistenceAvailable, setQueuePersistenceAvailable] = useState(false);
+  const [queuePersistenceError, setQueuePersistenceError] = useState("");
+  const activeQueueIdRef = useRef<string | null>(null);
+  const queueStopRequestedRef = useRef(false);
+  const [recordingState, setRecordingState] = useState<RecordingState>("idle");
+  const [recordingElapsedMs, setRecordingElapsedMs] = useState(0);
+  const [recordingOutputOpen, setRecordingOutputOpen] = useState(false);
+  const [recordingInspection, setRecordingInspection] = useState<DesktopMediaInspection | null>(null);
+  const [recordingSrt, setRecordingSrt] = useState(true);
+  const [recordingText, setRecordingText] = useState(false);
+  const [studioTarget, setStudioTarget] = useState<StudioTarget | null>(null);
+  const [studioDocument, setStudioDocument] = useState<DesktopStudioDocument | null>(null);
+  const [studioLoading, setStudioLoading] = useState(false);
+  const [studioError, setStudioError] = useState("");
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const microphoneStreamRef = useRef<MediaStream | null>(null);
+  const recordingSessionIdRef = useRef<string | null>(null);
+  const recordingWritesRef = useRef<Promise<void>>(Promise.resolve());
+  const recordingWriteErrorRef = useRef<unknown>(null);
+  const recordingStartedAtRef = useRef(0);
+
+  const desktopAvailable = Boolean(window.sincro);
+  const copy = UI_COPY[uiLanguage];
+  const azureCopy = AZURE_UI_COPY[uiLanguage];
+  const audioChannelCopy = AUDIO_CHANNEL_UI_COPY[uiLanguage];
+  const exportCopy = EXPORT_UI_COPY[uiLanguage];
+  const diagnosticsCopy = DIAGNOSTICS_UI_COPY[uiLanguage];
+  const queueCopy = QUEUE_UI_COPY[uiLanguage];
+  const recordingCopy = RECORDING_UI_COPY[uiLanguage];
+  const sourceCopy = SOURCE_UI_COPY[uiLanguage];
+  const studioCopy = STUDIO_UI_COPY[uiLanguage];
+  const themeCopy = THEME_UI_COPY[uiLanguage];
+  const translationCopy = TRANSLATION_UI_COPY[uiLanguage];
+  const translationLanguageNames = useMemo(
+    () => new Intl.DisplayNames([numberLocale(uiLanguage)], { type: "language" }),
+    [uiLanguage]
+  );
+  const translationLanguageOptions = useMemo(
+    () => TRANSLATION_LANGUAGES
+      .map(({ code }) => {
+        const localized = translationLanguageNames.of(code);
+        return {
+          code,
+          label: !localized || localized.toLocaleLowerCase() === code
+            ? TRANSLATION_LANGUAGE_FALLBACKS[code] ?? code.toUpperCase()
+            : localized
+        };
+      })
+      .sort((left, right) => left.label.localeCompare(right.label, numberLocale(uiLanguage))),
+    [translationLanguageNames, uiLanguage]
+  );
+  const subtitlePreview = useMemo(
+    () => buildSubtitlePreview(previewText, charactersPerLine, maxLines),
+    [charactersPerLine, maxLines, previewText]
+  );
+  const activeQueueItem = queue.find((item) => item.status === "running") ?? null;
+  const processingProvider = activeQueueItem?.request.provider ?? provider;
+  const processingTranslationTarget = activeQueueItem?.request.translationTarget ?? translationTarget;
+  const displayStageIds = STAGE_IDS.filter((stage) => {
+    if (processingProvider === "azure" && (stage === "vad" || stage === "aligning")) return false;
+    if (!processingTranslationTarget && stage === "translating") return false;
+    return true;
+  });
+  const activeStage = progress ? displayStageIds.indexOf(progress.stage) : -1;
+  const persistedQueueSignature = useMemo(() => JSON.stringify(
+    queue.map(({ id, inspection: itemInspection, request, status, result: itemResult, error: itemError }) => ({
+      id,
+      inspection: itemInspection,
+      request,
+      status,
+      result: itemResult,
+      error: itemError
+    } satisfies DesktopQueueItemRecord))
+  ), [queue]);
+
+  useEffect(() => {
+    let active = true;
+    if (!window.sincro) {
+      setQueueHydrated(true);
+      return () => {
+        active = false;
+      };
+    }
+    void window.sincro.loadExportQueue()
+      .then((items) => {
+        if (!active) return;
+        setQueue(items.map((item) => ({ ...item, progress: null })));
+        setQueuePersistenceAvailable(true);
+        setQueuePersistenceError("");
+      })
+      .catch((caught) => {
+        if (!active) return;
+        setQueuePersistenceAvailable(false);
+        setQueuePersistenceError(errorMessage(caught));
+      })
+      .finally(() => {
+        if (active) setQueueHydrated(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!queueHydrated || !queuePersistenceAvailable || !window.sincro) return;
+    const items = JSON.parse(persistedQueueSignature) as DesktopQueueItemRecord[];
+    void window.sincro.saveExportQueue(items)
+      .then(() => setQueuePersistenceError(""))
+      .catch((caught) => setQueuePersistenceError(errorMessage(caught)));
+  }, [persistedQueueSignature, queueHydrated, queuePersistenceAvailable]);
+
+  useEffect(() => window.sincro?.onJobProgress((event) => {
+    setProgress(event);
+    const queueItemId = activeQueueIdRef.current;
+    if (queueItemId) {
+      setQueue((current) => current.map((item) =>
+        item.id === queueItemId ? { ...item, progress: event } : item
+      ));
+    } else {
+      setView(event.stage === "complete" ? "complete" : "running");
+    }
+  }), []);
+
+  useEffect(() => window.sincro?.onRemoteMediaProgress((event) => {
+    setRemoteProgress(event);
+  }), []);
+
+  useEffect(() => window.sincro?.onAzureDeviceCode((prompt) => {
+    setAzureDeviceCode(prompt);
+  }), []);
+
+  useEffect(() => {
+    if (recordingState !== "recording") return;
+    const updateElapsed = () => setRecordingElapsedMs(performance.now() - recordingStartedAtRef.current);
+    updateElapsed();
+    const interval = window.setInterval(updateElapsed, 250);
+    return () => window.clearInterval(interval);
+  }, [recordingState]);
+
+  useEffect(() => () => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") {
+      recorder.ondataavailable = null;
+      recorder.stop();
+    }
+    for (const track of microphoneStreamRef.current?.getTracks() ?? []) track.stop();
+    const sessionId = recordingSessionIdRef.current;
+    if (sessionId) void window.sincro?.cancelAudioRecording(sessionId);
+  }, []);
+
+  useEffect(() => {
+    void window.sincro?.getAzureSettings().then((settings) => {
+      setAzureSettings(settings);
+      setAzureForm({
+        authMode: settings.authMode,
+        region: settings.region,
+        endpoint: settings.endpoint,
+        tenantId: settings.tenantId,
+        clientId: settings.clientId,
+        key: "",
+        containerSasUrl: "",
+        ratePerHourUsd: settings.ratePerHourUsd
+      });
+    }).catch(() => null);
+  }, []);
+
+  useEffect(() => localStorage.setItem("sincro.transcriptionLocale", locale), [locale]);
+  useEffect(() => {
+    if (translationTarget) localStorage.setItem("sincro.translationTarget", translationTarget);
+    else localStorage.removeItem("sincro.translationTarget");
+  }, [translationTarget]);
+  useEffect(() => localStorage.setItem("sincro.translationProfile", translationProfile), [translationProfile]);
+  useEffect(() => localStorage.setItem("sincro.exportDestination", exportDestination), [exportDestination]);
+  useEffect(() => localStorage.setItem("sincro.exportSrt", String(exportSrt)), [exportSrt]);
+  useEffect(() => localStorage.setItem("sincro.exportText", String(exportText)), [exportText]);
+  useEffect(() => localStorage.setItem("sincro.embedSubtitles", String(embedSubtitles)), [embedSubtitles]);
+  useEffect(() => localStorage.setItem("sincro.exportPreset", exportPreset), [exportPreset]);
+
+  useEffect(() => {
+    localStorage.setItem("sincro.interfaceLanguage", uiLanguage);
+    document.documentElement.lang = uiLanguage;
+  }, [uiLanguage]);
+
+  useEffect(() => {
+    localStorage.setItem("sincro.theme", theme);
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+  }, [theme]);
+
+  useEffect(() => {
+    if (!previewTextEdited) setPreviewText(copy.previewText);
+  }, [copy.previewText, previewTextEdited]);
+
+  function acceptInspection(media: DesktopMediaInspection): void {
+    setInspection(media);
+    setTrackOrdinal(media.audioTracks.find((track) => track.isDefault)?.audioOrdinal ?? media.audioTracks[0]?.audioOrdinal ?? 0);
+    setChannelIndex(null);
+    setDurationSeconds(Math.max(1, Math.min(86_400, Math.ceil(media.durationMs / 1_000))));
+    setResult(null);
+    setCompletedRequest(null);
+    setProgress(null);
+    setView("ready");
+  }
+
+  function jobRequestFor(
+    media: DesktopMediaInspection,
+    selectedTrackOrdinal: number,
+    selectedChannelIndex: number | null,
+    selectedDurationSeconds: number
+  ): StartLocalJobRequest {
+    return {
+      provider,
+      sourcePath: media.path,
+      sourceUrl: media.sourceUrl,
+      trackOrdinal: selectedTrackOrdinal,
+      channelIndex: selectedChannelIndex,
+      locale,
+      durationSeconds: selectedDurationSeconds,
+      charactersPerLine,
+      maxLines,
+      outputFormat,
+      translationTarget,
+      translationProfile,
+      exportSettings: {
+        destination: exportDestination,
+        exportSrt,
+        exportText,
+        embedSubtitles: embedSubtitles && media.sourceType === "file"
+      }
+    };
+  }
+
+  async function inspectPath(path: string): Promise<void> {
+    setView("inspecting");
+    setError("");
+    setRemoteProgress(null);
+    try {
+      const media = desktopAvailable ? await window.sincro!.inspectMedia(path) : mockInspection;
+      acceptInspection(media);
+    } catch (caught) {
+      setError(errorMessage(caught));
+      setView("error");
+    }
+  }
+
+  async function inspectPaths(paths: string[], queueAll = false): Promise<void> {
+    if (paths.length === 0) return;
+    if (paths.length === 1 && !queueAll) {
+      await inspectPath(paths[0]!);
+      return;
+    }
+    if (!window.sincro) {
+      if (queueAll) {
+        const defaultTrack = mockInspection.audioTracks[0]?.audioOrdinal ?? 0;
+        const mockDuration = Math.max(1, Math.ceil(mockInspection.durationMs / 1_000));
+        setQueue((current) => [...current, createExportQueueItem(
+          crypto.randomUUID(),
+          mockInspection,
+          jobRequestFor(mockInspection, defaultTrack, null, mockDuration)
+        )]);
+      } else {
+        acceptInspection(mockInspection);
+      }
+      return;
+    }
+
+    setQueuePreparing(true);
+    setView("inspecting");
+    setError("");
+    setRemoteProgress(null);
+    const inspected: DesktopMediaInspection[] = [];
+    const failures: string[] = [];
+    try {
+      for (const path of paths) {
+        try {
+          inspected.push(await window.sincro.inspectMedia(path));
+        } catch (caught) {
+          const filename = path.split(/[\\/]/).at(-1) ?? path;
+          failures.push(`${filename}: ${errorMessage(caught)}`);
+        }
+      }
+      const additions = inspected.map((media) => {
+        const defaultTrack = media.audioTracks.find((track) => track.isDefault)?.audioOrdinal
+          ?? media.audioTracks[0]?.audioOrdinal
+          ?? 0;
+        const mediaDuration = Math.max(1, Math.min(86_400, Math.ceil(media.durationMs / 1_000)));
+        return createExportQueueItem(
+          crypto.randomUUID(),
+          media,
+          jobRequestFor(media, defaultTrack, null, mediaDuration)
+        );
+      });
+      setQueue((current) => [...current, ...additions]);
+      setInspection(null);
+      setResult(null);
+      setProgress(null);
+      setView(failures.length > 0 && additions.length === 0 ? "error" : "empty");
+      setError(failures.join("\n"));
+    } finally {
+      setQueuePreparing(false);
+    }
+  }
+
+  async function chooseMedia(): Promise<void> {
+    if (!desktopAvailable) {
+      await inspectPath(mockInspection.path);
+      return;
+    }
+    const paths = await window.sincro!.pickMediaFiles();
+    await inspectPaths(paths);
+  }
+
+  async function chooseQueueMedia(): Promise<void> {
+    if (!desktopAvailable) {
+      await inspectPaths([mockInspection.path], true);
+      return;
+    }
+    const paths = await window.sincro!.pickMediaFiles();
+    await inspectPaths(paths, true);
+  }
+
+  function handleDragEnter(event: React.DragEvent<HTMLElement>): void {
+    event.preventDefault();
+    if (!event.dataTransfer.types.includes("Files") || isBusy) return;
+    dragDepth.current += 1;
+    setDragActive(true);
+  }
+
+  function handleDragLeave(event: React.DragEvent<HTMLElement>): void {
+    event.preventDefault();
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragActive(false);
+  }
+
+  async function handleFileDrop(event: React.DragEvent<HTMLElement>): Promise<void> {
+    event.preventDefault();
+    dragDepth.current = 0;
+    setDragActive(false);
+    if (isBusy) return;
+    const files = Array.from(event.dataTransfer.files);
+    if (files.length === 0) return;
+    setSourceMode("file");
+    if (!window.sincro) {
+      await inspectPath(mockInspection.path);
+      return;
+    }
+    const paths = files.map((file) => window.sincro!.getPathForFile(file)).filter(Boolean);
+    if (paths.length === 0) {
+      setError("No se pudo leer la ruta del archivo arrastrado.");
+      setView("error");
+      return;
+    }
+    await inspectPaths(paths);
+  }
+
+  async function inspectRemoteUrl(): Promise<void> {
+    if (!remoteUrl.trim()) return;
+    setView("inspecting");
+    setError("");
+    setRemoteProgress({ stage: "validating", fraction: null, detail: sourceCopy.downloadPreparing });
+    try {
+      const media = desktopAvailable
+        ? await window.sincro!.inspectRemoteMedia(remoteUrl)
+        : { ...mockInspection, filename: "video-del-enlace.webm", sourceType: "url" as const, sourceUrl: remoteUrl };
+      acceptInspection(media);
+    } catch (caught) {
+      setError(errorMessage(caught));
+      setView("error");
+    }
+  }
+
+  async function startAudioRecording(): Promise<void> {
+    if (!window.sincro || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setError(recordingCopy.desktopOnly);
+      setView("error");
+      return;
+    }
+    setRecordingState("starting");
+    setRecordingElapsedMs(0);
+    setError("");
+    recordingWriteErrorRef.current = null;
+    recordingWritesRef.current = Promise.resolve();
+    let stream: MediaStream | null = null;
+    let sessionId: string | null = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        },
+        video: false
+      });
+      const mimeType = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/ogg;codecs=opus",
+        "audio/ogg"
+      ].find((candidate) => MediaRecorder.isTypeSupported(candidate));
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 128_000 })
+        : new MediaRecorder(stream);
+      const session = await window.sincro.startAudioRecording(recorder.mimeType || mimeType || "audio/webm");
+      sessionId = session.id;
+      recordingSessionIdRef.current = session.id;
+      microphoneStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      recorder.ondataavailable = (event) => {
+        if (event.data.size === 0 || recordingWriteErrorRef.current) return;
+        const append = recordingWritesRef.current.then(async () => {
+          const bytes = new Uint8Array(await event.data.arrayBuffer());
+          await window.sincro!.appendAudioRecording(session.id, bytes);
+        });
+        recordingWritesRef.current = append.catch((caught: unknown) => {
+          recordingWriteErrorRef.current ??= caught;
+        });
+      };
+      recorder.onerror = () => {
+        recordingWriteErrorRef.current ??= new Error(recordingCopy.microphoneError);
+      };
+      recordingStartedAtRef.current = performance.now();
+      recorder.start(1_000);
+      setRecordingState("recording");
+    } catch (caught) {
+      for (const track of stream?.getTracks() ?? []) track.stop();
+      if (sessionId) await window.sincro.cancelAudioRecording(sessionId).catch(() => undefined);
+      recordingSessionIdRef.current = null;
+      microphoneStreamRef.current = null;
+      mediaRecorderRef.current = null;
+      setRecordingState("idle");
+      setError(`${recordingCopy.microphoneError} ${errorMessage(caught)}`);
+      setView("error");
+    }
+  }
+
+  async function stopAudioRecording(): Promise<void> {
+    const recorder = mediaRecorderRef.current;
+    const sessionId = recordingSessionIdRef.current;
+    if (!recorder || !sessionId || !window.sincro) return;
+    setRecordingState("stopping");
+    setError("");
+    try {
+      if (recorder.state !== "inactive") {
+        await new Promise<void>((resolveStop) => {
+          recorder.addEventListener("stop", () => resolveStop(), { once: true });
+          recorder.stop();
+        });
+      }
+      for (const track of microphoneStreamRef.current?.getTracks() ?? []) track.stop();
+      await recordingWritesRef.current;
+      if (recordingWriteErrorRef.current) throw recordingWriteErrorRef.current;
+      const media = await window.sincro.finishAudioRecording(sessionId);
+      recordingSessionIdRef.current = null;
+      setRecordingInspection(media);
+      setRecordingSrt(true);
+      setRecordingText(false);
+      setRecordingOutputOpen(true);
+      setView("empty");
+    } catch (caught) {
+      await window.sincro.cancelAudioRecording(sessionId).catch(() => undefined);
+      recordingSessionIdRef.current = null;
+      setError(errorMessage(caught));
+      setView("error");
+    } finally {
+      for (const track of microphoneStreamRef.current?.getTracks() ?? []) track.stop();
+      microphoneStreamRef.current = null;
+      mediaRecorderRef.current = null;
+      setRecordingState("idle");
+    }
+  }
+
+  function toggleRecordingOutput(output: "srt" | "text", checked: boolean): void {
+    const nextSrt = output === "srt" ? checked : recordingSrt;
+    const nextText = output === "text" ? checked : recordingText;
+    if (!nextSrt && !nextText) return;
+    if (output === "srt") setRecordingSrt(checked);
+    else setRecordingText(checked);
+  }
+
+  function confirmRecordingOutputs(): void {
+    if (!recordingInspection || (!recordingSrt && !recordingText)) return;
+    setExportSrt(recordingSrt);
+    setExportText(recordingText);
+    setEmbedSubtitles(false);
+    setExportDestination("sincro-folder");
+    setExportPreset(recordingSrt && recordingText ? "files" : recordingSrt ? "subtitles" : "custom");
+    acceptInspection(recordingInspection);
+    setRecordingInspection(null);
+    setRecordingOutputOpen(false);
+  }
+
+  function changeSource(): void {
+    if (isBusy) return;
+    setInspection(null);
+    setResult(null);
+    setCompletedRequest(null);
+    setProgress(null);
+    setRemoteProgress(null);
+    setError("");
+    setView("empty");
+  }
+
+  async function runJob(): Promise<void> {
+    if (!inspection || !window.sincro) return;
+    const request = jobRequestFor(inspection, trackOrdinal, channelIndex, durationSeconds);
+    setView("running");
+    setResult(null);
+    setCompletedRequest(request);
+    setError("");
+    setProgress({ jobId: "pending", stage: "analyzing", fraction: 0, detail: copy.startingLocalJob, elapsedMs: 0 });
+    try {
+      const completed = await window.sincro.startLocalJob(
+        request
+      );
+      setResult(completed);
+      setView("complete");
+    } catch (caught) {
+      setError(errorMessage(caught));
+      setView("error");
+    }
+  }
+
+  async function openSubtitleStudio(target: StudioTarget): Promise<void> {
+    if (!window.sincro) return;
+    setStudioTarget(target);
+    setStudioDocument(null);
+    setStudioError("");
+    setStudioLoading(true);
+    try {
+      const document = await window.sincro.openStudio({
+        sourcePath: target.inspection.path,
+        normalizedPath: target.result.normalizedPath,
+        outputDirectory: target.result.outputDirectory,
+        trackOrdinal: target.request.trackOrdinal,
+        channelIndex: target.request.channelIndex,
+        startSeconds: target.request.startSeconds ?? 0,
+        durationSeconds: target.result.durationSeconds,
+        charactersPerLine: target.request.charactersPerLine,
+        maxLines: target.request.maxLines
+      });
+      setStudioDocument(document);
+    } catch (caught) {
+      setStudioError(errorMessage(caught));
+    } finally {
+      setStudioLoading(false);
+    }
+  }
+
+  function closeSubtitleStudio(): void {
+    setStudioTarget(null);
+    setStudioDocument(null);
+    setStudioError("");
+    setStudioLoading(false);
+  }
+
+  async function recomposeStudio(
+    charactersPerLine: number,
+    lines: number
+  ): Promise<Pick<DesktopStudioDocument, "cues" | "warningCount">> {
+    if (!window.sincro || !studioDocument) throw new Error("La sesión de revisión ya no está disponible.");
+    return window.sincro.recomposeStudio({
+      sessionId: studioDocument.sessionId,
+      charactersPerLine,
+      maxLines: lines
+    });
+  }
+
+  async function saveStudio(
+    cues: DesktopStudioCue[],
+    charactersPerLine: number,
+    lines: number,
+    formats: DesktopStudioSaveFormat[]
+  ): Promise<DesktopStudioSaveResult> {
+    if (!window.sincro || !studioDocument) throw new Error("La sesión de revisión ya no está disponible.");
+    return window.sincro.saveStudio({
+      sessionId: studioDocument.sessionId,
+      cues,
+      charactersPerLine,
+      maxLines: lines,
+      formats
+    });
+  }
+
+  async function cancelJob(): Promise<void> {
+    if (progress?.jobId && progress.jobId !== "pending") await window.sincro?.cancelJob(progress.jobId);
+  }
+
+  function enqueueCurrent(): void {
+    if (!inspection) return;
+    setQueue((current) => [...current, createExportQueueItem(
+      crypto.randomUUID(),
+      inspection,
+      jobRequestFor(inspection, trackOrdinal, channelIndex, durationSeconds)
+    )]);
+    setInspection(null);
+    setResult(null);
+    setCompletedRequest(null);
+    setProgress(null);
+    setError("");
+    setView("empty");
+  }
+
+  async function runQueue(): Promise<void> {
+    if (!window.sincro || queueRunning) return;
+    const pendingItems = queue.filter((item) => item.status === "pending");
+    if (pendingItems.length === 0) return;
+
+    queueStopRequestedRef.current = false;
+    setQueueRunning(true);
+    setView("running");
+    setResult(null);
+    setCompletedRequest(null);
+    setError("");
+    await runSequentialExportQueue(
+      pendingItems,
+      (item) => window.sincro!.startLocalJob(item.request),
+      {
+        shouldStop: () => queueStopRequestedRef.current,
+        onStart: (item) => {
+          activeQueueIdRef.current = item.id;
+          setProgress({
+            jobId: "pending",
+            stage: "analyzing",
+            fraction: 0,
+            detail: copy.startingLocalJob,
+            elapsedMs: 0
+          });
+          setQueue((current) => current.map((entry) =>
+            entry.id === item.id
+              ? { ...entry, status: "running", progress: null, result: null, error: "" }
+              : entry
+          ));
+        },
+        onSuccess: (item, completed) => {
+          setQueue((current) => current.map((entry) =>
+            entry.id === item.id
+              ? { ...entry, status: "completed", progress: null, result: completed, error: "" }
+              : entry
+          ));
+        },
+        onFailure: (item, caught) => {
+          const stopped = queueStopRequestedRef.current;
+          setQueue((current) => current.map((entry) =>
+            entry.id === item.id
+              ? {
+                ...entry,
+                status: stopped ? "pending" : "failed",
+                progress: null,
+                error: stopped ? "" : errorMessage(caught)
+              }
+              : entry
+          ));
+        }
+      }
+    );
+    activeQueueIdRef.current = null;
+    setQueueRunning(false);
+    setProgress(null);
+    setView(inspection ? "ready" : "empty");
+  }
+
+  async function stopQueue(): Promise<void> {
+    queueStopRequestedRef.current = true;
+    if (progress?.jobId && progress.jobId !== "pending") {
+      await window.sincro?.cancelJob(progress.jobId);
+    }
+  }
+
+  function removeQueueItem(id: string): void {
+    if (queueRunning) return;
+    if (queueEditor?.itemId === id) setQueueEditor(null);
+    setQueue((current) => current.filter((item) => item.id !== id));
+  }
+
+  function openQueueItemEditor(item: ExportQueueItem): void {
+    if (queueRunning || item.status === "running") return;
+    const request = item.request;
+    setQueueEditor({
+      itemId: item.id,
+      request: {
+        ...request,
+        exportSettings: {
+          ...request.exportSettings,
+          exportSrt: request.exportSettings.exportSrt ?? request.outputFormat !== "text",
+          exportText: request.exportSettings.exportText ?? request.outputFormat !== "srt",
+          embedSubtitles: request.exportSettings.embedSubtitles && item.inspection.sourceType === "file"
+        }
+      }
+    });
+  }
+
+  function updateQueueEditorRequest(patch: Partial<StartLocalJobRequest>): void {
+    setQueueEditor((current) => current
+      ? { ...current, request: { ...current.request, ...patch } }
+      : current
+    );
+  }
+
+  function updateQueueEditorExport(patch: Partial<StartLocalJobRequest["exportSettings"]>): void {
+    setQueueEditor((current) => current
+      ? {
+        ...current,
+        request: {
+          ...current.request,
+          exportSettings: { ...current.request.exportSettings, ...patch }
+        }
+      }
+      : current
+    );
+  }
+
+  function changeQueueEditorDeliverable(deliverable: "srt" | "text" | "video", checked: boolean): void {
+    if (!queueEditor) return;
+    const settings = queueEditor.request.exportSettings;
+    const nextSrt = deliverable === "srt" ? checked : Boolean(settings.exportSrt);
+    const nextText = deliverable === "text" ? checked : Boolean(settings.exportText);
+    const nextVideo = deliverable === "video" ? checked : settings.embedSubtitles;
+    const item = queue.find((entry) => entry.id === queueEditor.itemId);
+    const videoAvailable = item?.inspection.sourceType === "file";
+    if (!nextSrt && !nextText && !(nextVideo && videoAvailable)) return;
+    if (deliverable === "srt") updateQueueEditorExport({ exportSrt: checked });
+    if (deliverable === "text") updateQueueEditorExport({ exportText: checked });
+    if (deliverable === "video") updateQueueEditorExport({ embedSubtitles: checked && videoAvailable });
+  }
+
+  function saveQueueItemEditor(): void {
+    if (!queueEditor) return;
+    const item = queue.find((entry) => entry.id === queueEditor.itemId);
+    if (!item) {
+      setQueueEditor(null);
+      return;
+    }
+    const request = queueEditor.request;
+    const track = item.inspection.audioTracks.find((candidate) => candidate.audioOrdinal === request.trackOrdinal)
+      ?? item.inspection.audioTracks[0];
+    if (!track) return;
+    const channelIndex = request.channelIndex !== null
+      && request.channelIndex >= 0
+      && request.channelIndex < (track.channels ?? 0)
+      ? request.channelIndex
+      : null;
+    const exportSrt = Boolean(request.exportSettings.exportSrt);
+    const exportText = Boolean(request.exportSettings.exportText);
+    const embedSubtitles = request.exportSettings.embedSubtitles && item.inspection.sourceType === "file";
+    if (!exportSrt && !exportText && !embedSubtitles) return;
+    const updatedRequest: StartLocalJobRequest = {
+      ...request,
+      provider: request.provider,
+      trackOrdinal: track.audioOrdinal,
+      channelIndex,
+      outputFormat: outputFormatForDeliverables(exportSrt, exportText),
+      exportSettings: {
+        destination: item.inspection.sourceType === "file"
+          ? request.exportSettings.destination
+          : "sincro-folder",
+        exportSrt,
+        exportText,
+        embedSubtitles
+      }
+    };
+    setQueue((current) => current.map((entry) =>
+      entry.id === item.id ? replaceExportQueueItemRequest(entry, updatedRequest) : entry
+    ));
+    setQueueEditor(null);
+  }
+
+  function retryQueueItem(id: string): void {
+    if (queueRunning) return;
+    setQueue((current) => current.map((item) =>
+      item.id === id ? { ...item, status: "pending", progress: null, error: "" } : item
+    ));
+  }
+
+  function clearCompletedQueueItems(): void {
+    if (queueRunning) return;
+    setQueue((current) => current.filter((item) => item.status !== "completed"));
+  }
+
+  function openSettings(tab: "general" | "azure" | "export" = "general"): void {
+    setSettingsTab(tab);
+    setAzureMessage("");
+    setSettingsOpen(true);
+  }
+
+  async function exportDiagnostics(): Promise<void> {
+    if (!window.sincro) return;
+    setDiagnosticBusy(true);
+    setDiagnosticMessage("");
+    try {
+      const exported = await window.sincro.exportDiagnostics({
+        interfaceLanguage: uiLanguage,
+        theme,
+        view,
+        provider,
+        queue: queueCounts,
+        lastError: error || studioError || queuePersistenceError,
+        azure: {
+          configured: Boolean(azureSettings?.configured),
+          connected: Boolean(azureSettings?.connected),
+          authMode: azureSettings?.authMode ?? null
+        }
+      });
+      setDiagnosticMessage(exported ? diagnosticsCopy.exported : diagnosticsCopy.canceled);
+    } catch (caught) {
+      setDiagnosticMessage(errorMessage(caught));
+    } finally {
+      setDiagnosticBusy(false);
+    }
+  }
+
+  function applyExportPreset(preset: Exclude<ExportPreset, "custom">): void {
+    setExportPreset(preset);
+    setExportSrt(true);
+    setExportText(preset !== "subtitles");
+    setEmbedSubtitles(preset === "all");
+  }
+
+  function changeDeliverable(deliverable: "srt" | "text" | "video", checked: boolean): void {
+    const nextSrt = deliverable === "srt" ? checked : exportSrt;
+    const nextText = deliverable === "text" ? checked : exportText;
+    const nextVideo = deliverable === "video" ? checked : embedSubtitles;
+    const videoAvailable = !inspection || inspection.sourceType === "file";
+    if (!nextSrt && !nextText && !(nextVideo && videoAvailable)) return;
+    if (deliverable === "srt") setExportSrt(checked);
+    if (deliverable === "text") setExportText(checked);
+    if (deliverable === "video") setEmbedSubtitles(checked);
+    setExportPreset("custom");
+  }
+
+  async function saveAndConnectAzure(): Promise<void> {
+    if (!window.sincro) {
+      setAzureMessage(azureCopy.azureNeedsSetup);
+      return;
+    }
+    setAzureBusy(true);
+    setAzureMessage(azureForm.authMode === "api-key" ? azureCopy.testingConnection : azureCopy.connectingAccount);
+    setAzureDeviceCode(null);
+    try {
+      const saved = await window.sincro.saveAzureSettings(azureForm);
+      setAzureSettings(saved);
+      const connection = azureForm.authMode === "api-key"
+        ? await window.sincro.testAzureConnection()
+        : await window.sincro.connectAzureAccount();
+      setAzureSettings(connection.settings);
+      setAzureMessage(connection.message);
+      setAzureForm((current) => ({ ...current, key: "", containerSasUrl: "" }));
+    } catch (caught) {
+      setAzureMessage(errorMessage(caught));
+    } finally {
+      setAzureBusy(false);
+    }
+  }
+
+  async function disconnectAzure(): Promise<void> {
+    if (!window.sincro) return;
+    setAzureBusy(true);
+    try {
+      const cleared = await window.sincro.disconnectAzure();
+      setAzureSettings(cleared);
+      setAzureForm(EMPTY_AZURE_FORM);
+      setProvider("local");
+      setAzureMessage("");
+      setAzureDeviceCode(null);
+    } finally {
+      setAzureBusy(false);
+    }
+  }
+
+  const isBusy = !queueHydrated || view === "running" || view === "inspecting" || queueRunning || queuePreparing || recordingState !== "idle";
+  const azureReady = Boolean(azureSettings?.connected);
+  const estimatedAzureCost = durationSeconds / 3_600 * (azureSettings?.ratePerHourUsd ?? azureForm.ratePerHourUsd);
+  const selectedTrack = inspection?.audioTracks.find((track) => track.audioOrdinal === trackOrdinal) ?? null;
+  const effectiveEmbedSubtitles = embedSubtitles && (!inspection || inspection.sourceType === "file");
+  const hasSelectedDeliverable = exportSrt || exportText || effectiveEmbedSubtitles;
+  const usesSubtitleLayout = exportSrt || effectiveEmbedSubtitles;
+  const outputFormat = outputFormatForDeliverables(exportSrt, exportText);
+  const queueCounts = exportQueueCounts(queue);
+  const runnableQueueCount = queueCounts.pending;
+  const exportPresetMatchesSelection =
+    (exportPreset === "subtitles" && exportSrt && !exportText && !effectiveEmbedSubtitles) ||
+    (exportPreset === "files" && exportSrt && exportText && !effectiveEmbedSubtitles) ||
+    (exportPreset === "all" && exportSrt && exportText && effectiveEmbedSubtitles);
+  const displayedExportPreset = exportPreset === "custom" || !exportPresetMatchesSelection
+    ? "custom"
+    : exportPreset;
+  const queueEditorItem = queueEditor
+    ? queue.find((item) => item.id === queueEditor.itemId) ?? null
+    : null;
+  const queueEditorTrack = queueEditorItem && queueEditor
+    ? queueEditorItem.inspection.audioTracks.find((track) => track.audioOrdinal === queueEditor.request.trackOrdinal)
+      ?? queueEditorItem.inspection.audioTracks[0]
+      ?? null
+    : null;
+  const queueEditorExportSrt = Boolean(queueEditor?.request.exportSettings.exportSrt);
+  const queueEditorExportText = Boolean(queueEditor?.request.exportSettings.exportText);
+  const queueEditorEmbed = Boolean(
+    queueEditor?.request.exportSettings.embedSubtitles
+    && queueEditorItem?.inspection.sourceType === "file"
+  );
+  const queueEditorUsesSubtitleLayout = queueEditorExportSrt || queueEditorEmbed;
+  const queueEditorHasDeliverable = queueEditorExportSrt || queueEditorExportText || queueEditorEmbed;
+  const queueEditorCanSave = Boolean(
+    queueEditorItem
+    && queueEditorTrack
+    && queueEditorHasDeliverable
+    && (queueEditor?.request.provider !== "azure" || azureReady)
+  );
+
+  return <div className="app-shell">
+    <div className="workspace">
+      <aside className="rail">
+        <div className="rail-brand">
+          <div className="brand">
+            <span className="brand-mark"><i /><i /><i /><i /></span>
+            <span>Sincro <b>Studio</b></span>
+          </div>
+        </div>
+        <div className="rail-kicker">{copy.newProject}</div>
+        <nav aria-label={copy.progressAria}>
+          {[
+            ["01", copy.file, inspection ? copy.selected : copy.pending],
+            ["02", copy.preparation, view === "ready" || isBusy || result ? copy.configured : copy.pending],
+            ["03", copy.processing, view === "running" ? copy.inProgress : result ? copy.completed : copy.pending],
+            ["04", copy.result, result ? sourceCopy.outputReadyShort : copy.pending]
+          ].map(([number, label, state], index) => <div className={`rail-step ${inspection && index === 1 ? "active" : ""} ${result && index === 3 ? "active" : ""}`} key={number}>
+            <span className="step-number">{number}</span>
+            <span><strong>{label}</strong><small>{state}</small></span>
+          </div>)}
+        </nav>
+        <div className={`privacy-note ${provider === "azure" ? "cloud" : ""}`}><Icon name={provider === "azure" ? "spark" : "lock"}/><div><strong>{provider === "azure" ? azureCopy.cloudPrivacyTitle : copy.privateByDesign}</strong><p>{provider === "azure" ? azureCopy.cloudPrivacyBody : copy.audioStaysLocal}</p></div></div>
+      </aside>
+
+      <main className="content">
+        <div className="content-toolbar">
+          <div className="topbar-meta">
+            <button className="settings-button" type="button" onClick={() => openSettings("general")} disabled={recordingState !== "idle"}><Icon name="settings"/> {copy.settings}</button>
+          </div>
+        </div>
+        <section className="page-heading">
+          <div><span className="eyebrow">{copy.createSubtitlesEyebrow}</span><h1>{copy.heroTitle}</h1><p>{copy.heroIntro}</p></div>
+          {inspection && <button className="text-button" onClick={changeSource} disabled={isBusy}>{sourceCopy.changeSource}</button>}
+        </section>
+
+        {queuePersistenceError && <section className="error-card"><Icon name="warning"/><div><strong>{copy.stepFailed}</strong><p>{queuePersistenceError}</p></div></section>}
+
+        {queue.length > 0 && <section className="queue-card" aria-label={queueCopy.title}>
+          <header>
+            <div className="queue-heading"><span className="queue-icon"><Icon name="upload"/></span><div><h2>{queueCopy.title}</h2><p>{queue.length} {queue.length === 1 ? queueCopy.file : queueCopy.files} · {queueCopy.pending}: {queueCounts.pending} · {queueCopy.completed}: {queueCounts.completed}{queueCounts.failed > 0 ? ` · ${queueCopy.failed}: ${queueCounts.failed}` : ""}</p></div></div>
+            <div className="queue-toolbar">
+              <button className="secondary-button" type="button" onClick={() => { void chooseQueueMedia(); }} disabled={isBusy}><Icon name="folder"/> {queueCopy.addFiles}</button>
+              {queueCounts.completed > 0 && <button className="secondary-button" type="button" onClick={clearCompletedQueueItems} disabled={queueRunning}>{queueCopy.clearCompleted}</button>}
+              {queueRunning
+                ? <button className="secondary-button danger" type="button" onClick={() => { void stopQueue(); }}>{queueCopy.stopQueue}</button>
+                : <button className="primary-button" type="button" onClick={() => { void runQueue(); }} disabled={!desktopAvailable || runnableQueueCount === 0}><Icon name="spark"/> {queueCounts.completed > 0 || queueCounts.failed > 0 ? queueCopy.resumeQueue : queueCopy.startQueue}</button>}
+            </div>
+          </header>
+          <div className="queue-list">
+            {queue.map((item) => <article className={`queue-item ${item.status}`} key={item.id}>
+              <span className="queue-state"><Icon name={item.status === "completed" ? "check" : item.status === "failed" ? "warning" : item.status === "running" ? "spark" : "clock"}/></span>
+              <div className="queue-file">
+                <strong>{fileStem(item.inspection.filename)}</strong>
+                <small>{item.request.provider === "azure" ? "Azure Speech" : copy.thisComputer} · {item.request.locale} · {copy.track} {item.request.trackOrdinal + 1}{item.request.channelIndex !== null ? ` / ${audioChannelCopy.channel} ${item.request.channelIndex + 1}` : ""} · {formatDuration(item.inspection.durationMs)} · {item.request.exportSettings.exportSrt ? "SRT" : ""}{item.request.exportSettings.exportSrt && item.request.exportSettings.exportText ? " + " : ""}{item.request.exportSettings.exportText ? "TXT" : ""}{item.request.exportSettings.embedSubtitles ? " + Video" : ""}{item.request.translationTarget ? ` → ${item.request.translationTarget.toUpperCase()}` : ""}</small>
+                {item.status === "running" && <div className="queue-progress"><i style={{ width: `${(item.progress?.fraction ?? 0) * 100}%` }}/></div>}
+                {item.error && <p title={item.error}>{item.error}</p>}
+              </div>
+              <span className="queue-status">{item.status === "pending" ? queueCopy.pending : item.status === "running" ? `${queueCopy.running} ${Math.round((item.progress?.fraction ?? 0) * 100)}%` : item.status === "completed" ? queueCopy.completed : queueCopy.failed}</span>
+              <div className="queue-item-actions">
+                {item.status === "completed" && item.result && <button type="button" onClick={() => window.sincro?.openOutput(item.result!.outputDirectory)} title={queueCopy.openFolder}><Icon name="folder"/></button>}
+                {item.status === "completed" && item.result && <button type="button" onClick={() => { void openSubtitleStudio({ inspection: item.inspection, request: item.request, result: item.result! }); }} disabled={isBusy} title={studioCopy.review}><Icon name="edit"/></button>}
+                {item.status === "failed" && <button type="button" onClick={() => retryQueueItem(item.id)} disabled={queueRunning} title={queueCopy.retry}><Icon name="spark"/></button>}
+                {item.status !== "running" && <button type="button" onClick={() => openQueueItemEditor(item)} disabled={isBusy} title={queueCopy.edit}><Icon name="edit"/></button>}
+                {item.status !== "running" && <button type="button" onClick={() => removeQueueItem(item.id)} disabled={queueRunning} title={queueCopy.remove}><Icon name="x"/></button>}
+              </div>
+            </article>)}
+          </div>
+        </section>}
+
+        {!inspection && <section
+          className={`drop-card ${view === "inspecting" ? "loading" : ""} ${dragActive ? "drag-active" : ""}`}
+          onDragEnter={handleDragEnter}
+          onDragOver={(event) => { event.preventDefault(); if (!isBusy) event.dataTransfer.dropEffect = "copy"; }}
+          onDragLeave={handleDragLeave}
+          onDrop={(event) => { void handleFileDrop(event); }}
+        >
+          <div className="source-tabs" role="tablist">
+            <button type="button" role="tab" aria-selected={sourceMode === "file"} className={sourceMode === "file" ? "active" : ""} onClick={() => setSourceMode("file")} disabled={view === "inspecting" || recordingState !== "idle"}><Icon name="file"/> {sourceCopy.localFile}</button>
+            <button type="button" role="tab" aria-selected={sourceMode === "url"} className={sourceMode === "url" ? "active" : ""} onClick={() => setSourceMode("url")} disabled={view === "inspecting" || recordingState !== "idle"}><Icon name="link"/> {sourceCopy.videoLink}</button>
+            <button type="button" role="tab" aria-selected={sourceMode === "recording"} className={sourceMode === "recording" ? "active" : ""} onClick={() => setSourceMode("recording")} disabled={view === "inspecting" || recordingState !== "idle"}><Icon name="microphone"/> {recordingCopy.recordAudio}</button>
+          </div>
+          {sourceMode === "file" ? <>
+            <div className="upload-icon"><Icon name="upload" /></div>
+            <h2>{view === "inspecting" ? copy.analyzingFile : copy.chooseMedia}</h2>
+            <p>{copy.supportedFormats}</p>
+            <button className="primary-button" onClick={chooseMedia} disabled={view === "inspecting"}><Icon name="folder" /> {copy.chooseFile}</button>
+            <small>{copy.noRecompress}</small>
+          </> : sourceMode === "url" ? <form className="url-source-form" onSubmit={(event) => { event.preventDefault(); void inspectRemoteUrl(); }}>
+            <div className="upload-icon"><Icon name="link" /></div>
+            <h2>{view === "inspecting" ? sourceCopy.downloadPreparing : sourceCopy.pasteVideoLink}</h2>
+            {view === "inspecting" ? <>
+              <p>{remoteProgress?.detail ?? sourceCopy.downloadPreparing}</p>
+              <div className="remote-progress"><i style={{ width: `${(remoteProgress?.fraction ?? 0.08) * 100}%` }}/></div>
+            </> : <>
+              <div className="url-input"><Icon name="link"/><input type="url" required value={remoteUrl} onChange={(event) => setRemoteUrl(event.target.value)} placeholder={sourceCopy.linkPlaceholder} aria-label={sourceCopy.pasteVideoLink}/></div>
+              <button className="primary-button" type="submit"><Icon name="spark"/> {sourceCopy.analyzeLink}</button>
+            </>}
+            <small>{sourceCopy.linkHelp}</small>
+          </form> : <div className={`recording-source ${recordingState}`}>
+            <div className="recording-icon"><Icon name="microphone"/><i /></div>
+            <h2>{recordingState === "recording" || recordingState === "stopping" ? recordingCopy.recording : recordingCopy.title}</h2>
+            <strong className="recording-timer" aria-live="polite">{formatRecordingElapsed(recordingElapsedMs)}</strong>
+            <p>{recordingState === "stopping" || recordingState === "starting" ? recordingCopy.preparing : recordingCopy.idleHint}</p>
+            {recordingState === "recording"
+              ? <button className="recording-stop-button" type="button" onClick={() => { void stopAudioRecording(); }}><Icon name="stop"/> {recordingCopy.stop}</button>
+              : recordingState === "idle"
+                ? <button className="primary-button recording-start-button" type="button" onClick={() => { void startAudioRecording(); }} disabled={!desktopAvailable}><Icon name="microphone"/> {recordingCopy.start}</button>
+                : <button className="primary-button recording-start-button" type="button" disabled><Icon name="clock"/> {recordingCopy.preparing}</button>}
+            {!desktopAvailable && <small>{recordingCopy.desktopOnly}</small>}
+          </div>}
+        </section>}
+
+        {inspection && <div className="configuration-grid">
+          <section className="panel file-panel">
+            <div className="section-label"><span>01</span> {inspection.sourceType === "url" ? sourceCopy.selectedLink : inspection.sourceType === "recording" ? recordingCopy.selectedRecording : copy.selectedFile}</div>
+            <div className="file-summary">
+              <div className="file-icon"><Icon name={inspection.sourceType === "url" ? "link" : inspection.sourceType === "recording" ? "microphone" : "file"} /></div>
+              <div className="file-copy"><h2>{fileStem(inspection.filename)}</h2><p>{inspection.filename.split(".").at(-1)?.toUpperCase()} · {formatDuration(inspection.durationMs)} · {formatBytes(inspection.sizeBytes)}</p>{inspection.sourceUrl && <small>{new URL(inspection.sourceUrl).hostname}</small>}</div>
+              <span className="ready-check"><Icon name="check" /></span>
+            </div>
+            <label className="field-label" htmlFor="track">{copy.audioTrack}</label>
+            <div className="select-wrap"><Icon name="audio"/><select id="track" value={trackOrdinal} onChange={(event) => { setTrackOrdinal(Number(event.target.value)); setChannelIndex(null); }} disabled={isBusy}>
+              {inspection.audioTracks.map((track) => <option value={track.audioOrdinal} key={track.audioOrdinal}>{copy.track} {track.audioOrdinal + 1} · {track.title || (track.language !== "und" ? track.language : "") || copy.unlabeled} · {track.codec.toUpperCase()} {track.channels ? `· ${track.channels} ${copy.channels}` : ""}</option>)}
+            </select><Icon name="chevron"/></div>
+            {selectedTrack && (selectedTrack.channels ?? 0) > 1 && <div className="channel-field">
+              <label className="field-label" htmlFor="channel">{audioChannelCopy.audioChannel}</label>
+              <div className="select-wrap"><Icon name="audio"/><select id="channel" value={channelIndex === null ? "mix" : String(channelIndex)} onChange={(event) => setChannelIndex(event.target.value === "mix" ? null : Number(event.target.value))} disabled={isBusy}>
+                <option value="mix">{audioChannelCopy.mixAllChannels}</option>
+                {Array.from({ length: selectedTrack.channels ?? 0 }, (_, index) => <option value={index} key={index}>{audioChannelCopy.channel} {index + 1} · {channelPositionLabel(index, selectedTrack.channels ?? 0, selectedTrack.channelLayout)}</option>)}
+              </select><Icon name="chevron"/></div>
+            </div>}
+          </section>
+
+          <section className="panel engine-panel">
+            <div className="section-label"><span>02</span> {copy.transcriptionEngine}</div>
+            <div className="engine-options">
+              <button className={`engine-card ${provider === "local" ? "selected" : ""}`} type="button" onClick={() => setProvider("local")} disabled={isBusy}><span className="engine-radio">{provider === "local" && <i />}</span><span className="engine-icon local"><Icon name="gpu"/></span><span><strong>{copy.thisComputer}</strong><small>{copy.privateNoCost}</small></span><span className="recommended">{provider === "local" ? copy.active : "Local"}</span><small className="engine-models">{transcriptionModelLabel("local")}</small></button>
+              <button className={`engine-card ${provider === "azure" ? "selected" : ""} ${azureReady ? "" : "needs-setup"}`} type="button" onClick={() => azureReady ? setProvider("azure") : openSettings("azure")} disabled={isBusy}><span className="engine-radio">{provider === "azure" && <i />}</span><span className="engine-icon azure"><Icon name="spark"/></span><span><strong>Azure Speech</strong><small>{azureReady ? azureCopy.audioUploadedTemporarily : azureCopy.azureNeedsSetup}</small></span><span className={azureReady ? "recommended" : "soon"}>{azureReady ? azureCopy.azureReady : azureCopy.configureAzure}</span><small className="engine-models">{transcriptionModelLabel("azure")}</small></button>
+            </div>
+          </section>
+
+          <section className="panel settings-panel">
+            <div className="section-label"><span>03</span> {sourceCopy.subtitleSettings}</div>
+            <div className={`settings-layout ${usesSubtitleLayout ? "" : "text-only"}`}>
+              <div className="settings-controls">
+                <div className="settings-row single">
+                  <div className="language-summary"><span>{copy.audioLanguage}</span><button type="button" onClick={() => openSettings("general")} disabled={isBusy}><strong>{LANGUAGE_OPTIONS.find((option) => option.value === locale)?.label}</strong><small>{copy.changeInSettings}</small><Icon name="chevron"/></button></div>
+                </div>
+                <div className="settings-row single translation-row">
+                  <label><span>{translationCopy.translateSubtitles}</span><select value={translationTarget ?? "none"} onChange={(event) => setTranslationTarget(event.target.value === "none" ? null : event.target.value as TranslationLanguage)} disabled={isBusy}>
+                    <option value="none">{translationCopy.noTranslation}</option>
+                    {translationLanguageOptions.map((language) => <option value={language.code} key={language.code}>{language.label}</option>)}
+                  </select></label>
+                </div>
+                <p className="character-help">{translationCopy.translationHint}{translationTarget ? ` ${translationCopy.profiles[translationProfile].label}.` : ""}</p>
+                {usesSubtitleLayout && <><div className="character-control">
+                  <div className="control-heading"><label htmlFor="characters">{copy.charactersPerLine}</label><input aria-label={copy.exactCharactersAria} type="number" min="1" max="80" value={charactersPerLine} onChange={(event) => setCharactersPerLine(Math.max(1, Math.min(80, Number(event.target.value) || 1)))} disabled={isBusy}/></div>
+                  <input id="characters" type="range" min="1" max="80" value={charactersPerLine} onChange={(event) => setCharactersPerLine(Number(event.target.value))} disabled={isBusy}/>
+                  <div className="presets">{[1, 20, 32, 37, 42, 48, 60, 80].map((value) => <button type="button" className={charactersPerLine === value ? "active" : ""} onClick={() => setCharactersPerLine(value)} disabled={isBusy} key={value}>{value}</button>)}</div>
+                </div>
+                <div className="line-control"><span>{copy.maxLinesPerCue}</span><div>{[1, 2, 3, 4].map((value) => <button type="button" className={maxLines === value ? "active" : ""} onClick={() => setMaxLines(value)} disabled={isBusy} key={value}>{value} {value === 1 ? copy.line : copy.lines}</button>)}</div></div>
+                <p className="character-help">{copy.longWordHelp}</p></>}
+                {!usesSubtitleLayout && <div className="text-output-note"><Icon name="file"/><span><strong>{sourceCopy.textOption}</strong><small>{sourceCopy.textHelp}</small></span></div>}
+              </div>
+              {usesSubtitleLayout ? <figure className="subtitle-preview" aria-live="polite">
+                <figcaption><span>{copy.realPreview}</span><strong>{copy.cue} 1 / {subtitlePreview.cueCount}</strong></figcaption>
+                <label className="preview-editor"><span>{azureCopy.previewTextLabel}</span><textarea value={previewText} onChange={(event) => { setPreviewText(event.target.value); setPreviewTextEdited(true); }} disabled={isBusy} /><button type="button" onClick={() => { setPreviewText(copy.previewText); setPreviewTextEdited(false); }} disabled={isBusy}>{azureCopy.restoreExample}</button></label>
+                <div className="preview-screen">
+                  <div className="preview-safe-area" aria-hidden="true" />
+                  <div className="preview-caption">{subtitlePreview.lines.map((line, index) => <p key={`${index}-${line}`}>{line}</p>)}</div>
+                </div>
+                <p className="preview-explanation">{azureCopy.previewExplanation}</p>
+                <small>{subtitlePreview.visibleText.length} {copy.charactersInCue} · {charactersPerLine} {copy.perLine} · {copy.upTo} {maxLines} {maxLines === 1 ? copy.line : copy.lines}</small>
+              </figure> : <figure className="plain-text-preview" aria-live="polite">
+                <figcaption>{sourceCopy.textPreviewTitle}</figcaption>
+                <textarea value={previewText} onChange={(event) => { setPreviewText(event.target.value); setPreviewTextEdited(true); }} disabled={isBusy}/>
+                <p>{sourceCopy.textPreviewExplanation}</p>
+              </figure>}
+            </div>
+          </section>
+
+          {view !== "running" && !result && <section className="action-card">
+            <div><Icon name={provider === "azure" ? "spark" : "lock"}/><span><strong>{provider === "azure" ? "Azure Speech" : copy.localRoute}</strong><small>{provider === "azure" ? azureCopy.audioUploadedTemporarily : "Silero VAD → Cohere → Qwen"}</small></span></div>
+            <div className="estimate"><span><Icon name="clock"/> {formatDuration(durationSeconds * 1_000)} · {Math.ceil(durationSeconds / 600)} × 10 min</span><span>${provider === "azure" ? estimatedAzureCost.toFixed(4) : "0.00"}</span></div>
+            <div className="action-buttons"><button className="secondary-button" type="button" onClick={enqueueCurrent} disabled={isBusy || !hasSelectedDeliverable}><Icon name="upload"/> {queueCopy.addCurrent}</button><button className="primary-button wide" onClick={runJob} disabled={!desktopAvailable || isBusy || !hasSelectedDeliverable}><Icon name="spark"/> {!usesSubtitleLayout && exportText ? sourceCopy.createTextButton : exportSrt && exportText ? sourceCopy.createBothButton : copy.createSubtitlesButton}</button></div>
+            {!desktopAvailable && <small className="preview-hint">{copy.webPreviewHint}</small>}
+          </section>}
+        </div>}
+
+        {view === "running" && progress && <section className="process-card">
+          <div className="process-head"><div><span className="pulse"/><div><h2>{activeQueueItem ? fileStem(activeQueueItem.inspection.filename) : processingProvider === "azure" ? copy.cloudProcessing : copy.processingLocally}</h2><p>{progress.detail}</p></div></div><strong>{Math.round(progress.fraction * 100)}%</strong></div>
+          <div className="progress-track"><i style={{ width: `${progress.fraction * 100}%` }}/></div>
+          <div className="stage-line" style={{ gridTemplateColumns: `repeat(${displayStageIds.length}, 1fr)` }}>{displayStageIds.map((stage, index) => <div className={`${index < activeStage ? "done" : ""} ${index === activeStage ? "current" : ""}`} key={stage}><span>{index < activeStage ? <Icon name="check"/> : index + 1}</span><small>{stageLabel(uiLanguage, stage)}</small></div>)}</div>
+          <div className="process-foot"><span><Icon name="clock"/> {formatDuration(progress.elapsedMs)} {copy.elapsed}</span><button className="secondary-button" onClick={() => { void (queueRunning ? stopQueue() : cancelJob()); }}>{queueRunning ? queueCopy.stopQueue : copy.cancel}</button></div>
+        </section>}
+
+        {result && <section className="result-card">
+          <div className="result-hero"><span className="success-mark"><Icon name="check"/></span><div><span className="eyebrow">{copy.processCompleted}</span><h2>{result.embeddedVideoPath && !result.srtPath && !result.textPath ? exportCopy.embeddedReady : result.textPath && !result.srtPath ? sourceCopy.textReadySentence : result.textPath && result.srtPath ? sourceCopy.bothReadySentence : copy.srtReadySentence}</h2><p>{inspection?.filename}</p></div><div className="result-actions">{inspection && completedRequest && <button className="secondary-button" onClick={() => { void openSubtitleStudio({ inspection, request: completedRequest, result }); }}><Icon name="edit"/> {studioCopy.review}</button>}<button className="primary-button" onClick={() => window.sincro?.openOutput(result.outputDirectory)}><Icon name="folder"/> {copy.openFolder}</button></div></div>
+          <div className="metrics">
+            <div><span>{copy.totalTime}</span><strong>{formatDuration(result.elapsedMs)}</strong></div>
+            <div><span>{copy.subtitles}</span><strong>{result.srtPath || result.embeddedVideoPath ? result.cueCount : "—"}</strong></div>
+            <div><span>{copy.words}</span><strong>{result.wordCount.toLocaleString(numberLocale(uiLanguage))}</strong></div>
+            <div><span>{copy.peakVram}</span><strong>{result.peakVramMiB === null ? "—" : `${Math.round(result.peakVramMiB)} MiB`}</strong></div>
+            <div><span>{copy.outsideSpeech}</span><strong>{result.wordsOutsideSpeech ?? "—"}</strong></div>
+            <div><span>{copy.cost}</span><strong>${result.estimatedCostUsd.toFixed(4)}</strong></div>
+          </div>
+          {result.translationTarget && <div className="translation-result-note"><Icon name="check"/><span><strong>{translationCopy.translatedOutput} · {translationLanguageOptions.find((language) => language.code === result.translationTarget)?.label ?? result.translationTarget.toUpperCase()}</strong><small>{translationCopy.originalPreserved} · {result.translationModel?.split("/").pop() ?? translationCopy.translationTime} · {formatDuration(result.translationElapsedMs)}{result.translationFallbackReason ? ` · ${translationCopy.fallbackUsed}: ${result.translationFallbackReason}` : ""}</small></span></div>}
+          {result.embeddedVideoPath && <div className="translation-result-note"><Icon name="check"/><span><strong>{exportCopy.embeddedReady}</strong><small>{exportCopy.embeddedReadyHint}</small></span></div>}
+          {result.warningCount > 0 && <div className="warning-note"><Icon name="warning"/><span><strong>{result.warningCount} {copy.reviewPoints}</strong><small>{copy.reviewHint}</small></span></div>}
+        </section>}
+
+        {error && <section className="error-card"><Icon name="warning"/><div><strong>{copy.stepFailed}</strong><p>{error}</p></div><button className="secondary-button" onClick={() => setView(inspection ? "ready" : "empty")}>{copy.back}</button></section>}
+      </main>
+    </div>
+    {studioTarget && studioLoading && <div className="studio-shell studio-loading" role="dialog" aria-modal="true"><span className="pulse"/><strong>{studioCopy.loading}</strong></div>}
+    {studioTarget && !studioLoading && studioError && <div className="studio-shell studio-loading studio-load-error" role="dialog" aria-modal="true"><Icon name="warning"/><strong>{copy.stepFailed}</strong><p>{studioError}</p><button className="primary-button" type="button" onClick={closeSubtitleStudio}>{studioCopy.close}</button></div>}
+    {studioTarget && studioDocument && <SubtitleStudio
+      document={studioDocument}
+      filename={studioTarget.inspection.filename}
+      language={uiLanguage}
+      onClose={closeSubtitleStudio}
+      onRecompose={recomposeStudio}
+      onSave={saveStudio}
+      onOpenFolder={() => { void window.sincro?.openOutput(studioTarget.result.outputDirectory); }}
+    />}
+    {recordingOutputOpen && <div className="modal-backdrop recording-output-backdrop">
+      <section className="recording-output-modal" role="dialog" aria-modal="true" aria-labelledby="recording-output-title">
+        <header>
+          <span className="recording-output-icon"><Icon name="microphone"/></span>
+          <div><span className="eyebrow">{recordingCopy.selectedRecording}</span><h2 id="recording-output-title">{recordingCopy.chooseOutputTitle}</h2><p>{recordingCopy.chooseOutputHint}</p></div>
+        </header>
+        <fieldset className="recording-output-options">
+          <label className={recordingSrt ? "active" : ""}>
+            <input type="checkbox" checked={recordingSrt} onChange={(event) => toggleRecordingOutput("srt", event.target.checked)}/>
+            <span className="export-checkbox">{recordingSrt && <Icon name="check"/>}</span>
+            <span><strong>{recordingCopy.timedSrt}</strong><small>{recordingCopy.timedSrtHint}</small></span>
+          </label>
+          <label className={recordingText ? "active" : ""}>
+            <input type="checkbox" checked={recordingText} onChange={(event) => toggleRecordingOutput("text", event.target.checked)}/>
+            <span className="export-checkbox">{recordingText && <Icon name="check"/>}</span>
+            <span><strong>{recordingCopy.plainText}</strong><small>{recordingCopy.plainTextHint}</small></span>
+          </label>
+        </fieldset>
+        <footer><span>{recordingSrt && recordingText ? "SRT + TXT" : recordingSrt ? "SRT" : "TXT"}</span><button className="primary-button" type="button" onClick={confirmRecordingOutputs}><Icon name="chevron"/> {recordingCopy.continue}</button></footer>
+      </section>
+    </div>}
+    {queueEditor && queueEditorItem && <div className="modal-backdrop queue-editor-backdrop" role="presentation" onMouseDown={() => setQueueEditor(null)}>
+      <section className="queue-editor-modal" role="dialog" aria-modal="true" aria-labelledby="queue-editor-title" onMouseDown={(event) => event.stopPropagation()}>
+        <header>
+          <div className="queue-editor-heading">
+            <span className="queue-editor-file-icon"><Icon name={queueEditorItem.inspection.sourceType === "recording" ? "microphone" : queueEditorItem.inspection.sourceType === "url" ? "link" : "file"}/></span>
+            <div><span className="eyebrow">{queueCopy.editTitle}</span><h2 id="queue-editor-title">{fileStem(queueEditorItem.inspection.filename)}</h2><p>{queueCopy.editHint}</p></div>
+          </div>
+          <button type="button" aria-label={copy.cancel} onClick={() => setQueueEditor(null)}><Icon name="x"/></button>
+        </header>
+        <div className="queue-editor-scroll">
+          <fieldset className="queue-editor-section">
+            <legend>{copy.transcriptionEngine}</legend>
+            <div className="queue-editor-engines">
+              <button type="button" className={queueEditor.request.provider === "local" ? "active" : ""} onClick={() => updateQueueEditorRequest({ provider: "local" })}><span className="engine-icon local"><Icon name="gpu"/></span><span><strong>{copy.thisComputer}</strong><small>{copy.privateNoCost}</small></span></button>
+              <button type="button" className={queueEditor.request.provider === "azure" ? "active" : ""} onClick={() => updateQueueEditorRequest({ provider: "azure" })} disabled={!azureReady}><span className="engine-icon azure"><Icon name="spark"/></span><span><strong>Azure Speech</strong><small>{azureReady ? azureCopy.azureReady : azureCopy.azureNeedsSetup}</small></span></button>
+            </div>
+          </fieldset>
+
+          <div className="queue-editor-fields">
+            <label><span>{copy.audioLanguage}</span><select value={queueEditor.request.locale} onChange={(event) => updateQueueEditorRequest({ locale: event.target.value as StartLocalJobRequest["locale"] })}>{LANGUAGE_OPTIONS.map((option) => <option value={option.value} key={option.value}>{option.label} · {option.value}</option>)}</select></label>
+            <label><span>{copy.audioTrack}</span><select value={queueEditorTrack?.audioOrdinal ?? 0} onChange={(event) => updateQueueEditorRequest({ trackOrdinal: Number(event.target.value), channelIndex: null })}>{queueEditorItem.inspection.audioTracks.map((track) => <option value={track.audioOrdinal} key={track.audioOrdinal}>{copy.track} {track.audioOrdinal + 1} · {track.title || copy.unlabeled} · {track.codec.toUpperCase()}</option>)}</select></label>
+            {queueEditorTrack && (queueEditorTrack.channels ?? 0) > 1 && <label><span>{audioChannelCopy.audioChannel}</span><select value={queueEditor.request.channelIndex === null ? "mix" : String(queueEditor.request.channelIndex)} onChange={(event) => updateQueueEditorRequest({ channelIndex: event.target.value === "mix" ? null : Number(event.target.value) })}><option value="mix">{audioChannelCopy.mixAllChannels}</option>{Array.from({ length: queueEditorTrack.channels ?? 0 }, (_, index) => <option value={index} key={index}>{audioChannelCopy.channel} {index + 1} · {channelPositionLabel(index, queueEditorTrack.channels ?? 0, queueEditorTrack.channelLayout)}</option>)}</select></label>}
+            <label><span>{translationCopy.translateSubtitles}</span><select value={queueEditor.request.translationTarget ?? "none"} onChange={(event) => updateQueueEditorRequest({ translationTarget: event.target.value === "none" ? null : event.target.value as TranslationLanguage })}><option value="none">{translationCopy.noTranslation}</option>{translationLanguageOptions.map((language) => <option value={language.code} key={language.code}>{language.label}</option>)}</select></label>
+            {queueEditor.request.translationTarget && <label><span>{translationCopy.translationEngine}</span><select value={queueEditor.request.translationProfile ?? "auto"} onChange={(event) => updateQueueEditorRequest({ translationProfile: event.target.value as LocalTranslationProfile })}>{LOCAL_TRANSLATION_PROFILES.map((profile) => <option value={profile} key={profile}>{translationCopy.profiles[profile].label}</option>)}</select></label>}
+          </div>
+
+          <fieldset className="queue-editor-section">
+            <legend>{exportCopy.deliverables}</legend>
+            <div className="queue-editor-deliverables">
+              <label className={queueEditorExportSrt ? "active" : ""}><input type="checkbox" checked={queueEditorExportSrt} onChange={(event) => changeQueueEditorDeliverable("srt", event.target.checked)}/><span className="export-checkbox">{queueEditorExportSrt && <Icon name="check"/>}</span><span><strong>{sourceCopy.srtOption}</strong><small>{sourceCopy.srtHelp}</small></span></label>
+              <label className={queueEditorExportText ? "active" : ""}><input type="checkbox" checked={queueEditorExportText} onChange={(event) => changeQueueEditorDeliverable("text", event.target.checked)}/><span className="export-checkbox">{queueEditorExportText && <Icon name="check"/>}</span><span><strong>{sourceCopy.textOption}</strong><small>{sourceCopy.textHelp}</small></span></label>
+              <label className={`${queueEditorEmbed ? "active" : ""} ${queueEditorItem.inspection.sourceType !== "file" ? "disabled" : ""}`}><input type="checkbox" checked={queueEditorEmbed} disabled={queueEditorItem.inspection.sourceType !== "file"} onChange={(event) => changeQueueEditorDeliverable("video", event.target.checked)}/><span className="export-checkbox">{queueEditorEmbed && <Icon name="check"/>}</span><span><strong>{exportCopy.embedSubtitles}</strong><small>{exportCopy.embedHint}</small></span></label>
+            </div>
+          </fieldset>
+
+          {queueEditorUsesSubtitleLayout && <fieldset className="queue-editor-section queue-editor-layout">
+            <legend>{sourceCopy.subtitleSettings}</legend>
+            <label><span>{copy.charactersPerLine}</span><div><input type="range" min="1" max="80" value={queueEditor.request.charactersPerLine} onChange={(event) => updateQueueEditorRequest({ charactersPerLine: Number(event.target.value) })}/><input className="queue-editor-number" type="number" min="1" max="80" value={queueEditor.request.charactersPerLine} onChange={(event) => updateQueueEditorRequest({ charactersPerLine: Math.max(1, Math.min(80, Number(event.target.value) || 1)) })}/></div></label>
+            <div className="queue-editor-lines"><span>{copy.maxLinesPerCue}</span><div>{[1, 2, 3, 4].map((value) => <button type="button" className={queueEditor.request.maxLines === value ? "active" : ""} onClick={() => updateQueueEditorRequest({ maxLines: value })} key={value}>{value}</button>)}</div></div>
+          </fieldset>}
+
+          <fieldset className="queue-editor-section">
+            <legend>{exportCopy.destination}</legend>
+            <div className="queue-editor-destination">
+              <button type="button" className={queueEditor.request.exportSettings.destination === "sincro-folder" ? "active" : ""} onClick={() => updateQueueEditorExport({ destination: "sincro-folder" })}><Icon name="folder"/><span><strong>{exportCopy.sincroFolder}</strong><small>{exportCopy.sincroFolderHint}</small></span></button>
+              <button type="button" className={queueEditor.request.exportSettings.destination === "source-folder" ? "active" : ""} onClick={() => updateQueueEditorExport({ destination: "source-folder" })} disabled={queueEditorItem.inspection.sourceType !== "file"}><Icon name="file"/><span><strong>{exportCopy.sourceFolder}</strong><small>{exportCopy.sourceFolderHint}</small></span></button>
+            </div>
+          </fieldset>
+        </div>
+        <footer><button className="secondary-button" type="button" onClick={() => setQueueEditor(null)}>{copy.cancel}</button><button className="primary-button" type="button" onClick={saveQueueItemEditor} disabled={!queueEditorCanSave}><Icon name="check"/> {queueCopy.saveChanges}</button></footer>
+      </section>
+    </div>}
+    {settingsOpen && <div className="modal-backdrop" role="presentation" onMouseDown={() => setSettingsOpen(false)}>
+      <section className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" onMouseDown={(event) => event.stopPropagation()}>
+        <header><div><span className="eyebrow">{copy.preferences}</span><h2 id="settings-title">{copy.settings}</h2></div><button type="button" aria-label={copy.closeSettings} onClick={() => setSettingsOpen(false)}><Icon name="x"/></button></header>
+        <div className="settings-tabs" role="tablist"><button className={settingsTab === "general" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "general"} onClick={() => setSettingsTab("general")}>{azureCopy.generalTab}</button><button className={settingsTab === "export" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "export"} onClick={() => setSettingsTab("export")}>{exportCopy.exportTab}</button><button className={settingsTab === "azure" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "azure"} onClick={() => setSettingsTab("azure")}>Azure Speech <i className={azureReady ? "connected" : ""}/></button></div>
+        <div className="settings-modal-scroll">
+          {settingsTab === "general" && <>
+            <label className="settings-field" htmlFor="interface-language"><span>{LANGUAGE_FIELD_LABEL[uiLanguage]}</span><select id="interface-language" value={uiLanguage} onChange={(event) => setUiLanguage(event.target.value as UiLanguage)}>{UI_LANGUAGE_OPTIONS.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select><small>{copy.interfaceLanguageHint}</small></label>
+            <fieldset className="theme-setting">
+              <legend>{themeCopy.appearance}</legend>
+              <div>
+                <button type="button" className={theme === "light" ? "active" : ""} aria-pressed={theme === "light"} onClick={() => setTheme("light")}><Icon name="sun"/><span><strong>{themeCopy.light}</strong><small>{themeCopy.appearanceHint}</small></span></button>
+                <button type="button" className={theme === "dark" ? "active" : ""} aria-pressed={theme === "dark"} onClick={() => setTheme("dark")}><Icon name="moon"/><span><strong>{themeCopy.dark}</strong><small>{themeCopy.appearanceHint}</small></span></button>
+              </div>
+            </fieldset>
+            <label className="settings-field" htmlFor="transcription-language"><span>{copy.audioLanguage}</span><select id="transcription-language" value={locale} onChange={(event) => setLocale(event.target.value as StartLocalJobRequest["locale"])} disabled={isBusy}>{LANGUAGE_OPTIONS.map((option) => <option value={option.value} key={option.value}>{option.label} · {option.value}</option>)}</select><small>{copy.audioLanguageHint}</small></label>
+            <label className="settings-field" htmlFor="translation-profile"><span>{translationCopy.translationEngine}</span><select id="translation-profile" value={translationProfile} onChange={(event) => setTranslationProfile(event.target.value as LocalTranslationProfile)} disabled={isBusy}>{LOCAL_TRANSLATION_PROFILES.map((profile) => <option value={profile} key={profile}>{translationCopy.profiles[profile].label}</option>)}</select><small>{translationCopy.profiles[translationProfile].hint}</small></label>
+            <div className="settings-info"><Icon name="lock"/><span><strong>{copy.localProcessing}</strong><small>{copy.localPreferenceHint}</small></span></div>
+            <div className="diagnostics-setting">
+              <span className="diagnostics-icon"><Icon name="file"/></span>
+              <span><strong>{diagnosticsCopy.title}</strong><small>{diagnosticsCopy.description}</small>{diagnosticMessage && <em>{diagnosticMessage}</em>}</span>
+              <button className="secondary-button" type="button" onClick={() => { void exportDiagnostics(); }} disabled={diagnosticBusy || !desktopAvailable}>{diagnosticBusy ? diagnosticsCopy.exporting : diagnosticsCopy.exportButton}</button>
+            </div>
+          </>}
+          {settingsTab === "export" && <div className="export-settings">
+            <div className="export-settings-intro"><span className="engine-icon local"><Icon name="folder"/></span><div><strong>{exportCopy.title}</strong><p>{exportCopy.description}</p></div></div>
+            <fieldset className={`export-presets ${displayedExportPreset === "custom" ? "custom" : ""}`}>
+              <legend><span>{exportCopy.generalSelections}</span>{displayedExportPreset === "custom" && <em>{exportCopy.custom}</em>}</legend>
+              <div>
+                <button type="button" className={displayedExportPreset === "subtitles" ? "active" : ""} onClick={() => applyExportPreset("subtitles")}><strong>{sourceCopy.srtOption}</strong><small>{sourceCopy.srtHelp}</small></button>
+                <button type="button" className={displayedExportPreset === "files" ? "active" : ""} onClick={() => applyExportPreset("files")}><strong>{sourceCopy.bothOption}</strong><small>{sourceCopy.bothHelp}</small></button>
+                <button type="button" className={displayedExportPreset === "all" ? "active" : ""} onClick={() => applyExportPreset("all")} disabled={Boolean(inspection && inspection.sourceType !== "file")}><strong>{exportCopy.allDeliverables}</strong><small>{exportCopy.allDeliverablesHint}</small></button>
+              </div>
+            </fieldset>
+            <fieldset className="export-deliverables">
+              <legend>{exportCopy.deliverables}</legend>
+              <label className={exportSrt ? "active" : ""}>
+                <input type="checkbox" checked={exportSrt} onChange={(event) => changeDeliverable("srt", event.target.checked)}/>
+                <span className="export-checkbox">{exportSrt && <Icon name="check"/>}</span>
+                <span><strong>{sourceCopy.srtOption}</strong><small>{sourceCopy.srtHelp}</small></span>
+              </label>
+              <label className={exportText ? "active" : ""}>
+                <input type="checkbox" checked={exportText} onChange={(event) => changeDeliverable("text", event.target.checked)}/>
+                <span className="export-checkbox">{exportText && <Icon name="check"/>}</span>
+                <span><strong>{sourceCopy.textOption}</strong><small>{sourceCopy.textHelp}</small></span>
+              </label>
+              <label className={`${effectiveEmbedSubtitles ? "active" : ""} ${inspection && inspection.sourceType !== "file" ? "disabled" : ""}`}>
+                <input type="checkbox" checked={effectiveEmbedSubtitles} onChange={(event) => changeDeliverable("video", event.target.checked)} disabled={Boolean(inspection && inspection.sourceType !== "file")}/>
+                <span className="export-checkbox">{effectiveEmbedSubtitles && <Icon name="check"/>}</span>
+                <span><strong>{exportCopy.embedSubtitles}</strong><small>{exportCopy.embedHint}</small></span>
+              </label>
+            </fieldset>
+            <fieldset className="export-destination">
+              <legend>{exportCopy.destination}</legend>
+              <button type="button" className={exportDestination === "sincro-folder" ? "active" : ""} onClick={() => setExportDestination("sincro-folder")}><Icon name="folder"/><span><strong>{exportCopy.sincroFolder}</strong><small>{exportCopy.sincroFolderHint}</small></span></button>
+              <button type="button" className={exportDestination === "source-folder" ? "active" : ""} onClick={() => setExportDestination("source-folder")} disabled={Boolean(inspection && inspection.sourceType !== "file")}><Icon name="file"/><span><strong>{exportCopy.sourceFolder}</strong><small>{exportCopy.sourceFolderHint}</small></span></button>
+            </fieldset>
+            {inspection?.sourceType === "url" && <p className="export-link-hint">{exportCopy.linkFallback}</p>}
+            <div className="settings-info export-safe"><Icon name="lock"/><span><strong>{exportCopy.originalSafe}</strong><small>{copy.noRecompress}</small></span></div>
+          </div>}
+          {settingsTab === "azure" && <div className="azure-settings">
+            <div className="azure-settings-intro"><span className="engine-icon azure"><Icon name="spark"/></span><div><strong>Azure Speech Batch</strong><p>{azureCopy.azureDescription}</p></div><span className={`azure-connection-state ${azureReady ? "connected" : ""}`}>{azureReady ? azureCopy.azureReady : azureCopy.azureNeedsSetup}</span></div>
+            <fieldset className="auth-mode"><legend>{azureCopy.authMethod}</legend><button type="button" className={azureForm.authMode === "api-key" ? "active" : ""} onClick={() => setAzureForm((value) => ({ ...value, authMode: "api-key" }))} disabled={azureBusy}>{azureCopy.apiKeyMode}</button><button type="button" className={azureForm.authMode === "entra" ? "active" : ""} onClick={() => setAzureForm((value) => ({ ...value, authMode: "entra" }))} disabled={azureBusy}>{azureCopy.accountMode}</button></fieldset>
+            <div className="azure-fields">
+              {azureForm.authMode === "api-key" && <label className="settings-field"><span>{azureCopy.region}</span><input value={azureForm.region} onChange={(event) => setAzureForm((value) => ({ ...value, region: event.target.value }))} placeholder="eastus" disabled={azureBusy}/><small>{azureCopy.regionHint}</small></label>}
+              <label className="settings-field"><span>{azureCopy.endpoint}</span><input type="url" value={azureForm.endpoint} onChange={(event) => setAzureForm((value) => ({ ...value, endpoint: event.target.value }))} placeholder="https://my-resource.cognitiveservices.azure.com" disabled={azureBusy}/><small>{azureForm.authMode === "api-key" ? azureCopy.endpointKeyHint : azureCopy.endpointAccountHint}</small></label>
+              {azureForm.authMode === "api-key" && <label className="settings-field"><span>{azureCopy.speechKey}</span><input type="password" value={azureForm.key ?? ""} onChange={(event) => setAzureForm((value) => ({ ...value, key: event.target.value }))} placeholder={azureCopy.speechKeyPlaceholder} autoComplete="off" disabled={azureBusy}/>{azureSettings?.keyStored && <small className="secret-stored"><Icon name="check"/> {azureCopy.secretStored}</small>}</label>}
+              {azureForm.authMode === "entra" && <><label className="settings-field"><span>{azureCopy.tenantId}</span><input value={azureForm.tenantId} onChange={(event) => setAzureForm((value) => ({ ...value, tenantId: event.target.value }))} placeholder="organizations" disabled={azureBusy}/></label><label className="settings-field"><span>{azureCopy.clientId}</span><input value={azureForm.clientId} onChange={(event) => setAzureForm((value) => ({ ...value, clientId: event.target.value }))} placeholder="00000000-0000-0000-0000-000000000000" disabled={azureBusy}/><small>{azureCopy.clientIdHint}</small></label></>}
+              <label className="settings-field azure-wide"><span>{azureCopy.containerSas}</span><input type="password" value={azureForm.containerSasUrl ?? ""} onChange={(event) => setAzureForm((value) => ({ ...value, containerSasUrl: event.target.value }))} placeholder="https://storage.blob.core.windows.net/container?sv=…" autoComplete="off" disabled={azureBusy}/>{azureSettings?.containerSasStored && <small className="secret-stored"><Icon name="check"/> {azureCopy.secretStored}</small>}<small>{azureCopy.containerSasHint}</small></label>
+              <label className="settings-field"><span>{azureCopy.ratePerHour}</span><input type="number" min="0" max="1000" step="0.01" value={azureForm.ratePerHourUsd} onChange={(event) => setAzureForm((value) => ({ ...value, ratePerHourUsd: Number(event.target.value) }))} disabled={azureBusy}/></label>
+            </div>
+            {azureDeviceCode && <div className="device-code"><div><strong>{azureCopy.deviceCodeTitle}</strong><p>{azureCopy.deviceCodeHint}</p></div><code>{azureDeviceCode.userCode}</code><button type="button" onClick={() => window.sincro?.openExternal(azureDeviceCode.verificationUri)}>{azureCopy.openMicrosoft}</button></div>}
+            {azureMessage && <div className={`azure-message ${azureReady ? "success" : ""}`}><Icon name={azureReady ? "check" : "warning"}/><span>{azureMessage}</span></div>}
+          </div>}
+        </div>
+        <footer>{settingsTab === "azure" ? <><button className="secondary-button danger" type="button" onClick={disconnectAzure} disabled={azureBusy || !azureSettings?.configured}>{azureCopy.disconnectAzure}</button><button className="primary-button" type="button" onClick={saveAndConnectAzure} disabled={azureBusy || !desktopAvailable}>{azureBusy ? (azureForm.authMode === "api-key" ? azureCopy.testingConnection : azureCopy.connectingAccount) : (azureForm.authMode === "api-key" ? azureCopy.saveAndTest : azureCopy.saveAndConnect)}</button></> : <button className="primary-button" type="button" onClick={() => setSettingsOpen(false)}>{copy.saveSettings}</button>}</footer>
+      </section>
+    </div>}
+  </div>;
+}

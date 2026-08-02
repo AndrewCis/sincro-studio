@@ -1,0 +1,594 @@
+import { createHash, randomUUID } from "node:crypto";
+import { stat, unlink, writeFile } from "node:fs/promises";
+import { basename, extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } from "electron";
+import { resolveMediaBinary, runCommand, sanitizeBaseName } from "../../../packages/media-core/src/index.js";
+import { runAzureDesktopJob } from "./azure-job.js";
+import { AzureRuntime } from "./azure-runtime.js";
+import type {
+  AzureSettingsInput,
+  DesktopJobProgress,
+  DesktopJobResult,
+  DesktopStudioOpenRequest,
+  DesktopStudioRecomposeRequest,
+  DesktopStudioSaveRequest,
+  DesktopDiagnosticRequest
+} from "./contracts.js";
+import { createDiagnosticReport, validateDiagnosticRequest } from "./diagnostics.js";
+import { finalizeDesktopExport } from "./export-job.js";
+import { inspectForDesktop, runLocalDesktopJob } from "./local-job.js";
+import { createPreviewMediaResponse } from "./media-preview.js";
+import { DesktopJobStore } from "./job-store.js";
+import { NleBridge, type NleBridgeJobRequest } from "./nle-bridge.js";
+import { AudioRecordingStore } from "./recording-store.js";
+import { RemoteMediaService } from "./remote-media.js";
+import {
+  createWaveformDataUrl,
+  readStudioSource,
+  recomposeStudioSource,
+  saveEditedStudioOutputs,
+  type StudioSourceDocument
+} from "./studio.js";
+import { validateStartLocalJobRequest } from "./validation.js";
+
+protocol.registerSchemesAsPrivileged([{
+  scheme: "sincro-media",
+  privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true }
+}]);
+
+const controllers = new Map<string, AbortController>();
+const approvedOutputs = new Set<string>();
+const approvedMedia = new Set<string>();
+const approvedStudioArtifacts = new Map<string, { outputDirectory: string; sourcePath: string }>();
+const previewMedia = new Map<string, string>();
+const studioSessions = new Map<string, {
+  sourcePath: string;
+  outputDirectory: string;
+  sourceStartMs: number;
+  durationMs: number;
+  words: StudioSourceDocument["words"];
+}>();
+const repositoryRoot = fileURLToPath(new URL("../../../../", import.meta.url));
+
+app.setName("Sincro Studio");
+app.setPath("userData", join(app.getPath("appData"), "Sincro Studio"));
+const azureRuntime = new AzureRuntime(
+  join(app.getPath("userData"), "azure-settings.bin"),
+  join(repositoryRoot, "scripts", "windows-credential-store.ps1")
+);
+const remoteMedia = new RemoteMediaService(
+  join(app.getPath("userData"), "link-cache"),
+  repositoryRoot
+);
+const recordingStore = new AudioRecordingStore(join(app.getPath("userData"), "recordings"));
+const fallbackOutputRoot = join(app.getPath("documents"), "Sincro Studio", "Subtítulos");
+const jobStore = new DesktopJobStore(join(app.getPath("userData"), "sincro-studio.sqlite"), {
+  artifactRoot: join(app.getPath("userData"), "artifacts"),
+  fallbackOutputRoot
+});
+let nleBridge: NleBridge | null = null;
+
+function approveJobOutputs(result: DesktopJobResult, sourcePath?: string): void {
+  const outputDirectory = resolve(result.outputDirectory);
+  const normalizedPath = resolve(result.normalizedPath);
+  approvedOutputs.add(outputDirectory);
+  approvedOutputs.add(normalizedPath);
+  if (result.srtPath) approvedOutputs.add(resolve(result.srtPath));
+  if (result.textPath) approvedOutputs.add(resolve(result.textPath));
+  if (result.translatedSrtPath) approvedOutputs.add(resolve(result.translatedSrtPath));
+  if (result.translatedTextPath) approvedOutputs.add(resolve(result.translatedTextPath));
+  if (result.embeddedVideoPath) approvedOutputs.add(resolve(result.embeddedVideoPath));
+  if (sourcePath) {
+    const approvedSourcePath = resolve(sourcePath);
+    approvedMedia.add(approvedSourcePath);
+    approvedStudioArtifacts.set(normalizedPath, { outputDirectory, sourcePath: approvedSourcePath });
+  }
+}
+
+function allowedExternalUrl(value: unknown): string {
+  if (typeof value !== "string") throw new TypeError("URL externa inválida.");
+  const url = new URL(value);
+  if (url.protocol !== "https:") throw new TypeError("Solo se pueden abrir enlaces HTTPS.");
+  const host = url.hostname.toLowerCase();
+  if (host !== "microsoft.com" && !host.endsWith(".microsoft.com") && host !== "microsoftonline.com" && !host.endsWith(".microsoftonline.com")) {
+    throw new TypeError("El enlace externo no pertenece a Microsoft.");
+  }
+  return url.toString();
+}
+
+function timestamp(): string {
+  return new Date().toISOString().replace(/[:.]/g, "-");
+}
+
+async function finalizeRecordedMedia(partialPath: string): Promise<string> {
+  const extension = extname(partialPath);
+  const partialSuffix = `.partial${extension}`;
+  if (!partialPath.endsWith(partialSuffix)) throw new Error("La ruta temporal de la grabación no es válida.");
+  const outputPath = `${partialPath.slice(0, -partialSuffix.length)}${extension}`;
+  const ffmpeg = await resolveMediaBinary("ffmpeg");
+  const result = await runCommand(ffmpeg, [
+    "-hide_banner", "-loglevel", "error", "-y",
+    "-fflags", "+genpts",
+    "-i", partialPath,
+    "-map", "0:a:0",
+    "-vn", "-sn", "-dn",
+    "-c:a", "copy",
+    outputPath
+  ]);
+  if (result.exitCode !== 0) {
+    await unlink(outputPath).catch(() => undefined);
+    throw new Error(`No se pudo cerrar la grabación: ${result.stderr.trim()}`);
+  }
+  await unlink(partialPath).catch(() => undefined);
+  return outputPath;
+}
+
+async function resumableWorkDirectory(request: ReturnType<typeof validateStartLocalJobRequest>): Promise<string> {
+  const sourceStat = await stat(request.sourcePath);
+  const sourceIdentity = request.sourceUrl ?? resolve(request.sourcePath).toLocaleLowerCase("en-US");
+  const fingerprint = createHash("sha256").update(JSON.stringify({
+    sourceIdentity,
+    sizeBytes: sourceStat.size,
+    modifiedMs: request.sourceUrl ? null : Math.round(sourceStat.mtimeMs),
+    provider: request.provider,
+    trackOrdinal: request.trackOrdinal,
+    channelIndex: request.channelIndex,
+    locale: request.locale,
+    startSeconds: request.startSeconds ?? 0
+  })).digest("hex");
+  return join(app.getPath("userData"), "jobs", fingerprint);
+}
+
+async function executeDesktopJob(
+  value: unknown,
+  onProgress: (progress: DesktopJobProgress) => void
+) {
+  if (controllers.size > 0) throw new Error("Ya hay un trabajo en curso.");
+  const request = validateStartLocalJobRequest(value);
+  const jobId = randomUUID();
+  const controller = new AbortController();
+  controllers.set(jobId, controller);
+  const folder = `${sanitizeBaseName(basename(request.sourcePath))}-${timestamp()}`;
+  const fallbackExportDirectory = join(fallbackOutputRoot, folder);
+  try {
+    const workDirectory = await resumableWorkDirectory(request);
+    const artifactDirectory = join(app.getPath("userData"), "artifacts", jobId);
+    const artifacts = request.provider === "azure"
+      ? await runAzureDesktopJob(jobId, request, artifactDirectory, workDirectory, await azureRuntime.batchOptions(), onProgress, controller.signal)
+      : await runLocalDesktopJob(jobId, request, artifactDirectory, workDirectory, onProgress, controller.signal);
+    const result = await finalizeDesktopExport({
+      request,
+      result: artifacts,
+      fallbackExportDirectory,
+      onProgress,
+      signal: controller.signal
+    });
+    approveJobOutputs(result, request.sourcePath);
+    return result;
+  } finally {
+    controllers.delete(jobId);
+  }
+}
+
+async function executeNleJob(
+  request: NleBridgeJobRequest,
+  onProgress: (progress: DesktopJobProgress) => void
+) {
+  const inspection = await inspectForDesktop(request.audioPath);
+  const startSeconds = request.placementOffsetMs / 1_000;
+  const availableSeconds = Math.max(0, inspection.durationMs / 1_000 - startSeconds);
+  if (availableSeconds < 1) throw new Error("El cabezal está demasiado cerca del final de la timeline.");
+  return executeDesktopJob({
+    provider: request.provider,
+    sourcePath: request.audioPath,
+    sourceUrl: null,
+    trackOrdinal: 0,
+    channelIndex: null,
+    locale: request.locale,
+    startSeconds,
+    durationSeconds: Math.max(1, Math.ceil(availableSeconds)),
+    charactersPerLine: 42,
+    maxLines: 2,
+    outputFormat: "srt",
+    translationTarget: null,
+    exportSettings: {
+      destination: "sincro-folder",
+      embedSubtitles: false
+    }
+  }, onProgress);
+}
+
+function studioLayout(value: unknown): { charactersPerLine: number; maxLines: number } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new TypeError("La configuración del estudio no es válida.");
+  }
+  const request = value as Partial<DesktopStudioRecomposeRequest>;
+  if (!Number.isInteger(request.charactersPerLine) || Number(request.charactersPerLine) < 1 || Number(request.charactersPerLine) > 80) {
+    throw new RangeError("Los caracteres por línea deben estar entre 1 y 80.");
+  }
+  if (!Number.isInteger(request.maxLines) || Number(request.maxLines) < 1 || Number(request.maxLines) > 4) {
+    throw new RangeError("Las líneas por subtítulo deben estar entre 1 y 4.");
+  }
+  return {
+    charactersPerLine: Number(request.charactersPerLine),
+    maxLines: Number(request.maxLines)
+  };
+}
+
+function studioSession(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new TypeError("La solicitud del estudio no es válida.");
+  }
+  const id = (value as { sessionId?: unknown }).sessionId;
+  if (typeof id !== "string" || !studioSessions.has(id)) {
+    throw new Error("La sesión de revisión ya no está disponible.");
+  }
+  return { id, session: studioSessions.get(id)! };
+}
+
+function previewUrlFor(path: string): string {
+  const normalized = resolve(path);
+  if (!approvedMedia.has(normalized)) throw new Error("El medio no está aprobado para vista previa.");
+  const token = randomUUID();
+  previewMedia.set(token, normalized);
+  return `sincro-media://preview/${token}`;
+}
+
+async function openStudio(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new TypeError("La solicitud del estudio no es válida.");
+  }
+  const request = value as Partial<DesktopStudioOpenRequest>;
+  const layout = studioLayout(value);
+  if (
+    typeof request.sourcePath !== "string"
+    || typeof request.normalizedPath !== "string"
+    || typeof request.outputDirectory !== "string"
+  ) {
+    throw new TypeError("Faltan rutas para abrir el estudio.");
+  }
+  const sourcePath = resolve(request.sourcePath);
+  const normalizedPath = resolve(request.normalizedPath);
+  const outputDirectory = resolve(request.outputDirectory);
+  const approved = approvedStudioArtifacts.get(normalizedPath);
+  if (
+    !approved
+    || approved.sourcePath !== sourcePath
+    || approved.outputDirectory !== outputDirectory
+    || !approvedMedia.has(sourcePath)
+    || !approvedOutputs.has(normalizedPath)
+    || !approvedOutputs.has(outputDirectory)
+  ) {
+    throw new Error("Los artefactos no pertenecen a un trabajo aprobado.");
+  }
+  if (!Number.isInteger(request.trackOrdinal) || Number(request.trackOrdinal) < 0 || Number(request.trackOrdinal) > 127) {
+    throw new RangeError("La pista del estudio no es válida.");
+  }
+  if (request.channelIndex !== null && (!Number.isInteger(request.channelIndex) || Number(request.channelIndex) < 0 || Number(request.channelIndex) > 63)) {
+    throw new RangeError("El canal del estudio no es válido.");
+  }
+  if (
+    typeof request.startSeconds !== "number"
+    || !Number.isFinite(request.startSeconds)
+    || request.startSeconds < 0
+    || typeof request.durationSeconds !== "number"
+    || !Number.isFinite(request.durationSeconds)
+    || request.durationSeconds <= 0
+    || request.durationSeconds > 86_400
+  ) {
+    throw new RangeError("El intervalo del estudio no es válido.");
+  }
+  const durationMs = Math.round(request.durationSeconds * 1_000);
+  const source = await readStudioSource(
+    normalizedPath,
+    layout.charactersPerLine,
+    layout.maxLines,
+    durationMs
+  );
+  const channelIndex = request.channelIndex === null ? null : Number(request.channelIndex);
+  const sourceStat = await stat(sourcePath);
+  const waveformFingerprint = createHash("sha256").update(JSON.stringify({
+    sourcePath: sourcePath.toLocaleLowerCase("en-US"),
+    size: sourceStat.size,
+    modified: Math.round(sourceStat.mtimeMs),
+    trackOrdinal: request.trackOrdinal,
+    channelIndex,
+    startSeconds: request.startSeconds,
+    durationSeconds: request.durationSeconds
+  })).digest("hex");
+  const waveformDataUrl = await createWaveformDataUrl({
+    sourcePath,
+    outputPath: join(app.getPath("userData"), "studio-cache", `${waveformFingerprint}.png`),
+    trackOrdinal: Number(request.trackOrdinal),
+    channelIndex,
+    startSeconds: request.startSeconds,
+    durationSeconds: request.durationSeconds
+  }).catch((error: unknown) => {
+    console.error("[studio] No se pudo generar la forma de onda:", error);
+    return null;
+  });
+  const id = randomUUID();
+  studioSessions.set(id, {
+    sourcePath,
+    outputDirectory,
+    sourceStartMs: Math.round(request.startSeconds * 1_000),
+    durationMs,
+    words: source.words
+  });
+  while (studioSessions.size > 20) studioSessions.delete(studioSessions.keys().next().value!);
+  return {
+    sessionId: id,
+    mediaUrl: previewUrlFor(sourcePath),
+    waveformDataUrl,
+    durationMs,
+    sourceStartMs: Math.round(request.startSeconds * 1_000),
+    charactersPerLine: layout.charactersPerLine,
+    maxLines: layout.maxLines,
+    cues: source.cues,
+    warningCount: source.warningCount
+  };
+}
+
+function registerIpc(): void {
+  ipcMain.handle("dialog:pick-media", async () => {
+    const selection = await dialog.showOpenDialog({
+      title: "Elegir video o audio",
+      properties: ["openFile"],
+      filters: [
+        { name: "Multimedia", extensions: ["mp4", "mov", "mkv", "m4v", "avi", "webm", "mp3", "wav", "m4a", "aac", "flac"] },
+        { name: "Todos los archivos", extensions: ["*"] }
+      ]
+    });
+    return selection.canceled ? null : (selection.filePaths[0] ?? null);
+  });
+  ipcMain.handle("dialog:pick-media-files", async () => {
+    const selection = await dialog.showOpenDialog({
+      title: "Elegir videos o audios",
+      properties: ["openFile", "multiSelections"],
+      filters: [
+        { name: "Multimedia", extensions: ["mp4", "mov", "mkv", "m4v", "avi", "webm", "mp3", "wav", "m4a", "aac", "flac"] },
+        { name: "Todos los archivos", extensions: ["*"] }
+      ]
+    });
+    return selection.canceled ? [] : selection.filePaths;
+  });
+  ipcMain.handle("media:inspect", async (_event, path: unknown) => {
+    if (typeof path !== "string" || path.length === 0) throw new TypeError("Ruta de medio inválida.");
+    const inspection = await inspectForDesktop(path);
+    approvedMedia.add(resolve(inspection.path));
+    return inspection;
+  });
+  ipcMain.handle("media:inspect-remote", async (event, value: unknown) => {
+    const inspection = await remoteMedia.downloadAndInspect(value, (progress) => {
+      event.sender.send("media:remote-progress", progress);
+    });
+    approvedMedia.add(resolve(inspection.path));
+    return inspection;
+  });
+  ipcMain.handle("recording:start", (event, mimeType: unknown) => {
+    return recordingStore.start(event.sender.id, mimeType);
+  });
+  ipcMain.handle("recording:append", (event, id: unknown, chunk: unknown) => {
+    return recordingStore.append(event.sender.id, id, chunk);
+  });
+  ipcMain.handle("recording:finish", async (event, id: unknown) => {
+    const partialPath = await recordingStore.finish(event.sender.id, id);
+    let path = partialPath;
+    try {
+      path = await finalizeRecordedMedia(partialPath);
+      const inspection = { ...await inspectForDesktop(path), sourceType: "recording" as const };
+      approvedMedia.add(resolve(inspection.path));
+      return inspection;
+    } catch (error) {
+      await unlink(path).catch(() => undefined);
+      if (partialPath !== path) await unlink(partialPath).catch(() => undefined);
+      throw new Error(`No se pudo leer la grabación: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
+  ipcMain.handle("recording:cancel", (event, id: unknown) => {
+    return recordingStore.cancel(event.sender.id, id);
+  });
+  ipcMain.handle("queue:load", () => {
+    const items = jobStore.loadQueue();
+    for (const item of items) {
+      approvedMedia.add(resolve(item.inspection.path));
+      if (item.result) approveJobOutputs(item.result, item.inspection.path);
+    }
+    return items;
+  });
+  ipcMain.handle("queue:save", (_event, value: unknown) => {
+    jobStore.saveQueue(value);
+  });
+  ipcMain.handle("studio:open", (_event, value: unknown) => openStudio(value));
+  ipcMain.handle("studio:recompose", (_event, value: unknown) => {
+    const { session } = studioSession(value);
+    const layout = studioLayout(value);
+    const recomposed = recomposeStudioSource(
+      session.words,
+      layout.charactersPerLine,
+      layout.maxLines,
+      session.durationMs
+    );
+    return {
+      cues: recomposed.cues,
+      warningCount: recomposed.warningCount,
+      charactersPerLine: layout.charactersPerLine,
+      maxLines: layout.maxLines
+    };
+  });
+  ipcMain.handle("studio:save", async (_event, value: unknown) => {
+    const { session } = studioSession(value);
+    const layout = studioLayout(value);
+    const formats = (value as Partial<DesktopStudioSaveRequest>).formats;
+    const result = await saveEditedStudioOutputs({
+      outputDirectory: session.outputDirectory,
+      sourcePath: session.sourcePath,
+      cues: (value as Partial<DesktopStudioSaveRequest>).cues,
+      charactersPerLine: layout.charactersPerLine,
+      maxLines: layout.maxLines,
+      mediaDurationMs: session.durationMs,
+      words: session.words,
+      ...(formats ? { formats } : {})
+    });
+    if (result.srtPath) approvedOutputs.add(resolve(result.srtPath));
+    if (result.textPath) approvedOutputs.add(resolve(result.textPath));
+    if (result.vttPath) approvedOutputs.add(resolve(result.vttPath));
+    if (result.jsonPath) approvedOutputs.add(resolve(result.jsonPath));
+    approvedOutputs.add(resolve(result.qaPath));
+    return result;
+  });
+  ipcMain.handle("window:fullscreen:set", (event, value: unknown) => {
+    if (typeof value !== "boolean") throw new TypeError("El estado de pantalla completa no es válido.");
+    const target = BrowserWindow.fromWebContents(event.sender);
+    if (!target) throw new Error("La ventana ya no está disponible.");
+    target.setFullScreen(value);
+    return value;
+  });
+  ipcMain.handle("diagnostics:export", async (event, value: unknown) => {
+    const request = validateDiagnosticRequest(value);
+    const target = BrowserWindow.fromWebContents(event.sender);
+    const options: Electron.SaveDialogOptions = {
+      title: "Exportar diagnóstico de Sincro Studio",
+      defaultPath: join(app.getPath("documents"), `Sincro Studio diagnóstico ${timestamp()}.json`),
+      filters: [{ name: "Diagnóstico JSON", extensions: ["json"] }]
+    };
+    const selection = target
+      ? await dialog.showSaveDialog(target, options)
+      : await dialog.showSaveDialog(options);
+    if (selection.canceled || !selection.filePath) return null;
+    const report = createDiagnosticReport(request, app.getVersion());
+    await writeFile(selection.filePath, `${JSON.stringify(report, null, 2)}\n`, { encoding: "utf8", flag: "w" });
+    approvedOutputs.add(resolve(selection.filePath));
+    return { path: selection.filePath };
+  });
+  ipcMain.handle("azure:settings:get", () => azureRuntime.status());
+  ipcMain.handle("azure:settings:save", (_event, value: unknown) => azureRuntime.save(value as AzureSettingsInput));
+  ipcMain.handle("azure:connection:test", () => azureRuntime.test());
+  ipcMain.handle("azure:account:connect", async (event) => azureRuntime.connect((prompt) => {
+    event.sender.send("azure:device-code", prompt);
+    void shell.openExternal(allowedExternalUrl(prompt.verificationUri));
+  }));
+  ipcMain.handle("azure:disconnect", () => azureRuntime.clear());
+  ipcMain.handle("external:open", async (_event, value: unknown) => {
+    await shell.openExternal(allowedExternalUrl(value));
+  });
+  ipcMain.handle("job:start", async (event, value: unknown) => {
+    return executeDesktopJob(value, (update) => event.sender.send("job:progress", update));
+  });
+  ipcMain.handle("job:cancel", (_event, jobId: unknown) => {
+    if (typeof jobId !== "string") return false;
+    const controller = controllers.get(jobId);
+    controller?.abort(new Error("Trabajo cancelado por el usuario."));
+    return Boolean(controller);
+  });
+  ipcMain.handle("artifact:open", async (_event, path: unknown) => {
+    if (typeof path !== "string" || !approvedOutputs.has(path)) throw new Error("La ruta no pertenece a este trabajo.");
+    const error = await shell.openPath(path);
+    if (error) throw new Error(error);
+  });
+}
+
+function createWindow(): void {
+  const preload = fileURLToPath(new URL("./preload.cjs", import.meta.url));
+  const window = new BrowserWindow({
+    width: 1280,
+    height: 840,
+    minWidth: 980,
+    minHeight: 700,
+    icon: join(repositoryRoot, "assets", "sincro-studio.ico"),
+    backgroundColor: "#f3f0e9",
+    show: false,
+    title: "Sincro Studio",
+    webPreferences: {
+      preload,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+  window.webContents.on("did-fail-load", (_event, code, description, url) => {
+    console.error(`[renderer] No se pudo cargar ${url}: ${code} ${description}`);
+  });
+  window.webContents.on("render-process-gone", (_event, details) => {
+    console.error(`[renderer] Proceso terminado: ${details.reason} (${details.exitCode})`);
+  });
+  window.on("enter-full-screen", () => window.webContents.send("window:fullscreen-changed", true));
+  window.on("leave-full-screen", () => window.webContents.send("window:fullscreen-changed", false));
+  const recordingOwnerId = window.webContents.id;
+  window.webContents.on("destroyed", () => {
+    void recordingStore.cancelOwner(recordingOwnerId);
+  });
+  window.webContents.once("did-finish-load", () => {
+    void window.webContents.executeJavaScript("Boolean(window.sincro && document.querySelector('#root')?.childElementCount)")
+      .then((ready: boolean) => console.log(`[renderer] Interfaz e IPC listos: ${ready}`))
+      .catch((error: unknown) => console.error("[renderer] No se pudo verificar la interfaz:", error));
+  });
+  window.once("ready-to-show", () => window.show());
+  const developmentUrl = process.env.SINCRO_UI_URL;
+  const loading = developmentUrl
+    ? window.loadURL(developmentUrl)
+    : window.loadFile(join(repositoryRoot, "apps", "ui", "dist", "index.html"));
+  void loading.catch((error: unknown) => console.error("[renderer] Error de carga:", error));
+}
+
+void app.whenReady().then(async () => {
+  process.env.SINCRO_REPO_ROOT ??= repositoryRoot;
+  protocol.handle("sincro-media", async (request) => {
+    const url = new URL(request.url);
+    const token = url.pathname.replace(/^\/+/u, "");
+    const path = url.hostname === "preview" ? previewMedia.get(token) : null;
+    if (!path || (request.method !== "GET" && request.method !== "HEAD")) {
+      return new Response("Vista previa no disponible.", { status: path ? 405 : 404 });
+    }
+    return createPreviewMediaResponse(path, request.method, request.headers.get("range"));
+  });
+  const trustedRenderer = (value: string): boolean => {
+    try {
+      const url = new URL(value);
+      return url.protocol === "file:"
+        || (url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost"));
+    } catch {
+      return false;
+    }
+  };
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin, details) => {
+    return permission === "media"
+      && details.mediaType === "audio"
+      && trustedRenderer(details.requestingUrl ?? requestingOrigin);
+  });
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback, details) => {
+    const mediaTypes = "mediaTypes" in details ? details.mediaTypes ?? [] : [];
+    const origin = "securityOrigin" in details ? details.securityOrigin ?? "" : "";
+    callback(
+      permission === "media"
+      && mediaTypes.includes("audio")
+      && !mediaTypes.includes("video")
+      && trustedRenderer(origin)
+    );
+  });
+  registerIpc();
+  nleBridge = new NleBridge({
+    discoveryPath: join(app.getPath("userData"), "nle-bridge.json"),
+    startJob: executeNleJob,
+    status: async () => ({
+      azureReady: (await azureRuntime.status()).connected,
+      busy: controllers.size > 0
+    })
+  });
+  await nleBridge.start().catch((error: unknown) => {
+    console.error("[nle] No se pudo iniciar el puente local:", error);
+  });
+  createWindow();
+  app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});
+
+app.on("before-quit", () => {
+  nleBridge?.disposeSync();
+  remoteMedia.disposeSync();
+  jobStore.close();
+});
