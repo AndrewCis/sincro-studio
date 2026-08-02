@@ -21,7 +21,7 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Repositorio Git inicializado | ✅ | Línea base `baseline-0.0.1` creada el 1 de agosto de 2026 con la suite en verde. |
 | Lockfile y versiones Node | ✅ | pnpm lock, Node >=22, pnpm 10.12.4. |
 | TypeScript estricto | ✅ | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`. |
-| Pruebas TypeScript | ✅ | 164 tests el 2 de agosto de 2026 (1 saltada donde el sistema de archivos ignora `chmod`). |
+| Pruebas TypeScript | ✅ | 183 tests el 2 de agosto de 2026 (1 saltada donde el sistema de archivos ignora `chmod`). |
 | Pruebas Python | ✅ | 33 tests el 2 de agosto de 2026. |
 | Build Electron/React de desarrollo | ✅ | `pnpm build` y `pnpm desktop:start`. |
 | CI en GitHub/otro proveedor | ⬜ | No hay workflow. |
@@ -112,7 +112,7 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Glosario/terminología | ⬜ | Útil tanto para revisión como traducción. |
 | QA humano validado por idioma | ⬜ | Matriz aún sin ejecutar. |
 | Diarización y hablantes | ➖ | El producto actual se optimiza para un hablante. **Atado a la elección de vertical:** si el vertical es documental (entrevistas multihablante) o si se persigue SDH como requisito legal, esto deja de ser opcional. Ver `PRODUCT_STRATEGY.md` §1.3. |
-| Reconformado a nueva versión del corte | 🧪 | **Exacto con audio idéntico, inservible con audio reencodificado.** Medido el 2 de agosto de 2026 sobre voz real: sin recodificar, 86 cues trasladados con 0 ms de error y ningún falso positivo; con AAC de por medio, 0 de 118. Necesita otra huella antes de servir para un montador. Ver P1-13. |
+| Reconformado a nueva versión del corte | 🧪 | **Completo de extremo a extremo: núcleo medido, interfaz en el estudio.** El 2 de agosto de 2026 sobre voz real: sin recodificar 85 de 88 cues con 0 ms de error; con AAC en dos pasadas 86 de 88, mediana 8 ms y máximo 16 ms. Ninguno mal colocado en ninguno de los dos casos. Falta un remontaje hecho en DaVinci por el usuario con sus ajustes reales. Ver P1-13. |
 | Detección de cambios de plano y snap | ⬜ | Norma de distribución; viable con el FFmpeg del pipeline. Ver P1-15. |
 | Detección automática de idioma | ➖ | Cohere requiere idioma explícito. |
 
@@ -268,14 +268,16 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 **Aceptación:** Windows no retrocede, ningún contrato nuevo presupone CUDA/PowerShell, ningún nombre de modelo concreto aparece fuera de `workers/local-asr/worker.py` y su catálogo, los checkpoints existentes siguen siendo válidos o se invalidan de forma explícita, y el spike MAC-1 puede empezar sin refactor estructural.  
 **Documento:** `MACOS_APPLE_SILICON_PLAN.md`.
 
-#### P0-01 — Crear una línea base Git recuperable
+#### P0-01 — Crear una línea base Git recuperable — ✅ completado el 1 de agosto de 2026
+
+**Hecho:** commit inicial con la suite en verde, etiquetado `baseline-0.0.1`. Para volver a ese punto: `git checkout baseline-0.0.1`. Ningún modelo, secreto ni artefacto pesado quedó versionado.
 
 **Motivo:** hoy no hay historial ni commit al cual volver.  
 **Acciones:** revisar secretos/artefactos, verificar `.gitignore`, ejecutar suite, añadir archivos intencionalmente y crear commit/tag inicial con autorización del usuario.  
 **Aceptación:** `git status` limpio, ningún modelo/secreto/artefacto pesado versionado, tag de baseline y comandos de restauración documentados.  
 **No hacer automáticamente:** commit/push sin petición expresa.
 
-#### P0-02 — Instalador Windows autónomo — 🧪 instalador construido, falta el runtime de Python
+#### P0-02 — Instalador Windows autónomo — 🧪 instalador y arranque de Python hechos, faltan torch/CUDA y la firma
 
 **Hecho el 2 de agosto de 2026:** `RuntimeLayout` separa recursos de sólo lectura y datos del usuario, y estando instalada la caché de modelos va a `%APPDATA%` en vez de junto a la aplicación, que no es escribible. Se admiten un Python incluido y uno descargado después sin rediseñar nada. En desarrollo no cambia ninguna ruta. 7 tests cubren la selección, incluido que la caché nunca caiga en la carpeta de instalación.
 
@@ -443,41 +445,44 @@ Framework de migraciones SQLite, backup antes de migrar, log estructurado por tr
 
 Los siguientes derivan de `PRODUCT_STRATEGY.md` y definen el producto vendible.
 
-#### P1-13 — Reconformado a nueva versión del corte — 🧪 núcleo y prototipo de CLI listos
+#### P1-13 — Reconformado a nueva versión del corte — 🧪 completo, falta validación con material del usuario
 
 **Hecho el 2 de agosto de 2026:** `packages/conform-core` y `pnpm conform`.
 
-La observación que hace tratable el problema: **el audio que sobrevive es idéntico, no parecido.** El montador corta y reordena el mismo material, no lo regraba. Así que no hace falta reconocimiento perceptual robusto, sino localizar las regiones literalmente iguales entre los dos audios y construir el mapa de tiempos a partir de ellas.
+El problema: existe un SRT hecho sobre el corte v1 y el montador entrega un v2 con planos eliminados, reordenados o recortados. Volver a transcribir cuesta tiempo y GPU, y además pierde cualquier corrección editorial ya hecha.
 
-La huella combina energía y cruces por cero por fotograma de 100 ms. Se ancla **sólo en fotogramas con energía**: el silencio coincide con cualquier otro silencio y produciría correspondencias falsas larguísimas. Una vez anclada, la coincidencia se extiende en ambos sentidos atravesando también el silencio, que es lo que arrastra la pausa que rodea a una frase.
+**La huella.** Cada fotograma se resume en 32 bits, uno por par de sub-bandas contiguas, y cada bit responde a una pregunta relativa: «¿esta banda subió más que la de al lado respecto al fotograma anterior?». Al ser una diferencia de diferencias sobre logaritmos, no le afecta que el códec suba o baje el nivel general ni que atenúe una zona entera por igual. Sub-bandas espaciadas logarítmicamente entre 300 y 5.300 Hz, ventana de 128 ms y salto de 32 ms.
+
+Dos detalles que no son opcionales, ambos descubiertos midiendo:
+
+- **Suelo por banda relativo al fotograma.** Una banda vacía guarda restos numéricos del orden de 1e-8 frente a 1e4, y su signo cambia entre fotogramas por puro azar. Sin aplastarlos contra un suelo común, un tono puro dedicaba 30 de sus 33 bandas a generar bits aleatorios — y vaciar las bandas flojas es justamente lo que hace un códec con pérdida.
+- **Cuatro fases de análisis del corte anterior.** El montador corta donde quiere, no en múltiplos del salto. Alineado exacto, dos fragmentos del mismo audio distan 0,00 bits; a medio salto de desfase, 8,6 de 32 — casi toda la tolerancia gastada antes de que el códec intervenga. Analizar el origen en cuatro fases deja el desajuste residual en unos 2 bits.
+
+**El emparejamiento** ancla sólo en fotogramas con energía —el silencio se parece a cualquier otro silencio y produciría correspondencias falsas larguísimas—, prueba también las variantes de un bit del código para no quedarse sin anclas, y extiende la región mientras la media móvil de bits distintos se mantenga por debajo de 10 de 32. Al terminar retrocede hasta el último fotograma que por sí solo estaba bien: la media reacciona con retraso y sin ese recorte la región se comería parte del corte siguiente.
 
 Un cue cuyos extremos caen en regiones distintas quedó partido por un corte y **se marca para revisión en lugar de colocarse a la fuerza**: situarlo produciría un subtítulo sobre un plano que no le corresponde.
 
-Verificado de extremo a extremo sobre un remontaje real (v1 = A B C, v2 = C A): dos regiones localizadas, 100 % de cobertura, los dos cues supervivientes trasladados a su nueva posición siguiendo el reordenamiento, y el cue sobre el material eliminado listado como `material-eliminado`.
-
-**Medido con voz real el 2 de agosto de 2026, y el resultado acota lo que se puede prometer:**
+**Medido con voz real el 2 de agosto de 2026** sobre un remontaje de 8 minutos (v1 = A B C D de 123 s cada uno; v2 = C A D), 118 cues, 88 de ellos sobre material que sobrevive:
 
 ```text
-                            cobertura   reconformados   error
-remontaje sin recodificar        100 %       86 / 118    0 ms
-remontaje con AAC                1,8 %        0 / 118      —
+                            cobertura   bien colocados   mal colocados   error mediano / máximo
+remontaje sin recodificar        100 %        85 / 88            0              0 ms /  0 ms
+remontaje con AAC ×2             100 %        86 / 88            0              8 ms / 16 ms
 ```
 
-Con audio idéntico el traslado es **exacto**: 0 ms de error en los 86 cues, los 30 huérfanos son
-justo los del bloque eliminado y ningún cue acabó mal colocado. Con recodificación de por medio no
-localiza nada.
+Ningún cue del material eliminado se coló, y los 2 o 3 que no se trasladan salen en la lista de revisión en vez de colocarse mal. El máximo de 16 ms es medio salto de la rejilla del destino, por debajo de un fotograma de vídeo a cualquier cadencia.
 
-La causa está identificada: la huella usa energía absoluta y tasa de cruces por cero sobre las
-muestras exactas, y un códec con pérdida altera ambas. El diseño asumía que «el audio que sobrevive
-es idéntico», cierto para la línea de tiempo pero no para el archivo exportado.
+La huella anterior —energía absoluta y cruces por cero sobre las muestras exactas— daba 0 de 118 con AAC. Ver D-026.
 
-**Falta, en este orden:**
+**La interfaz, hecha el 2 de agosto de 2026.** Botón *Reconformar a otro corte* en el panel de herramientas del estudio; el diálogo pide el medio de la versión nueva, propone la misma pista sobre la que se transcribió y deja elegir otra si el archivo trae varias. Durante la comparación informa de en qué va —leyendo cada corte, localizando, trasladando—. Al terminar, el estudio pasa a reproducir el corte nuevo, con su forma de onda, y un resumen en el panel lateral enumera los subtítulos que **no** se colocaron y por qué.
 
-1. Una huella robusta a compresión —energía por sub-bandas y comparación por diferencias entre
-   fotogramas en vez de igualdad exacta de códigos— sin la cual la función no sirve para un montador
-   que exporta en AAC, que es el caso normal.
-2. Un remontaje hecho en DaVinci por el usuario, con sus ajustes reales de exportación.
-3. La interfaz en el estudio.
+Tres decisiones que no son de presentación:
+
+- **Se trasladan también las palabras, no sólo los cues.** El estudio recompone los cues desde las palabras al cambiar caracteres por línea. Si las palabras se hubieran quedado con los tiempos del corte anterior, el primer cambio de formato posterior habría devuelto los subtítulos a una versión que ya no existe, sin avisar. Cubierto por una prueba dedicada.
+- **El estudio se remonta al reconformar**, y con él se descarta el historial de deshacer. Ese historial guarda tiempos del corte anterior: deshacer después del traslado colocaría subtítulos de la versión vieja sobre el video nuevo.
+- **Los cues que se guardan son los trasladados, no los recompuestos.** Recomponer descartaría las ediciones manuales, que es exactamente lo que la función existe para no perder.
+
+**Falta:** un remontaje hecho en DaVinci por el usuario, con sus ajustes reales de exportación.
 
 
 Es la función diferencial del producto y también la de mayor riesgo técnico: es I+D, no una pantalla. Dado un SRT hecho sobre el corte v1 y un medio v2 con otro montaje, detectar qué segmentos sobreviven, cuáles se movieron y cuáles desaparecieron, y remapear los tiempos sin volver a transcribir. Base disponible: palabras temporizadas en `*.normalized.json`, extracción PCM y FFmpeg. Aceptación: sobre un par v1/v2 con cortes, reordenamientos y material eliminado, los cues supervivientes quedan sincronizados dentro de una tolerancia declarada, los huérfanos se marcan en lugar de colocarse a la fuerza, el original nunca se sobrescribe y el resultado es revisable en el estudio antes de guardar. Empezar por un prototipo medible en la CLI antes de tocar la interfaz.

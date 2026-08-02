@@ -285,6 +285,7 @@ Recorrido implementado:
 - texto e IN/OUT editables;
 - dividir, unir, repetir, buscar/reemplazar y desplazar todo;
 - recomponer caracteres/líneas sin transcribir;
+- **reconformar a otra versión del corte**: se elige el medio del corte nuevo, se compara el audio de las dos versiones y los subtítulos —con sus ediciones manuales— se trasladan a su nueva posición sin volver a transcribir. El estudio pasa a reproducir el corte nuevo con su forma de onda, y los subtítulos que no pudieron colocarse quedan enumerados en el panel lateral con el motivo. Ver P1-13 y D-026;
 - hasta 100 estados de deshacer/rehacer;
 - avisos con medida, límite, explicación y recomendación;
 - salida editada SRT, TXT, WebVTT y JSON temporizado, más QA;
@@ -295,6 +296,8 @@ Límites actuales:
 - No hay edición visual de palabras individuales ni ajuste de alineación palabra a palabra.
 - No hay estilos ASS/SSA, posicionamiento, color, karaoke o regiones WebVTT.
 - No hay diccionario de proyecto ni flujo de “marcar advertencia como revisada”.
+- Reconformar descarta el historial de deshacer, a propósito: ese historial guarda tiempos del corte anterior y aplicarlos sobre el nuevo colocaría subtítulos de una versión que ya no existe.
+- Los subtítulos huérfanos se enumeran, pero no se pueden recolocar desde el propio resumen: hay que buscarlos en la lista y ajustarlos a mano.
 - Las ediciones viven en la sesión hasta guardar; no existe entidad persistente de proyecto con versiones nombradas.
 
 ### 4.11 Entregables y exportación

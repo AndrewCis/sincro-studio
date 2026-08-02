@@ -47,6 +47,28 @@ export interface StudioUiCopy {
   saveVtt: string;
   saveJson: string;
   saveAll: string;
+  conform: string;
+  conformTitle: string;
+  conformExplanation: string;
+  conformPickFile: string;
+  conformChangeFile: string;
+  conformTrack: string;
+  conformRun: string;
+  conformRunning: string;
+  conformCancel: string;
+  conformStages: Record<"extrayendo-anterior" | "extrayendo-nuevo" | "comparando" | "trasladando", string>;
+  conformResultTitle: string;
+  /** Lleva `{percent}`. */
+  conformCoverage: string;
+  /** Lleva `{count}`. */
+  conformMoved: string;
+  /** Lleva `{count}`. */
+  conformRegions: string;
+  conformNoOrphans: string;
+  /** Lleva `{count}`. */
+  conformOrphansHeading: string;
+  conformOrphanReasons: Record<"material-eliminado" | "cue-partido-por-un-corte", string>;
+  conformDismiss: string;
 }
 
 const en: StudioUiCopy = {
@@ -63,7 +85,27 @@ const en: StudioUiCopy = {
   magneticSnap: "Magnetic snap", editorHelp: "Editor help", editorHelpTitle: "How to edit timing",
   editorHelpBody: "Use the thin bar below the video to seek. On the subtitle timeline, turn the wheel to zoom, drag a cue to move it, and drag either edge to change its duration. Hold Shift while scrolling to move horizontally. Magnetic snap joins nearby edges without overlapping them.",
   zoomLevel: "Zoom", save: "Save", saveSrt: "SRT with timing", saveText: "Text only", saveBoth: "SRT + text",
-  saveVtt: "WebVTT", saveJson: "JSON with timing", saveAll: "All formats"
+  saveVtt: "WebVTT", saveJson: "JSON with timing", saveAll: "All formats",
+  conform: "Conform to a new cut", conformTitle: "Move these subtitles to another version of the cut",
+  conformExplanation: "Compares the audio of both versions, finds what survived and moves each subtitle to its new position. Nothing you have edited is retranscribed.",
+  conformPickFile: "Choose the new cut", conformChangeFile: "Choose a different file", conformTrack: "Audio track",
+  conformRun: "Compare and move", conformRunning: "Comparing…", conformCancel: "Cancel",
+  conformStages: {
+    "extrayendo-anterior": "Reading the audio of the current cut",
+    "extrayendo-nuevo": "Reading the audio of the new cut",
+    comparando: "Finding what survived",
+    trasladando: "Moving the subtitles"
+  },
+  conformResultTitle: "Conformed to the new cut",
+  conformCoverage: "{percent}% of the new cut recognised", conformMoved: "{count} subtitles moved",
+  conformRegions: "{count} regions kept",
+  conformNoOrphans: "Every subtitle found its place in the new cut.",
+  conformOrphansHeading: "{count} subtitles need your eyes. They were not placed, because guessing would put them over the wrong shot.",
+  conformOrphanReasons: {
+    "material-eliminado": "the material is no longer in the cut",
+    "cue-partido-por-un-corte": "a cut runs through the middle of it"
+  },
+  conformDismiss: "Dismiss this summary"
 };
 
 export const STUDIO_UI_COPY: Record<UiLanguage, StudioUiCopy> = {
@@ -82,7 +124,27 @@ export const STUDIO_UI_COPY: Record<UiLanguage, StudioUiCopy> = {
     magneticSnap: "Imán", editorHelp: "Ayuda del editor", editorHelpTitle: "Cómo editar el timing",
     editorHelpBody: "Usa la barra fina bajo el video para navegar. En la línea de subtítulos, gira la rueda para hacer zoom, arrastra un bloque para moverlo y arrastra cualquiera de sus bordes para cambiar su duración. Mantén Shift al desplazar para moverte horizontalmente. El imán une bordes cercanos sin solaparlos.",
     zoomLevel: "Zoom", save: "Guardar", saveSrt: "SRT con tiempos", saveText: "Solo texto", saveBoth: "SRT + texto",
-    saveVtt: "WebVTT", saveJson: "JSON con tiempos", saveAll: "Todos los formatos"
+    saveVtt: "WebVTT", saveJson: "JSON con tiempos", saveAll: "Todos los formatos",
+    conform: "Reconformar a otro corte", conformTitle: "Llevar estos subtítulos a otra versión del corte",
+    conformExplanation: "Compara el audio de las dos versiones, localiza lo que sobrevivió y mueve cada subtítulo a su nueva posición. Nada de lo que hayas editado se vuelve a transcribir.",
+    conformPickFile: "Elegir el corte nuevo", conformChangeFile: "Elegir otro archivo", conformTrack: "Pista de audio",
+    conformRun: "Comparar y trasladar", conformRunning: "Comparando…", conformCancel: "Cancelar",
+    conformStages: {
+      "extrayendo-anterior": "Leyendo el audio del corte actual",
+      "extrayendo-nuevo": "Leyendo el audio del corte nuevo",
+      comparando: "Localizando lo que sobrevivió",
+      trasladando: "Trasladando los subtítulos"
+    },
+    conformResultTitle: "Reconformado al corte nuevo",
+    conformCoverage: "{percent} % del corte nuevo reconocido", conformMoved: "{count} subtítulos trasladados",
+    conformRegions: "{count} regiones conservadas",
+    conformNoOrphans: "Todos los subtítulos encontraron su sitio en el corte nuevo.",
+    conformOrphansHeading: "{count} subtítulos necesitan tu criterio. No se colocaron porque adivinar los pondría sobre el plano equivocado.",
+    conformOrphanReasons: {
+      "material-eliminado": "el material ya no está en el corte",
+      "cue-partido-por-un-corte": "un corte lo parte por la mitad"
+    },
+    conformDismiss: "Descartar este resumen"
   },
   de: {
     ...en, review: "Prüfen", title: "Untertitelstudio", loading: "Synchronisierte Prüfung wird vorbereitet…", close: "Studio schließen",

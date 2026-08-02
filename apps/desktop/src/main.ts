@@ -32,15 +32,19 @@ import type {
   AzureSettingsInput,
   DesktopCleanupPlan,
   DesktopComputeCapabilities,
+  DesktopConformRequest,
+  DesktopConformResult,
   DesktopModelProgress,
   DesktopModelsSnapshot,
   DesktopJobProgress,
   DesktopJobResult,
+  DesktopStudioCue,
   DesktopStudioOpenRequest,
   DesktopStudioRecomposeRequest,
   DesktopStudioSaveRequest,
   DesktopDiagnosticRequest
 } from "./contracts.js";
+import { conformStudioSession } from "./conform-job.js";
 import { createDiagnosticReport, validateDiagnosticRequest } from "./diagnostics.js";
 import { finalizeDesktopExport } from "./export-job.js";
 import { inspectForDesktop, runLocalDesktopJob } from "./local-job.js";
@@ -372,6 +376,79 @@ function studioSession(value: unknown) {
   return { id, session: studioSessions.get(id)! };
 }
 
+/**
+ * Forma de onda del tramo indicado, cacheada por contenido.
+ *
+ * La huella del nombre incluye tamaño y fecha del archivo, así que reemplazar el medio por otro con
+ * el mismo nombre no reutiliza una imagen que ya no le corresponde. Si falla, devuelve null: la
+ * revisión funciona sin forma de onda y perderla no justifica cancelar la apertura del estudio.
+ */
+async function studioWaveform(
+  sourcePath: string,
+  trackOrdinal: number,
+  startSeconds: number,
+  durationSeconds: number,
+  channelIndex: number | null = null
+): Promise<string | null> {
+  try {
+    const sourceStat = await stat(sourcePath);
+    const fingerprint = createHash("sha256").update(JSON.stringify({
+      sourcePath: sourcePath.toLocaleLowerCase("en-US"),
+      size: sourceStat.size,
+      modified: Math.round(sourceStat.mtimeMs),
+      trackOrdinal,
+      channelIndex,
+      startSeconds,
+      durationSeconds
+    })).digest("hex");
+    return await createWaveformDataUrl({
+      sourcePath,
+      outputPath: join(app.getPath("userData"), "studio-cache", `${fingerprint}.png`),
+      trackOrdinal,
+      channelIndex,
+      startSeconds,
+      durationSeconds
+    });
+  } catch (error: unknown) {
+    console.error("[studio] No se pudo generar la forma de onda:", error);
+    return null;
+  }
+}
+
+/**
+ * Los cues llegan del renderer, así que se comprueban antes de tocar nada.
+ *
+ * No se validan aquí solapamientos ni límites de duración: eso lo hace `saveEditedStudioOutputs` al
+ * guardar, y aplicar esas reglas ahora rechazaría un traslado perfectamente válido por un defecto
+ * que el usuario todavía puede corregir en el estudio.
+ */
+function validateConformCues(value: readonly unknown[]): DesktopStudioCue[] {
+  if (value.length > 250_000) throw new RangeError("Hay demasiados subtítulos para reconformar.");
+  return value.map((candidate, index) => {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+      throw new TypeError("Uno de los subtítulos no es válido.");
+    }
+    const cue = candidate as Partial<DesktopStudioCue>;
+    const startMs = Number(cue.startMs);
+    const endMs = Number(cue.endMs);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs < 0 || endMs <= startMs) {
+      throw new TypeError(`Los tiempos del subtítulo ${index + 1} no son válidos.`);
+    }
+    if (typeof cue.text !== "string" || cue.text.length > 20_000) {
+      throw new TypeError(`El texto del subtítulo ${index + 1} no es válido.`);
+    }
+    return {
+      id: index + 1,
+      startMs: Math.round(startMs),
+      endMs: Math.round(endMs),
+      text: cue.text,
+      lines: Array.isArray(cue.lines) ? cue.lines.filter((line): line is string => typeof line === "string") : [],
+      warningCodes: [],
+      manuallyEdited: cue.manuallyEdited === true
+    };
+  });
+}
+
 function previewUrlFor(path: string): string {
   const normalized = resolve(path);
   if (!approvedMedia.has(normalized)) throw new Error("El medio no está aprobado para vista previa.");
@@ -432,27 +509,13 @@ async function openStudio(value: unknown) {
     durationMs
   );
   const channelIndex = request.channelIndex === null ? null : Number(request.channelIndex);
-  const sourceStat = await stat(sourcePath);
-  const waveformFingerprint = createHash("sha256").update(JSON.stringify({
-    sourcePath: sourcePath.toLocaleLowerCase("en-US"),
-    size: sourceStat.size,
-    modified: Math.round(sourceStat.mtimeMs),
-    trackOrdinal: request.trackOrdinal,
-    channelIndex,
-    startSeconds: request.startSeconds,
-    durationSeconds: request.durationSeconds
-  })).digest("hex");
-  const waveformDataUrl = await createWaveformDataUrl({
+  const waveformDataUrl = await studioWaveform(
     sourcePath,
-    outputPath: join(app.getPath("userData"), "studio-cache", `${waveformFingerprint}.png`),
-    trackOrdinal: Number(request.trackOrdinal),
-    channelIndex,
-    startSeconds: request.startSeconds,
-    durationSeconds: request.durationSeconds
-  }).catch((error: unknown) => {
-    console.error("[studio] No se pudo generar la forma de onda:", error);
-    return null;
-  });
+    Number(request.trackOrdinal),
+    request.startSeconds,
+    request.durationSeconds,
+    channelIndex
+  );
   const id = randomUUID();
   studioSessions.set(id, {
     sourcePath,
@@ -468,6 +531,7 @@ async function openStudio(value: unknown) {
     waveformDataUrl,
     durationMs,
     sourceStartMs: Math.round(request.startSeconds * 1_000),
+    trackOrdinal: Number(request.trackOrdinal),
     charactersPerLine: layout.charactersPerLine,
     maxLines: layout.maxLines,
     cues: source.cues,
@@ -561,6 +625,80 @@ function registerIpc(): void {
       charactersPerLine: layout.charactersPerLine,
       maxLines: layout.maxLines
     };
+  });
+  ipcMain.handle("studio:conform", async (event, value: unknown) => {
+    const { id, session } = studioSession(value);
+    const request = value as Partial<DesktopConformRequest>;
+    const layout = studioLayout(value);
+    if (typeof request.revisedPath !== "string") throw new TypeError("Falta la versión nueva del corte.");
+    const revisedPath = resolve(request.revisedPath);
+    // Sólo se compara contra un archivo que el usuario haya elegido e inspeccionado en esta sesión.
+    if (!approvedMedia.has(revisedPath)) throw new Error("La versión nueva del corte no está aprobada.");
+    if (revisedPath === session.sourcePath) {
+      throw new Error("La versión nueva es el mismo archivo que se está revisando.");
+    }
+    if (!Number.isInteger(request.trackOrdinal) || Number(request.trackOrdinal) < 0 || Number(request.trackOrdinal) > 127) {
+      throw new RangeError("La pista del reconformado no es válida.");
+    }
+    if (!Array.isArray(request.cues) || request.cues.length === 0) {
+      throw new TypeError("No hay subtítulos que trasladar.");
+    }
+
+    const outcome = await conformStudioSession({
+      originalPath: session.sourcePath,
+      revisedPath,
+      workDirectory: join(app.getPath("userData"), "studio-cache"),
+      trackOrdinal: Number(request.trackOrdinal),
+      sourceStartMs: session.sourceStartMs,
+      sourceDurationMs: session.durationMs,
+      cues: validateConformCues(request.cues),
+      words: session.words,
+      onProgress: (progress) => event.sender.send("studio:conform-progress", progress)
+    });
+
+    // La sesión pasa a ser la del corte nuevo: guardar o recomponer después debe hacerlo contra él.
+    // El tramo vuelve a cero porque el usuario elige el archivo entero, no un fragmento.
+    studioSessions.set(id, {
+      ...session,
+      sourcePath: revisedPath,
+      sourceStartMs: 0,
+      durationMs: outcome.revisedDurationMs,
+      words: outcome.words
+    });
+
+    const recomposed = recomposeStudioSource(
+      outcome.words,
+      layout.charactersPerLine,
+      layout.maxLines,
+      outcome.revisedDurationMs
+    );
+    // Los cues que se devuelven son los trasladados, no los recompuestos: recomponer descartaría
+    // las ediciones manuales, que es justo lo que el reconformado existe para no perder. La
+    // recomposición sólo sirve aquí para contar los avisos del texto ya colocado.
+    const warningsById = new Map(recomposed.cues.map((cue) => [cue.id, cue.warningCodes]));
+
+    return {
+      mediaUrl: previewUrlFor(revisedPath),
+      waveformDataUrl: await studioWaveform(revisedPath, Number(request.trackOrdinal), 0, outcome.revisedDurationMs / 1_000),
+      durationMs: outcome.revisedDurationMs,
+      cues: outcome.cues.map((item, index) => ({
+        ...item.cue,
+        id: index + 1,
+        startMs: item.startMs,
+        endMs: item.endMs,
+        warningCodes: warningsById.get(index + 1) ?? [],
+        manuallyEdited: item.cue.manuallyEdited
+      })),
+      orphans: outcome.orphans.map((item) => ({
+        startMs: item.cue.startMs,
+        endMs: item.cue.endMs,
+        text: item.cue.text,
+        reason: item.reason
+      })),
+      warningCount: recomposed.warningCount,
+      targetCoverage: outcome.report.targetCoverage,
+      runs: outcome.report.runs
+    } satisfies DesktopConformResult;
   });
   ipcMain.handle("studio:save", async (_event, value: unknown) => {
     const { session } = studioSession(value);

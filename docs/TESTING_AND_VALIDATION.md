@@ -1,12 +1,12 @@
 # Pruebas y validación
 
-Última ejecución completa: **1 de agosto de 2026**.
+Última ejecución completa: **2 de agosto de 2026**.
 
 ## Resultado de la suite
 
 ```text
 pnpm check         PASS
-pnpm test          PASS — 163/164 TypeScript (1 saltada)
+pnpm test          PASS — 182/183 TypeScript (1 saltada)
 pnpm test:python   PASS — 33/33 Python
 pnpm build         PASS
 ```
@@ -20,7 +20,8 @@ Estas pruebas no equivalen a ejecutar Cohere/Qwen/Hy-MT2 completos ni a consumir
 | Archivo | Cobertura principal | Tipo de evidencia |
 | --- | --- | --- |
 | `fixture-ffmpeg.ts` | ayudante, no suite: separa el FFmpeg que **fabrica** los medios de prueba del que se **prueba** | Infraestructura |
-| `conform-core.test.ts` | huellas, regiones conservadas, reordenamientos, cues huérfanos y lectura de SRT | Unitaria pura + audio real cortado con FFmpeg |
+| `conform-core.test.ts` | huellas, regiones conservadas, reordenamientos, cues huérfanos, lectura de SRT y supervivencia a una recodificación en AAC | Unitaria pura + audio real cortado con FFmpeg |
+| `conform-job.test.ts` | el recorrido de escritorio: traslado de cues y palabras, limpieza de los PCM intermedios y coherencia al recomponer después de reconformar | Audio real cortado con FFmpeg |
 | `recovery.test.ts` | bloques confirmados que sobreviven a un proceso muerto, checkpoints truncados, temporales huérfanos, cancelación y permisos | Destructiva sobre archivos y procesos reales |
 | `python-runtime.test.ts` | estado del motor local, catálogo con checksum fijado, extracción real y rechazo por checksum | Unitaria pura + integración contra un servidor HTTP local |
 | `model-cleanup.test.ts` | planes de reparación y borrado, confirmación obligatoria y contención de rutas | Unitaria sobre cachés temporales |
@@ -51,7 +52,7 @@ Estas pruebas no equivalen a ejecutar Cohere/Qwen/Hy-MT2 completos ni a consumir
 | `translation-core.test.ts` | idiomas y recomposición larga | Unitaria |
 | `translation-provider.test.ts` | perfil/VRAM, JSONL y fallback 7B→1.8B | Worker falso; no modelo real |
 
-Los 99 tests incluyen casos generados/parametrizados; por eso contar sólo llamadas literales `test()` produce un número menor.
+El recuento incluye casos generados y parametrizados; por eso contar sólo llamadas literales `test()` produce un número menor.
 
 ## Cobertura Python
 
@@ -239,35 +240,33 @@ Se construyó un remontaje a partir de una lección real de 8,2 minutos: cuatro 
 (A B C D), se elimina B y se reordena a **C A D**. Como los bloques son de duración conocida, el
 resultado se compara contra la posición correcta en lugar de juzgarse a ojo.
 
-Se probaron las dos variantes que separan el caso ideal del caso real.
+Se probaron las dos variantes que separan el caso ideal del caso real. De los 118 cues del SRT, 88
+caen sobre material que sobrevive al remontaje; los otros 30 están sobre el bloque eliminado y lo
+correcto es que **no** aparezcan.
 
 ```text
-                            cobertura   runs   reconformados   error
-remontaje sin recodificar        100 %      3       86 / 118    0 ms
-remontaje con AAC (dos pasadas)  1,8 %      5        0 / 118      —
+                            cobertura   runs   bien colocados   mal colocados   mediana / máximo
+remontaje sin recodificar        100 %      3        85 / 88            0          0 ms /  0 ms
+remontaje con AAC (dos pasadas)  100 %      3        86 / 88            0          8 ms / 16 ms
 ```
 
-**Sin recodificar el resultado es exacto**, no aproximado:
+«Bien colocado» significa dentro de 100 ms de la posición correcta, calculada a partir de las
+duraciones conocidas de los bloques. Los 2 o 3 cues que no se trasladan cruzaban una frontera de
+montaje y salen marcados como partidos por un corte, que es lo que corresponde. **En ninguna de las
+dos variantes se coló un solo cue del material eliminado**, que es el fallo que obligaría a revisar
+el archivo entero y dejaría la función sin valor.
 
-```text
-86 cues trasladados          error máximo 0 ms · mediana 0 ms
-30 huérfanos                 todos del bloque eliminado, correctamente
- 0 cues mal colocados        ninguno que debía ser huérfano acabó colocado
-```
+El error máximo de 16 ms con AAC es medio salto de la rejilla de análisis del corte nuevo, que no se
+analiza en fases. Está por debajo de un fotograma de vídeo a cualquier cadencia (41,7 ms a 24 fps).
 
-Los 2 cues restantes quedaron marcados como partidos por un corte, que es lo correcto: cruzaban una
-frontera de montaje.
+Esta medición es la segunda. La primera, el mismo día, dio **0 de 118 con AAC**: la huella original
+usaba energía absoluta y tasa de cruces por cero sobre las muestras exactas, y un códec con pérdida
+altera ambas. El rediseño está en D-026; lo que la medición obligó a añadir sobre el diseño inicial
+—el suelo por banda y las cuatro fases de análisis— está documentado allí, porque ninguna de las dos
+cosas era evidente antes de medirlas.
 
-**Con recodificación no funciona.** Y la causa está identificada, no es un misterio: la huella
-combina energía absoluta y tasa de cruces por cero, y ambas se calculan sobre las muestras exactas.
-Un códec con pérdida altera la forma de onda —especialmente en agudos, que es donde vive la tasa de
-cruces por cero— y los códigos dejan de coincidir. El diseño partía de que «el audio que sobrevive
-es idéntico», y eso es cierto de la **línea de tiempo** pero no del **archivo exportado**.
-
-Consecuencia práctica: hoy el reconformado sirve cuando el montador entrega audio sin pérdida
-—WAV, AIFF, o un roundtrip que conserve las muestras— y no sirve con una exportación normal en AAC.
-Para el caso comercial hace falta una huella robusta a compresión: energía por sub-bandas y
-comparación por diferencias entre fotogramas en lugar de igualdad exacta de códigos.
+Consecuencia práctica: el reconformado ya sirve con una exportación normal en AAC, que es el caso
+habitual. Queda por medir un remontaje hecho por el usuario en DaVinci con sus propios ajustes.
 
 ## Comprobación del paquete
 

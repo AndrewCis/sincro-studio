@@ -744,13 +744,18 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 }
 
 .studio-tools {
+  position: relative;
   grid-column: 2;
   grid-row: 1 / 3;
   min-width: 0;
-  padding: 12px 14px;
   border-bottom: 1px solid #303730;
   background: #181d19;
 }
+/* El contenido va en una capa absoluta porque la primera fila de la rejilla se dimensiona con
+   `auto`: si el panel aportara altura, el resumen del reconformado la estiraría y aplastaría la
+   lista de subtítulos —medido: pasaba de 181 px a 0—. Así el panel desborda hacia dentro y la
+   rejilla la sigue decidiendo el monitor. */
+.studio-tools-scroll { position: absolute; inset: 0; overflow-y: auto; padding: 12px 14px; }
 .studio-player-controls { position: relative; display: flex; align-items: center; gap: 6px; margin-bottom: 11px; }
 .studio-player-controls > button,
 .studio-player-controls > .studio-help > button { width: 34px; padding: 0; }
@@ -834,6 +839,46 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .studio-health { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 14px; }
 .studio-health span { min-width: 0; padding: 8px 5px; border-radius: 6px; color: #889289; background: #202621; font-size: 7px; line-height: 1.3; text-align: center; }
 .studio-health strong { display: block; margin-bottom: 2px; color: #d8ded9; font-size: 12px; }
+
+.studio-conform-launch { margin-top: 12px; }
+.studio-conform-launch button { width: 100%; height: 36px; color: #dbe7f2; border-color: #4a6787; background: #23303e; }
+
+/* El reconformado cambia el documento entero, así que se pide dentro del estudio y no en la barra:
+   tiene que leerse como una decisión, no como un botón más de la caja de herramientas. */
+.studio-modal-backdrop { position: absolute; z-index: 30; inset: 0; display: grid; place-items: center; padding: 24px; background: rgba(10,13,11,.62); backdrop-filter: blur(4px); }
+.studio-conform-modal { width: min(560px, 100%); display: grid; gap: 14px; padding: 22px 23px 18px; border: 1px solid #414941; border-radius: 15px; color: #e2e8e3; background: #1b201c; box-shadow: 0 28px 90px rgba(0,0,0,.5); }
+.studio-conform-modal > header { display: grid; gap: 5px; }
+.studio-conform-modal h2 { margin: 0; font-family: Georgia, serif; font-size: 21px; font-weight: 500; }
+.studio-conform-modal header p { margin: 3px 0 0; color: #9ea7a0; font-size: 9px; line-height: 1.55; }
+.studio-conform-pick { display: grid; gap: 9px; }
+.studio-conform-pick button { justify-self: start; min-height: 34px; padding: 0 12px; }
+.studio-conform-file { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 9px 11px; border: 1px solid #394139; border-radius: 7px; background: #111612; }
+.studio-conform-file strong { min-width: 0; overflow: hidden; color: #d8ded9; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.studio-conform-file span { flex: none; color: #8e9990; font-size: 8px; font-variant-numeric: tabular-nums; }
+.studio-conform-track { display: grid; gap: 5px; color: #9ea7a0; font-size: 8px; }
+.studio-conform-track select { height: 36px; padding: 0 9px; border: 1px solid #394139; border-radius: 7px; color: #e2e8e3; background: #111612; font: inherit; font-size: 10px; }
+.studio-conform-progress { position: relative; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 9px; overflow: hidden; padding: 11px 12px; border-radius: 8px; background: #202621; }
+.studio-conform-progress strong { color: #c9d3cb; font-size: 9px; font-weight: 500; }
+.studio-conform-progress i { position: absolute; bottom: 0; left: 0; height: 2px; background: var(--green); transition: width .25s ease; }
+.studio-conform-modal .error { margin: 0; color: #e8a49c; font-size: 9px; line-height: 1.5; }
+.studio-conform-modal > footer { display: flex; align-items: center; justify-content: flex-end; gap: 9px; padding-top: 4px; }
+.studio-conform-modal > footer button { min-height: 34px; padding: 0 14px; }
+
+/* El resumen no es una notificación pasajera: enumera lo que hay que revisar a mano y se queda
+   hasta que el usuario lo descarte. Vive dentro de la columna de herramientas y no flotando encima,
+   porque flotando tapaba la lista de subtítulos, que es justo lo que hay que mirar al leerlo. */
+.studio-conform-summary { margin-top: 14px; padding: 12px 13px 13px; border: 1px solid #4a6787; border-radius: 10px; color: #dbe7f2; background: #1a2129; }
+.studio-conform-summary > header { display: grid; grid-template-columns: 1fr auto; gap: 9px; align-items: start; }
+.studio-conform-summary strong { display: block; color: #eaf1f7; font-size: 11px; }
+.studio-conform-summary header span { display: block; margin-top: 3px; color: #93a6b8; font-size: 8px; line-height: 1.45; }
+.studio-conform-summary header button { min-height: 24px; padding: 0 6px; }
+.studio-conform-summary p { margin: 11px 0 0; color: #a9bccd; font-size: 9px; line-height: 1.5; }
+.studio-conform-summary p.success { color: #9ed4b0; }
+.studio-conform-summary ul { display: grid; gap: 7px; margin: 10px 0 0; padding: 0; list-style: none; }
+.studio-conform-summary li { display: grid; grid-template-columns: auto 1fr; gap: 3px 9px; padding: 8px 9px; border-radius: 7px; background: #141a21; }
+.studio-conform-summary li b { color: #7f95a9; font-size: 8px; font-variant-numeric: tabular-nums; font-weight: 500; }
+.studio-conform-summary li span { min-width: 0; overflow: hidden; color: #d3e0ea; font-size: 9px; line-height: 1.4; text-overflow: ellipsis; }
+.studio-conform-summary li small { grid-column: 2; color: #7f95a9; font-size: 7px; }
 
 .studio-timeline-panel {
   grid-column: 1;

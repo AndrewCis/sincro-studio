@@ -147,6 +147,8 @@ export interface DesktopStudioDocument {
   waveformDataUrl: string | null;
   durationMs: number;
   sourceStartMs: number;
+  /** Pista sobre la que se transcribió. El reconformado la propone por omisión. */
+  trackOrdinal: number;
   charactersPerLine: number;
   maxLines: number;
   cues: DesktopStudioCue[];
@@ -165,6 +167,45 @@ export interface DesktopStudioSaveRequest extends DesktopStudioRecomposeRequest 
 }
 
 export type DesktopStudioSaveFormat = "srt" | "text" | "vtt" | "json";
+
+export interface DesktopConformRequest {
+  sessionId: string;
+  /** Medio de la versión nueva del corte. Debe venir de un archivo que el usuario haya elegido. */
+  revisedPath: string;
+  trackOrdinal: number;
+  /** Los cues tal como están ahora en el estudio, con sus ediciones manuales. */
+  cues: DesktopStudioCue[];
+  charactersPerLine: number;
+  maxLines: number;
+}
+
+/** Por qué un subtítulo no pudo trasladarse. Se muestra al usuario, no se resuelve por él. */
+export type DesktopConformOrphanReason = "material-eliminado" | "cue-partido-por-un-corte";
+
+export interface DesktopConformOrphan {
+  startMs: number;
+  endMs: number;
+  text: string;
+  reason: DesktopConformOrphanReason;
+}
+
+export interface DesktopConformProgress {
+  stage: "extrayendo-anterior" | "extrayendo-nuevo" | "comparando" | "trasladando";
+  fraction: number;
+}
+
+export interface DesktopConformResult {
+  mediaUrl: string;
+  waveformDataUrl: string | null;
+  durationMs: number;
+  cues: DesktopStudioCue[];
+  orphans: DesktopConformOrphan[];
+  warningCount: number;
+  /** Proporción del corte nuevo explicada por material del anterior, de 0 a 1. */
+  targetCoverage: number;
+  /** Regiones conservadas que se localizaron. Una sola significa que sólo se recortaron extremos. */
+  runs: number;
+}
 
 export interface DesktopStudioSaveResult {
   srtPath: string | null;
@@ -317,6 +358,8 @@ export interface SincroDesktopApi {
   openStudio(request: DesktopStudioOpenRequest): Promise<DesktopStudioDocument>;
   recomposeStudio(request: DesktopStudioRecomposeRequest): Promise<Pick<DesktopStudioDocument, "cues" | "warningCount" | "charactersPerLine" | "maxLines">>;
   saveStudio(request: DesktopStudioSaveRequest): Promise<DesktopStudioSaveResult>;
+  conformStudio(request: DesktopConformRequest): Promise<DesktopConformResult>;
+  onConformProgress(listener: (progress: DesktopConformProgress) => void): () => void;
   exportDiagnostics(request: DesktopDiagnosticRequest): Promise<DesktopDiagnosticResult | null>;
   setWindowFullscreen(enabled: boolean): Promise<boolean>;
   startLocalJob(request: StartLocalJobRequest): Promise<DesktopJobResult>;

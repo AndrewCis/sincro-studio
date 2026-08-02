@@ -314,6 +314,27 @@ El estudio abre el `*.normalized.json`, conserva las palabras originales y gener
 
 La URL `sincro-media://preview/<token>` no revela la ruta. El mapa token→ruta vive sólo durante la sesión. `media-preview.ts` implementa HTTP Range para que Chromium pueda buscar en el video.
 
+## 8.1 Reconformado a otra versión del corte
+
+`conform-core` es puro: recibe muestras PCM mono a 16 kHz y devuelve un mapa de tiempos. No toca disco, no conoce FFmpeg y no sabe qué es un trabajo, así que se prueba y se mide sin GPU ni medios reales.
+
+Tres funciones y un contrato que respetar:
+
+- `buildFingerprint(samples)` → 32 bits por fotograma de 32 ms. Cada bit compara dos sub-bandas contiguas entre este fotograma y el anterior, así que mide un cambio relativo y no una magnitud. Ver D-026 para el porqué y para los dos ajustes que la medición obligó a añadir.
+- `buildSourcePhases(samples)` → el mismo análisis repetido en cuatro fases dentro del salto. **Es lo que hay que usar para el corte anterior**; usar `buildFingerprint` a secas gasta la mitad de la tolerancia en compensar el desfase de rejilla.
+- `matchFingerprints(source, target)` → regiones conservadas, comparando por distancia de Hamming con tolerancia y no por igualdad de códigos.
+
+**El contrato:** `Fingerprint` lleva `offsetMs` y `MatchedRun` lleva `sourceOffsetMs`. Un número de fotograma del origen **no** se traduce a milisegundos multiplicando por `frameMs`: hay que sumar el desplazamiento de su fase. Para eso están `runContaining` y `remapMs`, y ningún consumidor debería hacer esa aritmética por su cuenta.
+
+`conformCues` marca para revisión —en vez de colocar a la fuerza— cualquier cue cuyos extremos caigan en regiones distintas: situarlo produciría un subtítulo sobre un plano que no le corresponde, que es peor que dejarlo señalado.
+
+En el escritorio, `apps/desktop/src/conform-job.ts` extrae el audio de las dos versiones, aplica el mapa y borra siempre los PCM intermedios, que pesan como el corte entero. `studio:conform` sustituye después la sesión entera: el medio pasa a ser el corte nuevo y el tramo vuelve a cero, porque guardar o recomponer a partir de ahí tiene que hacerlo contra la versión que el usuario está viendo.
+
+Dos reglas que el recorrido de escritorio debe respetar:
+
+1. **Se trasladan cues y palabras con el mismo mapa.** El estudio recompone los cues desde las palabras al cambiar el formato; unas palabras con tiempos del corte anterior desharían el traslado en el primer cambio de caracteres por línea, sin avisar.
+2. **Lo que se devuelve son los cues trasladados, no los recompuestos.** La recomposición sólo sirve para recalcular los avisos: reemplazar los cues por los recompuestos descartaría las ediciones manuales, que es lo que el reconformado existe para conservar.
+
 ## 9. Exportación
 
 `finalizeDesktopExport` separa artefactos internos de entregables finales:

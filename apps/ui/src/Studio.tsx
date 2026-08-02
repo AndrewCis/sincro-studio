@@ -9,6 +9,9 @@ import {
   type WheelEvent as ReactWheelEvent
 } from "react";
 import type {
+  DesktopConformProgress,
+  DesktopConformResult,
+  DesktopMediaInspection,
   DesktopStudioCue,
   DesktopStudioDocument,
   DesktopStudioSaveFormat,
@@ -38,6 +41,17 @@ interface SubtitleStudioProps {
   onClose(): void;
   onRecompose(charactersPerLine: number, maxLines: number): Promise<Pick<DesktopStudioDocument, "cues" | "warningCount">>;
   onSave(cues: DesktopStudioCue[], charactersPerLine: number, maxLines: number, formats: DesktopStudioSaveFormat[]): Promise<DesktopStudioSaveResult>;
+  onPickRevisedCut(): Promise<DesktopMediaInspection | null>;
+  onConform(
+    revisedPath: string,
+    trackOrdinal: number,
+    cues: DesktopStudioCue[],
+    charactersPerLine: number,
+    maxLines: number
+  ): Promise<DesktopConformResult>;
+  /** Resultado del último reconformado, o null si no se ha hecho ninguno en esta revisión. */
+  conform: DesktopConformResult | null;
+  onDismissConform(): void;
   onOpenFolder(): void;
 }
 
@@ -92,6 +106,10 @@ export function SubtitleStudio({
   onClose,
   onRecompose,
   onSave,
+  onPickRevisedCut,
+  onConform,
+  conform,
+  onDismissConform,
   onOpenFolder
 }: SubtitleStudioProps) {
   const copy = STUDIO_UI_COPY[language];
@@ -111,6 +129,7 @@ export function SubtitleStudio({
   const feedbackTimeoutRef = useRef<number | null>(null);
   const feedbackSequenceRef = useRef(0);
   const cueElementsRef = useRef(new Map<number, HTMLElement>());
+  const conformSummaryRef = useRef<HTMLElement | null>(null);
   const undoRef = useRef<DesktopStudioCue[][]>([]);
   const redoRef = useRef<DesktopStudioCue[][]>([]);
   const [cues, setCues] = useState(() => cloneCues(document.cues));
@@ -129,9 +148,14 @@ export function SubtitleStudio({
   const [shiftMs, setShiftMs] = useState(0);
   const [revision, setRevision] = useState(0);
   const [openWarningCueId, setOpenWarningCueId] = useState<number | null>(null);
-  const [busy, setBusy] = useState<"recompose" | "save" | null>(null);
+  const [busy, setBusy] = useState<"recompose" | "save" | "conform" | null>(null);
   const [message, setMessage] = useState("");
   const [savedResult, setSavedResult] = useState<DesktopStudioSaveResult | null>(null);
+  const [conformOpen, setConformOpen] = useState(false);
+  const [revisedCut, setRevisedCut] = useState<DesktopMediaInspection | null>(null);
+  const [conformTrack, setConformTrack] = useState(document.trackOrdinal);
+  const [conformProgress, setConformProgress] = useState<DesktopConformProgress | null>(null);
+  const [conformError, setConformError] = useState("");
 
   const activeCueIndex = useMemo(
     () => cues.findIndex((cue) => currentMs >= cue.startMs && currentMs <= cue.endMs),
@@ -544,6 +568,47 @@ export function SubtitleStudio({
     }
   }
 
+  // El resumen aparece al final de una columna que ya viene llena, así que sin esto nace fuera de
+  // la parte visible: el usuario reconformaría y no vería que hay subtítulos esperando su criterio.
+  useEffect(() => {
+    if (conform) conformSummaryRef.current?.scrollIntoView({ block: "nearest" });
+  }, [conform]);
+
+  async function pickRevisedCut(): Promise<void> {
+    setConformError("");
+    try {
+      const inspection = await onPickRevisedCut();
+      if (!inspection) return;
+      setRevisedCut(inspection);
+      // Se propone la misma pista sobre la que se transcribió; si el corte nuevo no la tiene,
+      // se cae a la primera en vez de dejar seleccionada una que no existe.
+      const tracks = inspection.audioTracks.map((track) => track.audioOrdinal);
+      setConformTrack(tracks.includes(document.trackOrdinal) ? document.trackOrdinal : (tracks[0] ?? 0));
+    } catch (caught) {
+      setConformError(caught instanceof Error ? caught.message : String(caught));
+    }
+  }
+
+  async function runConform(): Promise<void> {
+    if (!revisedCut) return;
+    setBusy("conform");
+    setConformError("");
+    setConformProgress({ stage: "extrayendo-anterior", fraction: 0 });
+    const stopListening = window.sincro?.onConformProgress(setConformProgress);
+    try {
+      await onConform(revisedCut.path, conformTrack, cues, charactersPerLine, maxLines);
+      // No se cierra el panel ni se limpia nada más: el estudio se remonta con el corte nuevo y el
+      // resumen llega por la prop `conform`, que sobrevive a ese remontaje.
+      setConformOpen(false);
+    } catch (caught) {
+      setConformError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      stopListening?.();
+      setConformProgress(null);
+      setBusy(null);
+    }
+  }
+
   async function save(formats: DesktopStudioSaveFormat[]): Promise<void> {
     saveMenuRef.current?.removeAttribute("open");
     setBusy("save");
@@ -765,44 +830,76 @@ export function SubtitleStudio({
       </section>
 
       <aside className="studio-tools">
-        <div className="studio-player-controls">
-          <button type="button" onClick={togglePlayerPlayback} title={copy.playPause} aria-label={copy.playPause}><Icon name={playing ? "pause" : "play"}/></button>
-          <button type="button" onClick={toggleMuted} title={muted ? copy.unmute : copy.mute} aria-label={muted ? copy.unmute : copy.mute}><Icon name={muted ? "volumeOff" : "volume"}/></button>
-          <button type="button" onClick={() => { void toggleFullscreen(); }} title={copy.fullscreen} aria-label={copy.fullscreen}><Icon name="fullscreen"/></button>
-          <button
-            type="button"
-            className={`studio-snap-button ${magneticSnap ? "active" : ""}`}
-            onClick={() => setMagneticSnap((current) => !current)}
-            title={copy.magneticSnap}
-            data-tooltip={copy.magneticSnap}
-            aria-label={copy.magneticSnap}
-            aria-pressed={magneticSnap}
-          ><Icon name="magnet"/></button>
-          <div className={`studio-help ${helpOpen ? "open" : ""}`}>
-            <button type="button" onClick={() => setHelpOpen((current) => !current)} aria-label={copy.editorHelp} aria-expanded={helpOpen}><Icon name="help"/></button>
-            <div className="studio-help-popover" role="dialog" aria-label={copy.editorHelpTitle}>
-              <strong>{copy.editorHelpTitle}</strong>
-              <p>{copy.editorHelpBody}</p>
+        <div className="studio-tools-scroll">
+          <div className="studio-player-controls">
+            <button type="button" onClick={togglePlayerPlayback} title={copy.playPause} aria-label={copy.playPause}><Icon name={playing ? "pause" : "play"}/></button>
+            <button type="button" onClick={toggleMuted} title={muted ? copy.unmute : copy.mute} aria-label={muted ? copy.unmute : copy.mute}><Icon name={muted ? "volumeOff" : "volume"}/></button>
+            <button type="button" onClick={() => { void toggleFullscreen(); }} title={copy.fullscreen} aria-label={copy.fullscreen}><Icon name="fullscreen"/></button>
+            <button
+              type="button"
+              className={`studio-snap-button ${magneticSnap ? "active" : ""}`}
+              onClick={() => setMagneticSnap((current) => !current)}
+              title={copy.magneticSnap}
+              data-tooltip={copy.magneticSnap}
+              aria-label={copy.magneticSnap}
+              aria-pressed={magneticSnap}
+            ><Icon name="magnet"/></button>
+            <div className={`studio-help ${helpOpen ? "open" : ""}`}>
+              <button type="button" onClick={() => setHelpOpen((current) => !current)} aria-label={copy.editorHelp} aria-expanded={helpOpen}><Icon name="help"/></button>
+              <div className="studio-help-popover" role="dialog" aria-label={copy.editorHelpTitle}>
+                <strong>{copy.editorHelpTitle}</strong>
+                <p>{copy.editorHelpBody}</p>
+              </div>
             </div>
           </div>
-        </div>
-        <div className="studio-search">
-          <label><Icon name="search"/><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={copy.searchPlaceholder}/><span>{matchCount}</span></label>
-          <label><input value={replacement} onChange={(event) => setReplacement(event.target.value)} placeholder={copy.replacePlaceholder}/><button type="button" onClick={replaceAll} disabled={!search || busy !== null}>{copy.replaceAll}</button></label>
-        </div>
-        <div className="studio-layout-tools">
-          <label><span>{copy.characters}</span><input type="number" min="1" max="80" value={charactersPerLine} onChange={(event) => setCharactersPerLine(Math.max(1, Math.min(80, Number(event.target.value) || 1)))}/></label>
-          <label><span>{copy.lines}</span><select value={maxLines} onChange={(event) => setMaxLines(Number(event.target.value))}>{[1, 2, 3, 4].map((value) => <option value={value} key={value}>{value}</option>)}</select></label>
-          <button type="button" onClick={() => { void recompose(); }} disabled={busy !== null}><Icon name="spark"/> {copy.recompose}</button>
-        </div>
-        <div className="studio-shift">
-          <label><span>{copy.shiftMs}</span><input type="number" step="10" value={shiftMs} onChange={(event) => setShiftMs(Number(event.target.value) || 0)}/></label>
-          <button type="button" onClick={applyShift} disabled={shiftMs === 0 || busy !== null}>{copy.applyShift}</button>
-        </div>
-        <div className="studio-health">
-          <span><strong>{cues.length}</strong> {copy.cues}</span>
-          <span><strong>{warningCount}</strong> {copy.issues}</span>
-          <span><strong>{manualCount}</strong> {copy.manualEdits}</span>
+          <div className="studio-search">
+            <label><Icon name="search"/><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={copy.searchPlaceholder}/><span>{matchCount}</span></label>
+            <label><input value={replacement} onChange={(event) => setReplacement(event.target.value)} placeholder={copy.replacePlaceholder}/><button type="button" onClick={replaceAll} disabled={!search || busy !== null}>{copy.replaceAll}</button></label>
+          </div>
+          <div className="studio-layout-tools">
+            <label><span>{copy.characters}</span><input type="number" min="1" max="80" value={charactersPerLine} onChange={(event) => setCharactersPerLine(Math.max(1, Math.min(80, Number(event.target.value) || 1)))}/></label>
+            <label><span>{copy.lines}</span><select value={maxLines} onChange={(event) => setMaxLines(Number(event.target.value))}>{[1, 2, 3, 4].map((value) => <option value={value} key={value}>{value}</option>)}</select></label>
+            <button type="button" onClick={() => { void recompose(); }} disabled={busy !== null}><Icon name="spark"/> {copy.recompose}</button>
+          </div>
+          <div className="studio-shift">
+            <label><span>{copy.shiftMs}</span><input type="number" step="10" value={shiftMs} onChange={(event) => setShiftMs(Number(event.target.value) || 0)}/></label>
+            <button type="button" onClick={applyShift} disabled={shiftMs === 0 || busy !== null}>{copy.applyShift}</button>
+          </div>
+          <div className="studio-conform-launch">
+            <button
+              type="button"
+              onClick={() => { setConformOpen(true); setConformError(""); }}
+              disabled={busy !== null || cues.length === 0}
+              data-tooltip={copy.conformExplanation}
+            ><Icon name="merge"/> {copy.conform}</button>
+          </div>
+          <div className="studio-health">
+            <span><strong>{cues.length}</strong> {copy.cues}</span>
+            <span><strong>{warningCount}</strong> {copy.issues}</span>
+            <span><strong>{manualCount}</strong> {copy.manualEdits}</span>
+          </div>
+
+        {conform && <section className="studio-conform-summary" ref={conformSummaryRef} aria-label={copy.conformResultTitle}>
+          <header>
+            <div>
+              <strong>{copy.conformResultTitle}</strong>
+              <span>{copy.conformCoverage.replace("{percent}", String(Math.round(conform.targetCoverage * 100)))} · {copy.conformMoved.replace("{count}", String(conform.cues.length))} · {copy.conformRegions.replace("{count}", String(conform.runs))}</span>
+            </div>
+            <button type="button" onClick={onDismissConform} aria-label={copy.conformDismiss}><Icon name="x"/></button>
+          </header>
+          {conform.orphans.length === 0
+            ? <p className="success">{copy.conformNoOrphans}</p>
+            : <>
+              <p>{copy.conformOrphansHeading.replace("{count}", String(conform.orphans.length))}</p>
+              <ul>
+                {conform.orphans.map((orphan) => <li key={`${orphan.startMs}-${orphan.text.slice(0, 24)}`}>
+                  <b>{formatStudioTime(orphan.startMs)}</b>
+                  <span>{orphan.text}</span>
+                  <small>{copy.conformOrphanReasons[orphan.reason]}</small>
+                </li>)}
+              </ul>
+            </>}
+        </section>}
         </div>
       </aside>
 
@@ -940,5 +1037,57 @@ export function SubtitleStudio({
         </div>
       </details>
     </footer>
+
+    {conformOpen && <div className="studio-modal-backdrop">
+      <section className="studio-conform-modal" role="dialog" aria-modal="true" aria-labelledby="studio-conform-title">
+        <header>
+          <span className="eyebrow">{copy.conform}</span>
+          <h2 id="studio-conform-title">{copy.conformTitle}</h2>
+          <p>{copy.conformExplanation}</p>
+        </header>
+
+        <div className="studio-conform-pick">
+          <button type="button" onClick={() => { void pickRevisedCut(); }} disabled={busy !== null}>
+            <Icon name="folder"/> {revisedCut ? copy.conformChangeFile : copy.conformPickFile}
+          </button>
+          {revisedCut && <div className="studio-conform-file">
+            <strong>{revisedCut.filename}</strong>
+            <span>{formatStudioTime(revisedCut.durationMs)}</span>
+          </div>}
+        </div>
+
+        {revisedCut && revisedCut.audioTracks.length > 1 && <label className="studio-conform-track">
+          <span>{copy.conformTrack}</span>
+          <select
+            value={conformTrack}
+            onChange={(event) => setConformTrack(Number(event.target.value))}
+            disabled={busy !== null}
+          >
+            {revisedCut.audioTracks.map((track) => <option key={track.audioOrdinal} value={track.audioOrdinal}>
+              {track.audioOrdinal + 1} · {track.title || track.language || track.codec}
+            </option>)}
+          </select>
+        </label>}
+
+        {conformProgress && <div className="studio-conform-progress" role="status">
+          <span className="pulse"/>
+          <strong>{copy.conformStages[conformProgress.stage]}</strong>
+          <i style={{ width: `${Math.round(conformProgress.fraction * 100)}%` }}/>
+        </div>}
+
+        {conformError && <p className="error">{conformError}</p>}
+
+        <footer>
+          <button type="button" onClick={() => setConformOpen(false)} disabled={busy === "conform"}>{copy.conformCancel}</button>
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => { void runConform(); }}
+            disabled={!revisedCut || busy !== null || cues.length === 0}
+          ><Icon name="spark"/> {busy === "conform" ? copy.conformRunning : copy.conformRun}</button>
+        </footer>
+      </section>
+    </div>}
+
   </div>;
 }

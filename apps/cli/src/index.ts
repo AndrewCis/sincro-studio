@@ -36,6 +36,7 @@ import { inspectPythonRuntime, selectPythonRuntime } from "../../../packages/pyt
 import {
   buildConformMapping,
   buildFingerprint,
+  buildSourcePhases,
   conformCues,
   readPcmMono16,
   summariseConform
@@ -503,8 +504,10 @@ async function commandConform(args: ParsedArguments): Promise<void> {
   const [before, after] = await Promise.all([extract(original, "anterior.wav"), extract(revised, "nuevo.wav")]);
 
   process.stderr.write("Comparando y construyendo el mapa de tiempos\n");
+  // El corte anterior se analiza en varias fases: el montador no corta en múltiplos del salto de
+  // análisis, y sin eso las ventanas de los dos cortes miden el mismo audio en instantes distintos.
   const mapping = buildConformMapping(
-    buildFingerprint(before),
+    buildSourcePhases(before),
     buildFingerprint(after),
     { minimumRunMs: numberFlag(args, "min-run", 1_000) }
   );

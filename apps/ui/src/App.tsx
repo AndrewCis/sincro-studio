@@ -8,6 +8,7 @@ import type {
   DesktopJobProgress,
   DesktopModelsSnapshot,
   DesktopJobResult,
+  DesktopConformResult,
   DesktopMediaInspection,
   DesktopQueueItemRecord,
   DesktopStudioCue,
@@ -224,6 +225,9 @@ export function App() {
   const [recordingText, setRecordingText] = useState(false);
   const [studioTarget, setStudioTarget] = useState<StudioTarget | null>(null);
   const [studioDocument, setStudioDocument] = useState<DesktopStudioDocument | null>(null);
+  // El resultado del reconformado vive fuera del estudio porque éste se remonta al cambiar el corte.
+  const [studioConform, setStudioConform] = useState<DesktopConformResult | null>(null);
+  const [conformedFilename, setConformedFilename] = useState("");
   const [studioLoading, setStudioLoading] = useState(false);
   const [studioError, setStudioError] = useState("");
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -780,6 +784,8 @@ export function App() {
     if (!window.sincro) return;
     setStudioTarget(target);
     setStudioDocument(null);
+    setStudioConform(null);
+    setConformedFilename("");
     setStudioError("");
     setStudioLoading(true);
     try {
@@ -805,6 +811,8 @@ export function App() {
   function closeSubtitleStudio(): void {
     setStudioTarget(null);
     setStudioDocument(null);
+    setStudioConform(null);
+    setConformedFilename("");
     setStudioError("");
     setStudioLoading(false);
   }
@@ -819,6 +827,55 @@ export function App() {
       charactersPerLine,
       maxLines: lines
     });
+  }
+
+  /** Elige el medio de la versión nueva del corte. Inspeccionarlo es lo que lo autoriza. */
+  async function pickRevisedCut(): Promise<DesktopMediaInspection | null> {
+    if (!window.sincro) return null;
+    const path = await window.sincro.pickMedia();
+    if (!path) return null;
+    return window.sincro.inspectMedia(path);
+  }
+
+  /**
+   * Traslada los subtítulos al corte nuevo y **reemplaza el documento del estudio**.
+   *
+   * El estudio se remonta al cambiar `mediaUrl`, y eso es deliberado: el historial de deshacer
+   * guarda tiempos del corte anterior, así que deshacer después del traslado colocaría subtítulos
+   * de la versión vieja sobre el video nuevo. Los huérfanos viven fuera del estudio justamente para
+   * sobrevivir a ese remontaje.
+   */
+  async function conformStudio(
+    revisedPath: string,
+    trackOrdinal: number,
+    cues: DesktopStudioCue[],
+    charactersPerLine: number,
+    lines: number
+  ): Promise<DesktopConformResult> {
+    if (!window.sincro || !studioDocument) throw new Error("La sesión de revisión ya no está disponible.");
+    const result = await window.sincro.conformStudio({
+      sessionId: studioDocument.sessionId,
+      revisedPath,
+      trackOrdinal,
+      cues,
+      charactersPerLine,
+      maxLines: lines
+    });
+    setStudioDocument({
+      ...studioDocument,
+      mediaUrl: result.mediaUrl,
+      waveformDataUrl: result.waveformDataUrl,
+      durationMs: result.durationMs,
+      sourceStartMs: 0,
+      trackOrdinal,
+      charactersPerLine,
+      maxLines: lines,
+      cues: result.cues,
+      warningCount: result.warningCount
+    });
+    setStudioConform(result);
+    setConformedFilename(revisedPath.split(/[\\/]/u).at(-1) ?? revisedPath);
+    return result;
   }
 
   async function saveStudio(
@@ -1382,12 +1439,17 @@ export function App() {
     {studioTarget && studioLoading && <div className="studio-shell studio-loading" role="dialog" aria-modal="true"><span className="pulse"/><strong>{studioCopy.loading}</strong></div>}
     {studioTarget && !studioLoading && studioError && <div className="studio-shell studio-loading studio-load-error" role="dialog" aria-modal="true"><Icon name="warning"/><strong>{copy.stepFailed}</strong><p>{studioError}</p><button className="primary-button" type="button" onClick={closeSubtitleStudio}>{studioCopy.close}</button></div>}
     {studioTarget && studioDocument && <SubtitleStudio
+      key={studioDocument.mediaUrl}
       document={studioDocument}
-      filename={studioTarget.inspection.filename}
+      filename={studioConform ? conformedFilename : studioTarget.inspection.filename}
       language={uiLanguage}
       onClose={closeSubtitleStudio}
       onRecompose={recomposeStudio}
       onSave={saveStudio}
+      onPickRevisedCut={pickRevisedCut}
+      onConform={conformStudio}
+      conform={studioConform}
+      onDismissConform={() => setStudioConform(null)}
       onOpenFolder={() => { void window.sincro?.openOutput(studioTarget.result.outputDirectory); }}
     />}
     {recordingOutputOpen && <div className="modal-backdrop recording-output-backdrop">

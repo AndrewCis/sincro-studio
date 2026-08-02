@@ -179,3 +179,18 @@ Este registro evita que otro desarrollador vuelva a discutir decisiones ya tomad
 **Actualización del 1 de agosto de 2026:** P0-08 confirmó que los cinco modelos permiten uso comercial y redistribución, así que **no hay presión de licencia para sustituir ninguno**. La lista corta de candidatos queda sólo como seguro frente al riesgo de Apple Silicon. Además, Cohere Transcribe declara soporte de runtime en `mlx-audio`, lo que baja ese riesgo si se confirma en MAC-1. Ver `MODEL_AND_BINARY_LICENSES.md`.
 
 **Consecuencia:** ninguna función nueva puede asumir que el modelo es Cohere o Qwen fuera de `workers/local-asr/worker.py`. La elección de MAC-0 de separar dispositivo y métricas de `nvidia-smi` cubre la mitad del trabajo de sustitución, así que no se presupuesta dos veces. La evaluación de candidatos se hace dentro de P0-08, junto con la licencia, porque son la misma decisión: un modelo que no permita uso comercial obliga a cambiar igual. Ver `ARCHITECTURE.md`, sección “Cambiar el modelo del motor local”.
+
+## D-026 — La huella de reconformado mide cambios relativos, no muestras exactas
+
+**Estado:** vigente; aplicado y medido el 2 de agosto de 2026.
+
+**Decisión:** la huella de `packages/conform-core` describe cada fotograma con 32 bits que responden a «¿esta sub-banda subió más que la de al lado respecto al fotograma anterior?», y la comparación entre fotogramas es por distancia de Hamming con tolerancia, no por igualdad de códigos. El corte anterior se analiza además en cuatro fases desplazadas dentro del salto de análisis.
+
+**Motivo:** el diseño anterior partía de que «el audio que sobrevive es idéntico, no parecido». Es cierto en la línea de tiempo del montador y falso en el archivo que exporta. Medido sobre voz real: energía absoluta más tasa de cruces por cero daba 0 de 118 cues con un AAC de por medio, porque el códec altera la forma de onda y los cruces por cero viven en los agudos, que es lo primero que se descarta al comprimir. Una diferencia entre bandas y además entre fotogramas se lleva por delante tanto un cambio de nivel general como una atenuación uniforme de una zona del espectro.
+
+**Lo que la medición obligó a añadir, y que no estaba en el diseño inicial:**
+
+- Un **suelo por banda proporcional a la energía del fotograma**. Sin él, las bandas sin contenido conservan restos numéricos —del orden de 1e-8 frente a 1e4— cuyo signo cambia al azar entre fotogramas. Un tono puro dedicaba 30 de sus 33 bandas a emitir ruido. No es un caso de laboratorio: vaciar las bandas flojas es exactamente lo que hace un códec con pérdida, así que esos bits eran ruido justo donde más falta hacía la señal.
+- **Cuatro fases de análisis del origen.** El montador no corta en múltiplos del salto de análisis. Con las rejillas alineadas, dos fragmentos del mismo audio distan 0,00 bits; con medio salto de desfase, 8,6 de 32 — casi toda la tolerancia consumida antes de que el códec haga nada. Cuatro fases dejan el residuo en unos 2 bits, a cambio de cuadruplicar el índice del corte anterior, que es la parte barata.
+
+**Consecuencia:** `Fingerprint` lleva `offsetMs` y `MatchedRun` lleva `sourceOffsetMs`; cualquier consumidor debe traducir fotogramas a milisegundos con `runContaining`/`remapMs` en vez de multiplicar por `frameMs` por su cuenta. El umbral de 10 bits sobre 32 no es holgado por accidente: dos fotogramas sin relación distan unos 16 con desviación de 2,8, así que subirlo empieza a unir material distinto. La precisión queda acotada por la rejilla del corte nuevo, que no está en fases: 16 ms en el peor caso, por debajo de un fotograma de vídeo. Un tono sostenido no produce huella utilizable, y ninguna huella temporal puede producirla: si el espectro no cambia, no hay nada que diga en qué instante estás.

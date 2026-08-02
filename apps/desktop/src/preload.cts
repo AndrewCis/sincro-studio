@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { AzureDeviceCodePrompt, AzureSettingsInput, DesktopJobProgress, DesktopModelProgress, RemoteMediaProgress, SincroDesktopApi, StartLocalJobRequest } from "./contracts.js";
+import type { AzureDeviceCodePrompt, AzureSettingsInput, DesktopConformProgress, DesktopJobProgress, DesktopModelProgress, RemoteMediaProgress, SincroDesktopApi, StartLocalJobRequest } from "./contracts.js";
 
 const api: SincroDesktopApi = {
   getComputeCapabilities: () => ipcRenderer.invoke("compute:capabilities"),
@@ -27,6 +27,12 @@ const api: SincroDesktopApi = {
   openStudio: (request) => ipcRenderer.invoke("studio:open", request),
   recomposeStudio: (request) => ipcRenderer.invoke("studio:recompose", request),
   saveStudio: (request) => ipcRenderer.invoke("studio:save", request),
+  conformStudio: (request) => ipcRenderer.invoke("studio:conform", request),
+  onConformProgress: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: DesktopConformProgress) => listener(progress);
+    ipcRenderer.on("studio:conform-progress", handler);
+    return () => ipcRenderer.removeListener("studio:conform-progress", handler);
+  },
   exportDiagnostics: (request) => ipcRenderer.invoke("diagnostics:export", request),
   setWindowFullscreen: (enabled) => ipcRenderer.invoke("window:fullscreen:set", enabled) as Promise<boolean>,
   startLocalJob: (request: StartLocalJobRequest) => ipcRenderer.invoke("job:start", request),
