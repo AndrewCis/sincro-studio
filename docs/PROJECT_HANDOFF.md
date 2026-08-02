@@ -419,7 +419,7 @@ Existe un E2E que genera/inspecciona un MP4 de 61 minutos y extrae correctamente
 
 ### Automatización
 
-En la verificación del 1 de agosto de 2026 pasaron **99 pruebas TypeScript y 27 pruebas Python**. Cubren compositor, media, mux, cola, contratos, Azure simulado, local/translator JSONL, enlaces, estudio, diagnósticos y plugins. El conteo definitivo debe tomarse de la salida de `pnpm test` y `pnpm test:python`, no de documentos históricos.
+En la verificación del 2 de agosto de 2026 pasaron **164 pruebas TypeScript y 33 pruebas Python**. Cubren compositor, media, mux, cola, contratos, Azure simulado, local/translator JSONL, enlaces, estudio, diagnósticos y plugins. El conteo definitivo debe tomarse de la salida de `pnpm test` y `pnpm test:python`, no de documentos históricos.
 
 ## 6. Seguridad y privacidad
 

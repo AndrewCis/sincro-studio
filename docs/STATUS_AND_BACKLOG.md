@@ -21,8 +21,8 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Repositorio Git inicializado | ✅ | Línea base `baseline-0.0.1` creada el 1 de agosto de 2026 con la suite en verde. |
 | Lockfile y versiones Node | ✅ | pnpm lock, Node >=22, pnpm 10.12.4. |
 | TypeScript estricto | ✅ | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`. |
-| Pruebas TypeScript | ✅ | 99 tests pasaron el 1 de agosto de 2026. |
-| Pruebas Python | ✅ | 27 tests pasaron el 1 de agosto de 2026. |
+| Pruebas TypeScript | ✅ | 164 tests el 2 de agosto de 2026 (1 saltada donde el sistema de archivos ignora `chmod`). |
+| Pruebas Python | ✅ | 33 tests el 2 de agosto de 2026. |
 | Build Electron/React de desarrollo | ✅ | `pnpm build` y `pnpm desktop:start`. |
 | CI en GitHub/otro proveedor | ⬜ | No hay workflow. |
 | Lint/format automatizado | ⬜ | No hay ESLint/Prettier/Ruff configurados. |

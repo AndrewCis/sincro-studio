@@ -88,7 +88,7 @@ pnpm test:python
 pnpm build
 ```
 
-En la verificación del 1 de agosto de 2026 pasaron **99 tests TypeScript y 27 Python**. Los conteos de `docs/PHASE_0.md` son históricos. La salida del comando actual es siempre la autoridad.
+En la verificación del 2 de agosto de 2026 pasaron **164 tests TypeScript y 33 Python**. Los conteos de `docs/PHASE_0.md` son históricos. La salida del comando actual es siempre la autoridad.
 
 Qué valida cada comando:
 
