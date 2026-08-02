@@ -236,6 +236,23 @@ powershell -ExecutionPolicy Bypass -File .\scripts\prepare-premiere-plugin.ps1
 
 Crea `artifacts\plugins\com.sincrostudio.premiere`. Para cargarlo se necesita Premiere 25.6+ y UXP Developer Tool 2.2+. En el equipo auditado esa herramienta no estaba instalada; no afirmar validación dentro de Premiere hasta ejecutar el protocolo real.
 
+## 8.1 Modelos
+
+Ver estado, espacio y qué falta:
+
+```powershell
+pnpm models
+```
+
+Reparar un modelo con restos de una descarga interrumpida, o eliminarlo por completo:
+
+```powershell
+pnpm models -- --repair translation-compatibility
+pnpm models -- --remove translation-quality --confirm
+```
+
+Sin `--confirm` el comando enseña el plan y no toca nada. La reparación conserva los archivos sanos, así que arreglar un modelo de 15 GB al que le falta una parte cuesta esa parte y no los 15 GB.
+
 ## 9. Datos y limpieza
 
 Datos de usuario:

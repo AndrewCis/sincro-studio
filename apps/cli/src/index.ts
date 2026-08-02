@@ -16,10 +16,13 @@ import {
 } from "../../../packages/job-core/src/index.js";
 import {
   checkDiskSpace,
+  executeCleanupPlan,
   freeDiskBytes,
   inspectModelCatalog,
   missingRequiredModels,
   planModelDownloads,
+  planModelRemoval,
+  planModelRepair,
   MODEL_CATALOG
 } from "../../../packages/model-core/src/index.js";
 import {
@@ -375,9 +378,65 @@ function help(): void {
 `);
 }
 
+/**
+ * Estado de los modelos y mantenimiento de la caché.
+ *
+ * Nada se elimina sin `--confirm`. Sin esa bandera el comando enseña el plan y termina, que es la
+ * misma forma que tienen las exportaciones: primero se ve qué va a pasar, después se autoriza.
+ */
+async function commandModels(args: ParsedArguments): Promise<void> {
+  const cacheRoot = stringFlag(args, "cache") ?? process.env.HF_HOME ?? huggingFaceCacheDirectory();
+  const states = await inspectModelCatalog(cacheRoot);
+  const repairId = stringFlag(args, "repair");
+  const removeId = stringFlag(args, "remove");
+  const confirmed = hasFlag(args, "confirm");
+
+  if (!repairId && !removeId) {
+    const freeBytes = await freeDiskBytes(cacheRoot).catch(() => null);
+    console.log(`Caché: ${cacheRoot}`);
+    console.log(freeBytes === null
+      ? "Espacio libre: no reportado por el sistema."
+      : `Espacio libre: ${(freeBytes / 1024 ** 3).toFixed(1)} GB`);
+    for (const state of states) {
+      const size = (state.descriptor.approximateBytes / 1024 ** 3).toFixed(1);
+      console.log(`\n${state.descriptor.id}  [${state.status}]  ~${size} GB  ${state.descriptor.requirement}`);
+      console.log(`  ${state.descriptor.repository} · ${state.descriptor.license}`);
+      console.log(`  ${state.detail}`);
+      if (state.status !== "ready") console.log(`  ${state.descriptor.neededFor}`);
+    }
+    const pending = missingRequiredModels(states);
+    console.log(pending.length === 0
+      ? "\nLa ruta local tiene todo lo que necesita."
+      : `\nFaltan ${pending.length} modelo(s) obligatorio(s) para poder transcribir en este equipo.`);
+    return;
+  }
+
+  const targetId = repairId ?? removeId;
+  const state = states.find((candidate) => candidate.descriptor.id === targetId);
+  if (!state) throw new Error(`No existe el modelo '${targetId}'. Ejecuta el comando sin argumentos para verlos.`);
+
+  const plan = repairId
+    ? await planModelRepair(cacheRoot, state.descriptor, state)
+    : await planModelRemoval(cacheRoot, state.descriptor);
+
+  console.log(`${repairId ? "Reparar" : "Eliminar"} ${plan.modelId} (${plan.repository})`);
+  console.log(`  ${plan.detail}`);
+  console.log(`  Archivos afectados: ${plan.items.length}`);
+  console.log(`  Espacio que se libera: ${(plan.freedBytes / 1024 ** 2).toFixed(0)} MiB`);
+  if (plan.removesRequiredModel) console.log("  AVISO: es un modelo obligatorio para la ruta local.");
+
+  if (!confirmed) {
+    console.log("\nNo se eliminó nada. Añade --confirm para aplicar este plan.");
+    return;
+  }
+  const result = await executeCleanupPlan(cacheRoot, plan, { confirmed: true });
+  console.log(`\nEliminados ${result.removedItems} archivo(s); ${(result.freedBytes / 1024 ** 2).toFixed(0)} MiB libres.`);
+}
+
 async function main(): Promise<void> {
   const args = parseArguments(process.argv.slice(2));
   if (args.command === "inspect") await commandInspect(args);
+  else if (args.command === "models") await commandModels(args);
   else if (args.command === "preflight") await commandPreflight(args);
   else if (args.command === "run") await commandRun(args);
   else if (args.command === "recompose") await commandRecompose(args);

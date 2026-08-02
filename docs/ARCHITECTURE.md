@@ -60,7 +60,7 @@ apps/
 
 packages/
   platform-core/                   backend cuda/mps/cpu, memoria y resolución de runtimes
-  model-core/                      catálogo de modelos, estado de la caché, descarga reanudable y preflight de disco
+  model-core/                      catálogo de modelos, estado de la caché, descarga reanudable, limpieza y preflight de disco
   media-core/                      ffprobe, pista/canal, PCM, mux sin recodificar
   job-core/                        bloques y checkpoints completos
   provider-contracts/              resultado normalizado y restauración de puntuación

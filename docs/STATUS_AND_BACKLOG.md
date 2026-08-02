@@ -69,7 +69,8 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Verificación de integridad de modelos | ✅ | Pesos ausentes, descargas a medias, tamaños que no coinciden con el manifiesto y `sha256` de cada archivo LFS al descargarlo. |
 | Preflight de espacio en disco | ✅ | `pnpm preflight` informa espacio requerido, libre y faltante, con margen. Un volumen que no reporta espacio no bloquea, pero se marca como no verificado. |
 | Descarga reanudable de modelos | ✅ | Reanuda por rangos HTTP, verifica `sha256` de los pesos, cancela sin perder lo bajado y detecta un servidor que ignora `Range`. Origen configurable: Hugging Face, espejo o alojamiento propio. |
-| UI de descarga, progreso y espacio | ⬜ | Necesaria para distribución. |
+| Reparar y eliminar modelos | ✅ | Plan y ejecución separados: sin `--confirm` no se borra nada, se conserva lo sano y una ruta fuera de la caché invalida el plan entero. `pnpm models`. |
+| UI de descarga, progreso y espacio | ⬜ | Único punto de P0-03 que falta, junto con bloquear un trabajo cuando falta un modelo obligatorio. |
 | Benchmark real RTX 3070 10 min | ✅ | 4.614 MiB pico, 59 s. |
 | Benchmark real 60–90 min | ⬜ | Puerta de salida de Fase 3 aún abierta. |
 
