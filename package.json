@@ -2,6 +2,7 @@
   "name": "sincro-studio",
   "version": "0.0.1",
   "private": true,
+  "main": "dist/apps/desktop/src/main.js",
   "type": "module",
   "packageManager": "pnpm@10.12.4",
   "engines": {
@@ -27,6 +28,7 @@
     "desktop:dev": "concurrently -k -s first \"pnpm ui:dev\" \"pnpm desktop:dev:wait\"",
     "predesktop:start": "pnpm desktop:prepare",
     "desktop:start": "pnpm build && electron dist/apps/desktop/src/main.js",
+    "package": "pnpm build && electron-builder --win --publish never",
     "desktop:launcher": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows-launcher.ps1"
   },
   "dependencies": {
@@ -42,6 +44,7 @@
     "concurrently": "^10.0.3",
     "cross-env": "^10.1.0",
     "electron": "^43.2.0",
+    "electron-builder": "^26.15.3",
     "tsx": "^4.20.3",
     "typescript": "^5.8.3",
     "vite": "^8.1.5",

@@ -95,9 +95,12 @@ if (layout.packaged) {
   process.env.SINCRO_FFMPEG ??= join(sidecarDirectory(layout), `ffmpeg${suffix}`);
   process.env.SINCRO_FFPROBE ??= join(sidecarDirectory(layout), `ffprobe${suffix}`);
 }
+// PowerShell no puede ejecutar un script desde dentro del asar, asi que estando instalada vive
+// en resources junto a los sidecars.
+const scriptsRoot = app.isPackaged ? join(process.resourcesPath, "scripts") : join(repositoryRoot, "scripts");
 const azureRuntime = new AzureRuntime(
   join(app.getPath("userData"), "azure-settings.bin"),
-  join(repositoryRoot, "scripts", "windows-credential-store.ps1")
+  join(scriptsRoot, "windows-credential-store.ps1")
 );
 const remoteMedia = new RemoteMediaService(
   join(app.getPath("userData"), "link-cache"),

@@ -1,0 +1,69 @@
+# Empaquetado de Sincro Studio.
+#
+# Dos decisiones que explican casi toda la configuración:
+#
+#   1. El runtime de Python NO viaja aquí. Con torch son 3,5 GB y convertirían un instalador de
+#      377 MB en uno de casi 4 GB. Se descarga después de instalar, igual que los modelos, para que
+#      la aplicación abra en segundos y funcione por Azure de inmediato.
+#   2. `files` es una lista de lo que entra, no de lo que se excluye. Con una lista de exclusiones,
+#      cualquier dependencia nueva se colaría en el instalador sin que nadie lo note; y en este
+#      proyecto eso tiene consecuencias legales: `ffmpeg-static` es GPL-3.0 y meterlo en el paquete
+#      desharía P0-09 por completo.
+
+appId: com.sincrostudio.desktop
+productName: Sincro Studio
+copyright: Sincro Studio
+
+directories:
+  output: dist-installer
+  buildResources: assets
+
+# Sólo lo que la aplicación necesita para ejecutarse.
+files:
+  - dist/apps/**
+  - dist/packages/**
+  - apps/ui/dist/**
+  - package.json
+  # Los binarios de desarrollo son compilaciones GPL y no pueden distribuirse (D-025).
+  - "!node_modules/ffmpeg-static/**"
+  - "!node_modules/ffprobe-static/**"
+  - "!dist/tests/**"
+
+# Archivos que deben existir en disco de verdad: Python no puede importar desde dentro del asar
+# y PowerShell no puede ejecutar un script empaquetado.
+extraResources:
+  - from: sidecars/ffmpeg
+    to: sidecars/ffmpeg
+  - from: workers
+    to: workers
+    filter:
+      - "**/*.py"
+      - "**/requirements.txt"
+      - "!**/__pycache__/**"
+      - "!**/tests/**"
+      - "!**/.cache/**"
+  - from: scripts/windows-credential-store.ps1
+    to: scripts/windows-credential-store.ps1
+
+asar: true
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: assets/sincro-studio.ico
+  # Sin firma todavía: hace falta un certificado. Windows SmartScreen avisará hasta entonces.
+  signAndEditExecutable: true
+
+nsis:
+  # Instalación por usuario: no pide permisos de administrador, que es una fricción innecesaria
+  # para una herramienta de escritorio de un solo usuario.
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Sincro Studio
+  # Desinstalar no debe llevarse los subtítulos ni los trabajos del usuario. Los modelos y la cola
+  # viven en %APPDATA% y se conservan a propósito; limpiarlos es una acción aparte y explícita.
+  deleteAppDataOnUninstall: false

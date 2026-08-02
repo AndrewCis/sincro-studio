@@ -272,11 +272,17 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 **Aceptación:** `git status` limpio, ningún modelo/secreto/artefacto pesado versionado, tag de baseline y comandos de restauración documentados.  
 **No hacer automáticamente:** commit/push sin petición expresa.
 
-#### P0-02 — Instalador Windows autónomo — 🧪 portabilidad de rutas hecha, falta empaquetar
+#### P0-02 — Instalador Windows autónomo — 🧪 instalador construido, falta el runtime de Python
 
 **Hecho el 2 de agosto de 2026:** `RuntimeLayout` separa recursos de sólo lectura y datos del usuario, y estando instalada la caché de modelos va a `%APPDATA%` en vez de junto a la aplicación, que no es escribible. Se admiten un Python incluido y uno descargado después sin rediseñar nada. En desarrollo no cambia ninguna ruta. 7 tests cubren la selección, incluido que la caché nunca caiga en la carpeta de instalación.
 
-**Falta:** elegir herramienta de empaquetado, decidir si el runtime de Python viaja en el instalador o se descarga, y la firma de código.
+**Hecho también el 2 de agosto de 2026:** electron-builder 26.15.3 con NSIS. `pnpm package` produce `Sincro Studio Setup 0.0.1.exe`, **113 MB**, 410 MB desempaquetado. La aplicación empaquetada arranca y abre su ventana. Verificado sobre el paquete: no se coló ningún binario GPL, los sidecars LGPL viajan con su `COPYING.LGPLv2.1`, los 11 archivos de los workers de Python están como archivos reales fuera del asar, y ni `.venv`, ni la caché de modelos, ni `artifacts`, ni `docs`, ni `tests` entraron.
+
+Decisiones registradas en `electron-builder.yml`: `files` es lista de inclusión y no de exclusión, porque con exclusiones cualquier dependencia nueva se cuela sin que nadie lo note —y `ffmpeg-static` es GPL-3.0, así que habría deshecho P0-09 en silencio—; instalación por usuario, sin pedir administrador; y `deleteAppDataOnUninstall: false`, para que desinstalar no se lleve subtítulos, cola ni modelos.
+
+**Falta:** el runtime de Python. Se decidió descargarlo después de instalar en vez de incluirlo, así que hace falta el mecanismo de arranque —descarga de un Python embebido más `torch`, unos 3,5 GB— reutilizando la descarga reanudable de P0-03. Sin eso, una instalación limpia abre y funciona por Azure, pero no puede transcribir en local. También falta la firma de código, que necesita certificado.
+
+**Nota de entorno:** empaquetar exige `pnpm` en el `PATH`. electron-builder lo detecta por el lockfile y lo invoca para leer el árbol de dependencias; si no está, falla con `No JSON content found in output`, que no da ninguna pista del motivo real.
 
 
 **Motivo:** el `.exe` actual no funciona fuera del repositorio.  

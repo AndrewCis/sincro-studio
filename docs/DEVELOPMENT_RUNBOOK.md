@@ -186,6 +186,26 @@ No colocar valores en `.env` versionado. Preferir variables de una única sesió
 
 Toda prueba Azure puede generar coste. Pedir autorización antes de crear trabajos reales.
 
+## 7.0 Empaquetado
+
+```powershell
+pnpm package
+```
+
+Produce `dist-installer\Sincro Studio Setup 0.0.1.exe` con electron-builder y NSIS.
+
+**Requiere `pnpm` en el `PATH`.** electron-builder lo detecta por `pnpm-lock.yaml` y lo invoca para leer el árbol de dependencias; si no lo encuentra, el build muere con `No JSON content found in output`, un mensaje que no apunta al problema real.
+
+El instalador **no incluye el runtime de Python**: con `torch` serían 3,5 GB y convertirían 113 MB en casi 4. Se descarga después de instalar, como los modelos. Una instalación limpia abre y funciona por Azure; la ruta local necesita esa descarga.
+
+Antes de publicar un paquete conviene comprobar qué contiene:
+
+```powershell
+Get-ChildItem dist-installer\win-unpacked -Recurse -Filter *.exe | Select-Object FullName
+```
+
+Ningún binario de `ffmpeg-static` debe aparecer: es GPL-3.0 y no puede distribuirse (D-025). `files` en `electron-builder.yml` es una lista de inclusión precisamente para que una dependencia nueva no se cuele sola.
+
 ## 7.1 Sidecar de FFmpeg
 
 El FFmpeg de desarrollo (`ffmpeg-static`) es una compilación GPL-3.0 y **no puede distribuirse** con el producto (D-025). Para empaquetar hace falta una compilación LGPL propia.

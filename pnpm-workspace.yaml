@@ -8,6 +8,7 @@ onlyBuiltDependencies:
   - ffmpeg-static
 allowBuilds:
   electron: true
+  electron-winstaller: set this to true or false
   esbuild: true
   ffmpeg-static: true
 minimumReleaseAgeExclude:
