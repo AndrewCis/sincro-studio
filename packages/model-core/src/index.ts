@@ -50,7 +50,8 @@ export const MODEL_CATALOG: readonly ModelDescriptor[] = [
     approximateBytes: Math.round(4.14 * GIB),
     neededFor: "Transcribir en este equipo. Sin él sólo queda la ruta de Azure.",
     requirement: "required",
-    minimumFreeMemoryMiB: 4_800,
+    // Pico real medido sobre 189 minutos de material: 5.854 MiB. Ver `providers/local.ts`.
+    minimumFreeMemoryMiB: 5_900,
     license: "Apache-2.0"
   },
   {

@@ -119,6 +119,47 @@ WER                   no medido: no había referencia humana
 
 Esta prueba valida funcionamiento y memoria, no precisión lingüística cuantitativa.
 
+### Corpus completo: 13 archivos, 189 minutos — 2 de agosto de 2026
+
+Curso de chocolatería en español ecuatoriano, un hablante, e-learning. Ejecutado con
+`pnpm benchmark:corpus`, un proceso por archivo.
+
+```text
+Archivos            13 de 13 completados, ningún fallo
+Audio              189,0 min
+Proceso             18,9 min   →  10,02× tiempo real
+Cues                 2.544
+Palabras            27.842
+Pico VRAM        5.854 MiB   ← máximo global
+Solapamientos            0
+Palabras fuera VAD       8   (0,03 %)
+Avisos QA              208   (8,2 % de los cues: 206 de velocidad, 2 de duración)
+WER              no medido   sin transcripción humana de referencia
+```
+
+**El pico de memoria depende del material.** Va de 4.278 MiB en los archivos cortos a 5.854 en el
+más denso. Esto obligó a subir el umbral de arranque de 4.800 a 5.900 MiB: el anterior habría
+dejado empezar un trabajo condenado a morir por falta de memoria.
+
+**Los avisos correlacionan con la velocidad del hablante**, y eso los hace útiles como estimación
+del trabajo manual que exigirá cada archivo:
+
+```text
+73–158 palabras/min   →   0–10 % de cues con aviso
+188 palabras/min      →   22 %
+```
+
+El archivo con 22 % es una demostración en vivo narrada mientras se trabaja, en ráfagas cortas y
+densas. El compositor no puede alargar un cue más allá del habla, así que avisa en lugar de
+inventar tiempo: son consejos editoriales, no errores.
+
+**Vocabulario técnico correcto** sobre 27.842 palabras: `conchado` 23, `descascarillado` 6,
+`temperado` 34, `manteca de cacao` 34, `trinitario` y `forastero` (variedades de cacao). Tildes y
+`ñ` presentes; SRT en UTF-8 con CRLF.
+
+Lo que esto **no** demuestra: precisión medida. Sin transcripción humana de referencia no hay WER,
+y «se lee bien» no es una métrica.
+
 ### ASR español, 35 minutos, RTX 3070 — 2 de agosto de 2026
 
 Material autorizado del curso de chocolatería (español ecuatoriano, un hablante, e-learning). Es la

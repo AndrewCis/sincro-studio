@@ -43,10 +43,18 @@ interface WorkerEnvelope {
 }
 
 /**
- * Free accelerator memory the current transcription model needs before a job may start.
- * This figure belongs to the model in use, so it moves with `TRANSCRIPTION_MODEL_CATALOG`.
+ * Memoria libre del acelerador que hace falta antes de empezar.
+ *
+ * La cifra pertenece al modelo en uso, así que se mueve con `TRANSCRIPTION_MODEL_CATALOG`.
+ *
+ * **Medida, no estimada.** El valor anterior era 4.800 MiB, derivado de un corte de 10 minutos cuyo
+ * pico fue 4.614. Al ejecutar 189 minutos de material real el 2 de agosto de 2026, el pico llegó a
+ * **5.854 MiB**: un equipo con exactamente 4.800 libres habría pasado la comprobación y muerto por
+ * falta de memoria a mitad del trabajo, que es el peor resultado posible. El pico depende del
+ * material —la densidad del habla cambia el tamaño de los fragmentos— así que un umbral por debajo
+ * del máximo observado no protege de nada.
  */
-export const LOCAL_ENGINE_MINIMUM_FREE_MEMORY_MIB = 4_800;
+export const LOCAL_ENGINE_MINIMUM_FREE_MEMORY_MIB = 5_900;
 
 export function localWorkerExitMessage(exitCode: number, stderr = ""): string {
   const unsignedCode = exitCode >>> 0;

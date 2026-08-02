@@ -63,7 +63,7 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Checkpoints locales | ✅ | Bloque, Cohere y Qwen. |
 | Cancelar conservando progreso | ✅ | AbortController + checkpoints escritos. |
 | Pausa/reanudación explícita | ⬜ | Cancelar y volver a ejecutar es el sustituto actual. |
-| Umbral de VRAM previo | ✅ | 4.800 MiB libres. El pico real medido con 35 min fue 5.234 MiB. |
+| Umbral de VRAM previo | ✅ | 5.900 MiB libres, elevado desde 4.800 tras medir un pico real de 5.854 MiB sobre 189 minutos. El valor anterior habría dejado arrancar un trabajo condenado a fallar. |
 | Umbral de RAM previo | ✅ | 3.500 MiB libres. Añadido tras un fallo real: la ejecución murió por memoria del sistema con la VRAM a un cuarto de su capacidad. |
 | Reducción automática tras OOM | 🧪 | Traducción sí baja de modelo; ASR no reduce fragmento automáticamente. |
 | Cuantización/offload de Cohere | ⬜ | Blueprint lo propone como fallback. |

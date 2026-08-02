@@ -349,7 +349,8 @@ Ejecutar `pnpm install` y `pnpm build`. El lanzador no contiene Electron ni el b
 
 - Cerrar editores/video/navegadores que usen CUDA.
 - Ejecutar `nvidia-smi`.
-- Se requieren al menos 4.800 MiB libres para iniciar ASR local.
+- Se requieren al menos 5.900 MiB libres para iniciar ASR local. La cifra sale de medir: el pico máximo sobre 189 minutos de material real fue 5.854 MiB, y el umbral anterior de 4.800 habría dejado arrancar un trabajo condenado a morir por falta de memoria.
+- También se comprueba la RAM del sistema, no sólo la de la GPU: hacen falta 3.500 MiB libres. Una ejecución real murió por memoria del host con la VRAM a un cuarto de su capacidad.
 - Para traducción, usar perfil rápido si auto no puede seleccionar 7B.
 - El fallback automático de tamaño de fragmento ASR todavía está pendiente; no prometer que el mismo trabajo se adapta tras OOM.
 

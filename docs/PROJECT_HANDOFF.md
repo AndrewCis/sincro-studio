@@ -84,7 +84,7 @@ Límites actuales:
 Límites actuales:
 
 - No hay una acción de **Pausar** distinta de cancelar y reanudar.
-- El worker local usa fragmentos de voz de 90 s objetivo y 120 s máximo. Aún no reduce automáticamente el tamaño tras un OOM; el proveedor sí impide iniciar cuando detecta menos de 4.800 MiB libres.
+- El worker local usa fragmentos de voz de 90 s objetivo y 120 s máximo. Aún no reduce automáticamente el tamaño tras un OOM; el proveedor sí impide iniciar cuando detecta menos de 5.900 MiB de VRAM libre o menos de 3.500 MiB de RAM del sistema.
 - La reanudación conserva trabajo terminado, pero falta una prueba de instalación real que mate Electron/Python a mitad de una hora y confirme el recorrido completo.
 - No hay preflight de espacio libre ni estimación de temporales antes de empezar.
 

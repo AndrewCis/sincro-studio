@@ -22,6 +22,7 @@
     "benchmark": "tsx apps/cli/src/index.ts run",
     "recompose": "tsx apps/cli/src/index.ts recompose",
     "conform": "tsx apps/cli/src/index.ts conform",
+    "benchmark:corpus": "tsx scripts/benchmark-corpus.ts",
     "demo": "tsx apps/cli/src/index.ts demo",
     "ui:dev": "vite --config apps/ui/vite.config.ts",
     "desktop:prepare": "node node_modules/electron/install.js",
