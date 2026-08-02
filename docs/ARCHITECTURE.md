@@ -60,6 +60,7 @@ apps/
 
 packages/
   platform-core/                   backend cuda/mps/cpu, memoria y resolución de runtimes
+  conform-core/                    huellas de audio, mapa de tiempos y reconformado de cues
   model-core/                      catálogo de modelos, estado de la caché, descarga reanudable, limpieza y preflight de disco
   python-runtime/                  descarga, verificación e instalación del motor local en una instalación limpia
   media-core/                      ffprobe, pista/canal, PCM, mux sin recodificar

@@ -109,7 +109,7 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Glosario/terminología | ⬜ | Útil tanto para revisión como traducción. |
 | QA humano validado por idioma | ⬜ | Matriz aún sin ejecutar. |
 | Diarización y hablantes | ➖ | El producto actual se optimiza para un hablante. **Atado a la elección de vertical:** si el vertical es documental (entrevistas multihablante) o si se persigue SDH como requisito legal, esto deja de ser opcional. Ver `PRODUCT_STRATEGY.md` §1.3. |
-| Reconformado a nueva versión del corte | ⬜ | Función diferencial del plan comercial: comparar audio v1/v2 y remapear tiempos. Ver P1-13. |
+| Reconformado a nueva versión del corte | 🧪 | Núcleo funcionando y medible por CLI (`pnpm conform`): localiza regiones conservadas incluso reordenadas, traslada los cues y marca los huérfanos. Falta interfaz y validación con material editorial real. Ver P1-13. |
 | Detección de cambios de plano y snap | ⬜ | Norma de distribución; viable con el FFmpeg del pipeline. Ver P1-15. |
 | Detección automática de idioma | ➖ | Cohere requiere idioma explícito. |
 
@@ -440,7 +440,20 @@ Framework de migraciones SQLite, backup antes de migrar, log estructurado por tr
 
 Los siguientes derivan de `PRODUCT_STRATEGY.md` y definen el producto vendible.
 
-#### P1-13 — Reconformado a nueva versión del corte
+#### P1-13 — Reconformado a nueva versión del corte — 🧪 núcleo y prototipo de CLI listos
+
+**Hecho el 2 de agosto de 2026:** `packages/conform-core` y `pnpm conform`.
+
+La observación que hace tratable el problema: **el audio que sobrevive es idéntico, no parecido.** El montador corta y reordena el mismo material, no lo regraba. Así que no hace falta reconocimiento perceptual robusto, sino localizar las regiones literalmente iguales entre los dos audios y construir el mapa de tiempos a partir de ellas.
+
+La huella combina energía y cruces por cero por fotograma de 100 ms. Se ancla **sólo en fotogramas con energía**: el silencio coincide con cualquier otro silencio y produciría correspondencias falsas larguísimas. Una vez anclada, la coincidencia se extiende en ambos sentidos atravesando también el silencio, que es lo que arrastra la pausa que rodea a una frase.
+
+Un cue cuyos extremos caen en regiones distintas quedó partido por un corte y **se marca para revisión en lugar de colocarse a la fuerza**: situarlo produciría un subtítulo sobre un plano que no le corresponde.
+
+Verificado de extremo a extremo sobre un remontaje real (v1 = A B C, v2 = C A): dos regiones localizadas, 100 % de cobertura, los dos cues supervivientes trasladados a su nueva posición siguiendo el reordenamiento, y el cue sobre el material eliminado listado como `material-eliminado`.
+
+**Falta:** interfaz en el estudio, y validación con material editorial real en vez de tonos sintéticos. La tolerancia efectiva es de un fotograma de huella (100 ms) y no se ha medido sobre audio con reencodificación intermedia.
+
 
 Es la función diferencial del producto y también la de mayor riesgo técnico: es I+D, no una pantalla. Dado un SRT hecho sobre el corte v1 y un medio v2 con otro montaje, detectar qué segmentos sobreviven, cuáles se movieron y cuáles desaparecieron, y remapear los tiempos sin volver a transcribir. Base disponible: palabras temporizadas en `*.normalized.json`, extracción PCM y FFmpeg. Aceptación: sobre un par v1/v2 con cortes, reordenamientos y material eliminado, los cues supervivientes quedan sincronizados dentro de una tolerancia declarada, los huérfanos se marcan en lugar de colocarse a la fuerza, el original nunca se sobrescribe y el resultado es revisable en el estudio antes de guardar. Empezar por un prototipo medible en la CLI antes de tocar la interfaz.
 

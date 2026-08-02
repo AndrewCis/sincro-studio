@@ -32,6 +32,13 @@ import {
 } from "../../../packages/platform-core/src/index.js";
 import { inspectPythonRuntime, selectPythonRuntime } from "../../../packages/python-runtime/src/index.js";
 import {
+  buildConformMapping,
+  buildFingerprint,
+  conformCues,
+  readPcmMono16,
+  summariseConform
+} from "../../../packages/conform-core/src/index.js";
+import {
   inspectMedia,
   inspectMediaBinaryBuild,
   prepareAudioClip,
@@ -49,6 +56,8 @@ import { AzureBatchProvider, LocalAsrProvider } from "../../../packages/provider
 import {
   composeSubtitles,
   DEFAULT_SUBTITLE_CONFIG,
+  parseSrt,
+  serializeSrt,
   type SubtitleConfig
 } from "../../../packages/subtitle-core/src/index.js";
 
@@ -450,10 +459,79 @@ async function commandModels(args: ParsedArguments): Promise<void> {
   console.log(`\nEliminados ${result.removedItems} archivo(s); ${(result.freedBytes / 1024 ** 2).toFixed(0)} MiB libres.`);
 }
 
+/**
+ * Reconforma un SRT a una nueva versión del corte.
+ *
+ * Prototipo medible antes de tocar la interfaz: informa cobertura, cuántos cues sobrevivieron y
+ * cuántos quedaron para revisar, que es lo que permite saber si la función sirve de verdad.
+ */
+async function commandConform(args: ParsedArguments): Promise<void> {
+  const original = stringFlag(args, "original");
+  const revised = stringFlag(args, "revised");
+  const subtitles = stringFlag(args, "subtitles");
+  if (!original || !revised || !subtitles) {
+    throw new Error("Uso: conform --original <corte anterior> --revised <corte nuevo> --subtitles <srt> [--output <srt>]");
+  }
+  const ffmpeg = await resolveMediaBinary("ffmpeg", stringFlag(args, "ffmpeg"));
+  const workDirectory = await mkdir(join(dirname(resolve(subtitles)), ".sincro-conform"), { recursive: true })
+    .then(() => join(dirname(resolve(subtitles)), ".sincro-conform"));
+
+  const extract = async (input: string, name: string): Promise<Int16Array> => {
+    const output = join(workDirectory, name);
+    const result = await runCommand(ffmpeg, [
+      "-hide_banner", "-loglevel", "error", "-y",
+      "-i", resolve(input),
+      "-map", `0:a:${numberFlag(args, "track", 0)}`, "-vn", "-sn", "-dn",
+      "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", output
+    ]);
+    if (result.exitCode !== 0) throw new Error(`No se pudo extraer el audio de ${input}: ${result.stderr.trim()}`);
+    return readPcmMono16(await readFile(output));
+  };
+
+  process.stderr.write("Extrayendo audio de ambos cortes\n");
+  const [before, after] = await Promise.all([extract(original, "anterior.wav"), extract(revised, "nuevo.wav")]);
+
+  process.stderr.write("Comparando y construyendo el mapa de tiempos\n");
+  const mapping = buildConformMapping(
+    buildFingerprint(before),
+    buildFingerprint(after),
+    { minimumRunMs: numberFlag(args, "min-run", 1_000) }
+  );
+
+  const cues = parseSrt(await readFile(resolve(subtitles), "utf8"));
+  const result = conformCues(cues, mapping);
+  const report = summariseConform(mapping, result, cues.length);
+
+  const output = stringFlag(args, "output") ?? resolve(subtitles).replace(/\.srt$/iu, "") + ".reconformado.srt";
+  await writeFile(output, serializeSrt(result.conformed.map((item, index) => ({
+    ...item.cue,
+    id: index + 1,
+    startMs: item.startMs,
+    endMs: item.endMs
+  }))), "utf8");
+
+  const seconds = (value: number) => (value / 1_000).toFixed(1);
+  console.log(JSON.stringify({
+    ...report,
+    sourceDurationSeconds: Number(seconds(report.sourceDurationMs)),
+    targetDurationSeconds: Number(seconds(report.targetDurationMs)),
+    matchedSourceSeconds: Number(seconds(report.matchedSourceMs)),
+    targetCoveragePercent: Math.round(report.targetCoverage * 100),
+    output,
+    // Los huérfanos son lo que hay que revisar a mano; enumerarlos es el entregable útil.
+    needsReview: result.orphaned.map((item) => ({
+      startMs: item.cue.startMs,
+      text: "text" in item.cue ? String((item.cue as { text: unknown }).text).slice(0, 60) : "",
+      reason: item.reason
+    }))
+  }, null, 2));
+}
+
 async function main(): Promise<void> {
   const args = parseArguments(process.argv.slice(2));
   if (args.command === "inspect") await commandInspect(args);
   else if (args.command === "models") await commandModels(args);
+  else if (args.command === "conform") await commandConform(args);
   else if (args.command === "preflight") await commandPreflight(args);
   else if (args.command === "run") await commandRun(args);
   else if (args.command === "recompose") await commandRecompose(args);

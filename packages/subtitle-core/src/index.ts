@@ -203,6 +203,44 @@ export function formatSrtTimestamp(milliseconds: number): string {
   return `${pad(hours, 2)}:${pad(minutes, 2)}:${pad(seconds, 2)},${pad(millis, 3)}`;
 }
 
+/**
+ * Lee un SRT ya escrito.
+ *
+ * Tolera lo que el formato admite en la práctica: BOM, saltos CRLF o LF, numeración ausente o
+ * desordenada y líneas en blanco de más. No corrige tiempos ni reordena: si un archivo viene mal,
+ * conviene que se note al usarlo y no que se arregle en silencio.
+ */
+export function parseSrt(content: string): SubtitleCue[] {
+  const normalized = content.replace(/^﻿/u, "").replace(/\r\n?/gu, "\n");
+  const cues: SubtitleCue[] = [];
+  for (const block of normalized.split(/\n{2,}/u)) {
+    const lines = block.split("\n").filter((line) => line.trim().length > 0);
+    if (lines.length === 0) continue;
+    // La numeración es opcional: hay exportadores que la omiten.
+    const timingIndex = lines.findIndex((line) => line.includes("-->"));
+    if (timingIndex < 0) continue;
+    const match = /(\d+):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d+):(\d{2}):(\d{2})[,.](\d{1,3})/u
+      .exec(lines[timingIndex]!);
+    if (!match) continue;
+    const toMs = (h: string, m: string, s: string, ms: string): number =>
+      Number(h) * 3_600_000 + Number(m) * 60_000 + Number(s) * 1_000 + Number(ms.padEnd(3, "0"));
+    const startMs = toMs(match[1]!, match[2]!, match[3]!, match[4]!);
+    const endMs = toMs(match[5]!, match[6]!, match[7]!, match[8]!);
+    const textLines = lines.slice(timingIndex + 1).map((line) => line.trim()).filter(Boolean);
+    if (textLines.length === 0) continue;
+    cues.push({
+      id: cues.length + 1,
+      startMs,
+      endMs,
+      lines: textLines,
+      text: textLines.join(" "),
+      // Un SRT no lleva marcas por palabra; recuperarlas exige el normalizado del trabajo.
+      words: []
+    });
+  }
+  return cues;
+}
+
 export function serializeSrt(cues: SubtitleCue[]): string {
   const blocks = cues.map((cue) => [
     String(cue.id),

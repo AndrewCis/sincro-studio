@@ -20,6 +20,7 @@ Estas pruebas no equivalen a ejecutar Cohere/Qwen/Hy-MT2 completos ni a consumir
 | Archivo | Cobertura principal | Tipo de evidencia |
 | --- | --- | --- |
 | `fixture-ffmpeg.ts` | ayudante, no suite: separa el FFmpeg que **fabrica** los medios de prueba del que se **prueba** | Infraestructura |
+| `conform-core.test.ts` | huellas, regiones conservadas, reordenamientos, cues huérfanos y lectura de SRT | Unitaria pura + audio real cortado con FFmpeg |
 | `recovery.test.ts` | bloques confirmados que sobreviven a un proceso muerto, checkpoints truncados, temporales huérfanos, cancelación y permisos | Destructiva sobre archivos y procesos reales |
 | `python-runtime.test.ts` | estado del motor local, catálogo con checksum fijado, extracción real y rechazo por checksum | Unitaria pura + integración contra un servidor HTTP local |
 | `model-cleanup.test.ts` | planes de reparación y borrado, confirmación obligatoria y contención de rutas | Unitaria sobre cachés temporales |
