@@ -10,7 +10,7 @@
 
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
-import { totalmem } from "node:os";
+import { freemem, totalmem } from "node:os";
 import { join, resolve } from "node:path";
 import { runCommand } from "../../media-core/src/index.js";
 
@@ -137,6 +137,59 @@ export function meetsFreeMemoryRequirement(
   if (free === null) return { ok: true, verified: false, missingMiB: 0 };
   const missingMiB = Math.max(0, Math.ceil(requiredFreeMiB - free));
   return { ok: missingMiB === 0, verified: true, missingMiB };
+}
+
+/**
+ * Memoria del sistema, distinta de la del acelerador.
+ *
+ * Existe porque un fallo real lo exigió: una transcripción de 35 minutos murió en el tercer bloque
+ * al no poder reservar **5 MiB de RAM**, con la VRAM a menos de un cuarto de su capacidad. El
+ * preflight vigilaba VRAM y disco, es decir, los dos recursos que no eran el problema. Cargar los
+ * pesos desde disco necesita memoria del host aunque el modelo acabe en la GPU.
+ */
+export interface HostMemory {
+  totalMiB: number;
+  freeMiB: number;
+}
+
+export function hostMemory(): HostMemory {
+  return {
+    totalMiB: Math.round(totalmem() / BYTES_PER_MIB),
+    freeMiB: Math.round(freemem() / BYTES_PER_MIB)
+  };
+}
+
+/**
+ * RAM libre mínima para cargar los pesos sin que el proceso muera a mitad.
+ *
+ * El modelo de transcripción ocupa unos 4 GiB en disco y su carga necesita espacio equivalente en
+ * el host antes de llegar a la GPU. El umbral es deliberadamente holgado: bloquear de más molesta,
+ * pero morir en el bloque tres de cuatro con un mensaje sobre tensores cuesta mucho más.
+ */
+export const LOCAL_ENGINE_MINIMUM_FREE_HOST_MIB = 3_500;
+
+export interface HostMemoryVerdict {
+  ok: boolean;
+  freeMiB: number;
+  requiredMiB: number;
+  detail: string;
+}
+
+export function checkHostMemory(
+  requiredMiB: number = LOCAL_ENGINE_MINIMUM_FREE_HOST_MIB,
+  memory: HostMemory = hostMemory()
+): HostMemoryVerdict {
+  const ok = memory.freeMiB >= requiredMiB;
+  return {
+    ok,
+    freeMiB: memory.freeMiB,
+    requiredMiB,
+    detail: ok
+      ? `${memory.freeMiB} MiB de RAM libres.`
+      : `Sólo hay ${memory.freeMiB} MiB de RAM libres y el motor local necesita al menos `
+        + `${requiredMiB} MiB para cargar los modelos. Cierra aplicaciones que consuman memoria `
+        + "—máquinas virtuales, editores de vídeo o navegadores con muchas pestañas— y vuelve a intentarlo."
+  };
 }
 
 /** Repository root as resolved by Electron, the CLI or the current working directory. */

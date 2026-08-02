@@ -6,6 +6,7 @@ import {
   parseNvidiaComputeAppsMiB,
   parseNvidiaGpuMemory,
   selectComputeCapabilities,
+  checkHostMemory,
   configureRuntimeLayout,
   pythonExecutableCandidates,
   pythonExecutableIn,
@@ -179,4 +180,19 @@ test("busca el interprete en las dos disposiciones posibles de Windows", () => {
   const posix = pythonExecutableCandidates("/entorno", "darwin");
   assert.match(posix[0]!, /bin[\\/]python3$/u);
   assert.match(posix[1]!, /bin[\\/]python$/u);
+});
+
+test("la RAM del host se vigila aparte de la del acelerador", () => {
+  // Existe por un fallo real: una transcripcion de 35 minutos murio en el bloque 3 al no poder
+  // reservar 5 MiB de RAM, con la VRAM a menos de un cuarto de su capacidad.
+  const insuficiente = checkHostMemory(3_500, { totalMiB: 32_000, freeMiB: 900 });
+  assert.equal(insuficiente.ok, false);
+  assert.equal(insuficiente.freeMiB, 900);
+  // El mensaje tiene que decir que cerrar, no hablar de tensores.
+  assert.match(insuficiente.detail, /Cierra aplicaciones/u);
+  assert.match(insuficiente.detail, /máquinas virtuales/u);
+
+  const suficiente = checkHostMemory(3_500, { totalMiB: 32_000, freeMiB: 9_000 });
+  assert.equal(suficiente.ok, true);
+  assert.match(suficiente.detail, /9000 MiB/u);
 });

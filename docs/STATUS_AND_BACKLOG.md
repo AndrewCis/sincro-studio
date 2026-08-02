@@ -41,7 +41,8 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Enlace HTTPS público | ✅ | yt-dlp, un item, 2 GB, protección de redes privadas. |
 | Grabación de micrófono | ✅ | Fragmentos, finalización y elección SRT/TXT. |
 | Archivos hasta 24 h por contrato | 🧪 | Validación y bloques existen; no se ha inferido material real de 24 h. |
-| Muestras reales 60/90 min | ⬜ | El E2E de 61 min es sintético y no ejecuta ASR real. |
+| Muestras reales 35 min | ✅ | Curso de chocolatería, español ecuatoriano, cuatro bloques con consolidación verificada. |
+| Muestras reales 60/90 min | ⬜ | El E2E de 61 min es sintético; el material real más largo dura 35 min. |
 | MP4/MKV E2E | ✅ | Extracción/mux verificados con FFmpeg. |
 | MOV/WebM/MP3/M4A/FLAC E2E | ⬜ | El código es genérico, pero faltan fixtures específicas. |
 | Preflight de lectura/escritura/espacio | ⬜ | El blueprint lo pide antes de crear el trabajo. |
@@ -62,7 +63,8 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Checkpoints locales | ✅ | Bloque, Cohere y Qwen. |
 | Cancelar conservando progreso | ✅ | AbortController + checkpoints escritos. |
 | Pausa/reanudación explícita | ⬜ | Cancelar y volver a ejecutar es el sustituto actual. |
-| Umbral de VRAM previo | ✅ | 4.800 MiB libres. |
+| Umbral de VRAM previo | ✅ | 4.800 MiB libres. El pico real medido con 35 min fue 5.234 MiB. |
+| Umbral de RAM previo | ✅ | 3.500 MiB libres. Añadido tras un fallo real: la ejecución murió por memoria del sistema con la VRAM a un cuarto de su capacidad. |
 | Reducción automática tras OOM | 🧪 | Traducción sí baja de modelo; ASR no reduce fragmento automáticamente. |
 | Cuantización/offload de Cohere | ⬜ | Blueprint lo propone como fallback. |
 | Catálogo y estado de modelos | ✅ | `packages/model-core`: catálogo con tamaños medidos, propósito y licencia; estado listo/incompleto/ausente por modelo. |
@@ -73,7 +75,8 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | UI de descarga, progreso y espacio | ✅ | Configuración → Modelos: estado por modelo, ubicación, espacio libre, descarga con progreso y cancelación, reparar y eliminar con confirmación. Traducida a los nueve idiomas. |
 | Bloqueo de trabajo sin modelos o sin espacio | ✅ | Se comprueba en main, no sólo en la interfaz: un trabajo puede arrancar desde la cola o desde el puente NLE. |
 | Benchmark real RTX 3070 10 min | ✅ | 4.614 MiB pico, 59 s. |
-| Benchmark real 60–90 min | ⬜ | Puerta de salida de Fase 3 aún abierta. |
+| Benchmark real 35 min | ✅ | 2 de agosto de 2026: 434 cues, pico 5.234 MiB, SRT válido, ~7× tiempo real. Ver `TESTING_AND_VALIDATION.md`. |
+| Benchmark real 60–90 min | ⬜ | El material disponible llega a 35 min; la puerta de Fase 3 sigue abierta. |
 
 ### Azure Speech
 

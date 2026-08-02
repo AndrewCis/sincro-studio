@@ -26,7 +26,9 @@ import {
   MODEL_CATALOG
 } from "../../../packages/model-core/src/index.js";
 import {
+  checkHostMemory,
   detectComputeCapabilities,
+  hostMemory,
   huggingFaceCacheDirectory,
   pythonRuntimeCandidates
 } from "../../../packages/platform-core/src/index.js";
@@ -189,6 +191,15 @@ async function commandPreflight(args: ParsedArguments): Promise<void> {
     detail: compute.backend === "cpu"
       ? "No se detectó un acelerador compatible; el motor local no puede ejecutarse."
       : `${compute.deviceName} disponible mediante ${compute.backend}.`
+  };
+  const memory = hostMemory();
+  const memoryVerdict = checkHostMemory(undefined, memory);
+  checks.hostMemory = {
+    ok: memoryVerdict.ok,
+    totalMiB: memory.totalMiB,
+    freeMiB: memory.freeMiB,
+    requiredMiB: memoryVerdict.requiredMiB,
+    detail: memoryVerdict.detail
   };
   // El estado del motor local: qué intérprete hay y qué componentes le faltan.
   const runtimeDirectory = pythonRuntimeCandidates()[0]!;

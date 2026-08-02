@@ -18,6 +18,7 @@ import {
   type ModelDescriptor
 } from "../../../packages/model-core/src/index.js";
 import {
+  checkHostMemory,
   configureRuntimeLayout,
   detectComputeCapabilities,
   huggingFaceCacheDirectory,
@@ -212,6 +213,11 @@ async function assertLocalEngineReady(): Promise<void> {
       `${runtime.detail} Instálalo desde Configuración → Modelos, o usa Azure Speech.`
     );
   }
+
+  // La RAM del host, no sólo la del acelerador: un fallo real demostró que es el recurso que
+  // primero se agota al cargar los pesos.
+  const host = checkHostMemory();
+  if (!host.ok) throw new Error(host.detail);
 
   const cacheRoot = modelCacheRoot();
   const states = await inspectModelCatalog(cacheRoot);

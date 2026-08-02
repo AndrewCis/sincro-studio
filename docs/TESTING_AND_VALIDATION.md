@@ -119,6 +119,70 @@ WER                   no medido: no había referencia humana
 
 Esta prueba valida funcionamiento y memoria, no precisión lingüística cuantitativa.
 
+### ASR español, 35 minutos, RTX 3070 — 2 de agosto de 2026
+
+Material autorizado del curso de chocolatería (español ecuatoriano, un hablante, e-learning). Es la
+ejecución real más larga del proyecto: **3,5 veces** la evidencia anterior de 10 minutos.
+
+```text
+Duración              34,9 min  (cuatro bloques de 10 min)
+Cues                       434
+Palabras                 3.958
+Pico VRAM            5.234 MiB   ← por encima de los 4.614 medidos con 10 min
+Palabras fuera VAD           4
+Avisos QA                   28   (6,4 % de los cues)
+Último cue            00:34:48   coincide con la duración del medio
+SRT válido                  sí   sin solapamientos, todos los tiempos ordenados
+WER                no medido    sin transcripción humana de referencia
+```
+
+Pico por etapa y bloque, que muestra la variación real entre bloques:
+
+```text
+bloque 1   transcripción 33,8 s / 4.618 MiB    alineación 14,4 s / 2.990 MiB
+bloque 2   transcripción 22,4 s / 5.234 MiB    alineación  9,5 s / 3.290 MiB
+bloque 3   transcripción  0,0 s / recuperado   alineación  9,0 s / 3.466 MiB
+bloque 4   transcripción 17,3 s / 4.584 MiB    alineación  8,6 s / 4.256 MiB
+```
+
+Velocidad: unas **7 veces el tiempo real** contando ambas ejecuciones (35 min de audio en ~5,2 min
+de proceso). El archivo corto de 1,4 min dio 0,92× porque la carga de los modelos domina; el coste
+fijo se amortiza con la duración.
+
+### Fallo real y recuperación verificada
+
+La primera ejecución **murió sola** en el bloque 3 de 4, sin provocarlo:
+
+```text
+Unable to allocate 5.34 MiB for an array with shape (1, 1400704, 1)
+```
+
+No fue VRAM —había 6 GiB libres de 8— sino **memoria del sistema**, agotada por otras aplicaciones
+abiertas. Es el escenario que el backlog daba por no verificado.
+
+Al repetir, la recuperación funcionó a los dos niveles:
+
+```text
+bloque 1/4 recuperado.
+bloque 2/4 recuperado.
+transcription 100% · bloque 3/4 · 7 fragmentos recuperados
+alignment 57% · bloque 3/4 · 4 fragmentos recuperados
+```
+
+Bloques enteros por `block.complete.json` y, **dentro del bloque que falló**, los siete fragmentos
+transcritos y cuatro de los siete alineados. Terminó en 1,6 min en lugar de repetir 35.
+
+### ASR español, 1,4 minutos, RTX 3070 — 2 de agosto de 2026
+
+```text
+Duración      86,5 s     Palabras   210     Cues  19
+Pico VRAM  4.278 MiB     Fuera VAD    0     Avisos QA  1
+```
+
+Confirma además que el refactor de esta sesión —backend `cuda/mps/cpu`, nombres genéricos de
+modelo y etapas renombradas— no rompió la ruta real, que hasta entonces sólo estaba cubierta con
+workers falsos.
+
 ### Traducción ES→EN, RTX 3070
 
 ```text
