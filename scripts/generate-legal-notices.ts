@@ -105,15 +105,17 @@ const EXTERNAL_COMPONENTS: readonly BundledPackage[] = [
   }
 ];
 
-function renderNotices(packages: readonly BundledPackage[], generatedAt: string): string {
+function renderNotices(packages: readonly BundledPackage[]): string {
   const lines: string[] = [
     "# Avisos de terceros",
     "",
     "Sincro Studio incorpora software de terceros. Este archivo reúne sus avisos de licencia, que",
     "en muchos casos son condición para poder distribuir el binario.",
     "",
-    `Generado con \`pnpm legal\` el ${generatedAt} a partir de las dependencias de producción reales.`,
-    "No editar a mano: se regenera.",
+    "Generado con `pnpm legal` a partir de las dependencias de producción reales. No editar a mano.",
+    "",
+    "Sin fecha a propósito: un sello que cambia cada día ensucia el árbol en cada regeneración, y un",
+    "diff falso acaba enseñando a ignorar los de verdad. Cuándo cambió esto lo dice el historial.",
     "",
     "Lo que se descarga **después** de instalar —el runtime de Python, sus paquetes y los modelos—",
     "no se distribuye con el producto y tiene su propio inventario en",
@@ -231,7 +233,7 @@ async function main(): Promise<void> {
   }, null, 2)}\n`, "utf8");
   await writeFile(
     resolve(repositoryRoot, "THIRD-PARTY-NOTICES.md"),
-    renderNotices(packages, generatedAt),
+    renderNotices(packages),
     "utf8"
   );
 
