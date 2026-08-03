@@ -1,6 +1,7 @@
 import { access, mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import {
+  commandFailureDetail,
   resolveMediaBinary,
   runCommand,
   sanitizeBaseName
@@ -355,7 +356,7 @@ export async function createWaveformDataUrl(options: {
       outputPath
     ]);
     if (command.exitCode !== 0) {
-      throw new Error(`No se pudo generar la forma de onda: ${command.stderr.trim()}`);
+      throw new Error(`No se pudo generar la forma de onda: ${commandFailureDetail(command.stderr)}`);
     }
   }
   return `data:image/png;base64,${(await readFile(outputPath)).toString("base64")}`;

@@ -24,7 +24,7 @@ import {
   type ConformReport,
   type OrphanReason
 } from "../../../packages/conform-core/src/index.js";
-import { resolveMediaBinary, runCommand } from "../../../packages/media-core/src/index.js";
+import { commandFailureDetail, resolveMediaBinary, runCommand } from "../../../packages/media-core/src/index.js";
 import type { WordTiming } from "../../../packages/provider-contracts/src/index.js";
 
 export type ConformStage = "extrayendo-anterior" | "extrayendo-nuevo" | "comparando" | "trasladando";
@@ -91,7 +91,7 @@ async function extractMono16k(options: {
   const result = await runCommand(options.ffmpeg, args, options.signal);
   if (result.exitCode !== 0) {
     // El caso frecuente es que el corte nuevo no tenga la misma pista que el anterior.
-    throw new Error(`No se pudo leer el audio de esta versión del corte: ${result.stderr.trim()}`);
+    throw new Error(`No se pudo leer el audio de esta versión del corte: ${commandFailureDetail(result.stderr)}`);
   }
   const samples = readPcmMono16(await readFile(resolve(options.outputPath)));
   if (samples.length === 0) throw new Error("La pista seleccionada de esta versión del corte está vacía.");

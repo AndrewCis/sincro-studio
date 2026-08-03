@@ -16,3 +16,5 @@ sidecars/ffmpeg/*/
 
 dist-installer/
 artifacts/kakao-*
+# El SBOM se regenera con `pnpm legal`; los avisos sí se versionan porque se distribuyen.
+dist-legal/

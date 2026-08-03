@@ -6,7 +6,7 @@
 
 ```text
 pnpm check         PASS
-pnpm test          PASS — 182/183 TypeScript (1 saltada)
+pnpm test          PASS — 198/199 TypeScript (1 saltada)
 pnpm test:python   PASS — 33/33 Python
 pnpm build         PASS
 ```
@@ -22,6 +22,8 @@ Estas pruebas no equivalen a ejecutar Cohere/Qwen/Hy-MT2 completos ni a consumir
 | `fixture-ffmpeg.ts` | ayudante, no suite: separa el FFmpeg que **fabrica** los medios de prueba del que se **prueba** | Infraestructura |
 | `conform-core.test.ts` | huellas, regiones conservadas, reordenamientos, cues huérfanos, lectura de SRT y supervivencia a una recodificación en AAC | Unitaria pura + audio real cortado con FFmpeg |
 | `conform-job.test.ts` | el recorrido de escritorio: traslado de cues y palabras, limpieza de los PCM intermedios y coherencia al recomponer después de reconformar | Audio real cortado con FFmpeg |
+| `window-security.test.ts` | política de navegación de la ventana, redacción de destinos bloqueados y recorte de la salida de error de procesos | Unitaria pura |
+| `legal-notices.test.ts` | aplanado del árbol de dependencias, lectura de licencias, invocación de pnpm sin shell y cobertura de los avisos versionados | Unitaria pura + el archivo real |
 | `recovery.test.ts` | bloques confirmados que sobreviven a un proceso muerto, checkpoints truncados, temporales huérfanos, cancelación y permisos | Destructiva sobre archivos y procesos reales |
 | `python-runtime.test.ts` | estado del motor local, catálogo con checksum fijado, extracción real y rechazo por checksum | Unitaria pura + integración contra un servidor HTTP local |
 | `model-cleanup.test.ts` | planes de reparación y borrado, confirmación obligatoria y contención de rutas | Unitaria sobre cachés temporales |

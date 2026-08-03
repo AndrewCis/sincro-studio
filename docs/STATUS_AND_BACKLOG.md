@@ -21,7 +21,7 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Repositorio Git inicializado | ✅ | Línea base `baseline-0.0.1` creada el 1 de agosto de 2026 con la suite en verde. |
 | Lockfile y versiones Node | ✅ | pnpm lock, Node >=22, pnpm 10.12.4. |
 | TypeScript estricto | ✅ | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`. |
-| Pruebas TypeScript | ✅ | 183 tests el 2 de agosto de 2026 (1 saltada donde el sistema de archivos ignora `chmod`). |
+| Pruebas TypeScript | ✅ | 199 tests el 2 de agosto de 2026 (1 saltada donde el sistema de archivos ignora `chmod`). |
 | Pruebas Python | ✅ | 33 tests el 2 de agosto de 2026. |
 | Build Electron/React de desarrollo | ✅ | `pnpm build` y `pnpm desktop:start`. |
 | CI en GitHub/otro proveedor | ⬜ | No hay workflow. |
@@ -345,10 +345,19 @@ El propio informe termina enumerando lo que **no** cubre, para que nadie lo lea 
 **Recorrido:** instalar → onboarding/modelos → importar → pista/canal → transcribir → traducir opcional → revisar → exportar → abrir SRT/copia en herramienta externa → reiniciar y reabrir cola.  
 **Aceptación:** automatización o protocolo repetible en VM limpia con evidencia de versiones y artefactos.
 
-#### P0-07 — Seguridad y cumplimiento de release
+#### P0-07 — Seguridad y cumplimiento de release — 🧪 auditoría cerrada, falta la firma
 
-**Acciones:** CSP, dependencias, SBOM, licencias, redistribución de modelos/binarios, ACL de bridge/temporales, SSRF/redirects, manejo de symlinks, firma, política de privacidad/retención y consentimiento Azure/URL.  
-**Aceptación:** checklist firmado, sin secrets en paquete/logs, instalador firmado y avisos legales disponibles.
+**Hecho el 2 de agosto de 2026:** auditoría completa en `docs/SECURITY_AND_RELEASE.md`, que separa lo verificado por una prueba de lo sólo revisado, porque una regla que nadie ejecuta se rompe sin que la suite se entere.
+
+**El hallazgo que importaba:** no había ningún control de navegación en la ventana. El preload se vuelve a ejecutar en **cada** navegación del mismo `webContents`, así que navegar a un sitio ajeno no habría mostrado sólo contenido ajeno: le habría entregado el puente IPC completo —cola, estado de Azure, rutas aprobadas y, a través de ellas, el sistema de archivos—. Ahora `will-navigate`, `will-frame-navigate`, `setWindowOpenHandler` y `will-attach-webview` están cubiertos, y sólo se admite el `index.html` concreto de la aplicación: aceptar cualquier `file:` habría dejado navegar a cualquier HTML del disco. La política vive en `window-security.ts`, fuera de `main.ts`, para que la suite pueda ejecutarla.
+
+**Además:** `base-uri` y `form-action` faltaban en la CSP y no heredan de `default-src` —un `<base>` inyectado podía redirigir cada URL relativa—; `media-src` ya no admite `file:`; la salida de error de FFmpeg se recorta antes de llegar a la interfaz y al registro; y `pnpm legal` genera SBOM y `THIRD-PARTY-NOTICES.md` desde el árbol real de producción, que viaja dentro del instalador.
+
+**Medido:** `pnpm audit --prod` sin vulnerabilidades; 48 componentes distribuidos, ninguno copyleft fuerte, ninguno sin licencia declarada. 16 pruebas nuevas.
+
+**Riesgos residuales declarados, no disimulados:** yt-dlp resuelve y sigue redirecciones que no pasan por el filtro de redes privadas; y no se resuelve `realpath` antes de comparar contra las rutas aprobadas.
+
+**Falta:** el certificado de firma de código, y la retención automática de checkpoints y artefactos (P1-11).
 
 #### P0-08 — Licencia comercial de los modelos — ✅ completado el 1 de agosto de 2026
 

@@ -44,6 +44,10 @@ extraResources:
       - "!**/.cache/**"
   - from: scripts/windows-credential-store.ps1
     to: scripts/windows-credential-store.ps1
+  # Muchas de las licencias de terceros exigen entregar sus avisos junto al binario. Fuera del asar
+  # para que se puedan leer sin abrir la aplicación.
+  - from: THIRD-PARTY-NOTICES.md
+    to: THIRD-PARTY-NOTICES.md
 
 asar: true
 

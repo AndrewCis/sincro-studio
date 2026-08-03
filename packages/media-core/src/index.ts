@@ -62,6 +62,19 @@ export function sanitizeBaseName(filename: string): string {
   return (cleaned || "archivo").slice(0, 120);
 }
 
+/**
+ * Recorta la salida de error de un proceso antes de meterla en un mensaje.
+ *
+ * FFmpeg puede escribir megabytes en `stderr` con un archivo roto, y ese texto acaba en la interfaz,
+ * en el informe de diagnóstico y en el registro. Se conserva el final, que es donde está el motivo
+ * real: las primeras líneas son la cabecera de la compilación y la lista de streams.
+ */
+export function commandFailureDetail(stderr: string, maximum = 800): string {
+  const trimmed = stderr.trim();
+  if (trimmed.length <= maximum) return trimmed;
+  return `…${trimmed.slice(-maximum)}`;
+}
+
 export async function runCommand(executable: string, args: string[], signal?: AbortSignal): Promise<CommandResult> {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(executable, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], signal });

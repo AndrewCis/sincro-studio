@@ -3,7 +3,7 @@ import { stat, unlink, writeFile } from "node:fs/promises";
 import { basename, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } from "electron";
-import { resolveMediaBinary, runCommand, sanitizeBaseName } from "../../../packages/media-core/src/index.js";
+import { commandFailureDetail, resolveMediaBinary, runCommand, sanitizeBaseName } from "../../../packages/media-core/src/index.js";
 import {
   checkDiskSpace,
   executeCleanupPlan,
@@ -61,6 +61,7 @@ import {
   type StudioSourceDocument
 } from "./studio.js";
 import { validateStartLocalJobRequest } from "./validation.js";
+import { describeNavigationTarget, isOwnInterface } from "./window-security.js";
 
 protocol.registerSchemesAsPrivileged([{
   scheme: "sincro-media",
@@ -267,7 +268,7 @@ async function finalizeRecordedMedia(partialPath: string): Promise<string> {
   ]);
   if (result.exitCode !== 0) {
     await unlink(outputPath).catch(() => undefined);
-    throw new Error(`No se pudo cerrar la grabación: ${result.stderr.trim()}`);
+    throw new Error(`No se pudo cerrar la grabación: ${commandFailureDetail(result.stderr)}`);
   }
   await unlink(partialPath).catch(() => undefined);
   return outputPath;
@@ -844,6 +845,48 @@ function registerIpc(): void {
   });
 }
 
+const bundledIndexPath = join(repositoryRoot, "apps", "ui", "dist", "index.html");
+
+function ownInterface(url: string): boolean {
+  return isOwnInterface(url, {
+    developmentUrl: process.env.SINCRO_UI_URL,
+    bundledIndexPath
+  });
+}
+
+/**
+ * Ninguna navegación sale de la interfaz propia, y ninguna ventana nueva se abre desde el renderer.
+ *
+ * La política y su porqué están en `window-security.ts`, que sí se puede probar. Los enlaces
+ * legítimos hacia fuera ya tienen su propio camino, `external:open`, que sólo admite dominios de
+ * Microsoft para el inicio de sesión de Azure.
+ *
+ * Se registra sobre `web-contents-created` y no dentro de `createWindow` para que cubra también
+ * cualquier `webContents` que aparezca más adelante.
+ */
+function hardenWebContents(contents: Electron.WebContents): void {
+  const block = (event: Electron.Event, url: string, what: string): void => {
+    event.preventDefault();
+    console.warn(`[seguridad] ${what} bloqueada hacia ${describeNavigationTarget(url)}`);
+  };
+  contents.on("will-navigate", (event, url) => {
+    if (!ownInterface(url)) block(event, url, "Navegación");
+  });
+  contents.on("will-frame-navigate", (event) => {
+    if (!ownInterface(event.url)) block(event, event.url, "Navegación de marco");
+  });
+  contents.on("will-attach-webview", (event) => {
+    event.preventDefault();
+    console.warn("[seguridad] Se impidió adjuntar un webview.");
+  });
+  contents.setWindowOpenHandler(({ url }) => {
+    console.warn(`[seguridad] Ventana nueva bloqueada hacia ${describeNavigationTarget(url)}`);
+    return { action: "deny" };
+  });
+}
+
+app.on("web-contents-created", (_event, contents) => hardenWebContents(contents));
+
 function createWindow(): void {
   const preload = fileURLToPath(new URL("./preload.cjs", import.meta.url));
   const window = new BrowserWindow({
@@ -883,7 +926,7 @@ function createWindow(): void {
   const developmentUrl = process.env.SINCRO_UI_URL;
   const loading = developmentUrl
     ? window.loadURL(developmentUrl)
-    : window.loadFile(join(repositoryRoot, "apps", "ui", "dist", "index.html"));
+    : window.loadFile(bundledIndexPath);
   void loading.catch((error: unknown) => console.error("[renderer] Error de carga:", error));
 }
 
