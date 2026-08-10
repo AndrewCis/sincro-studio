@@ -327,6 +327,53 @@ No pedir al usuario que comparta claves, SAS, token HF o URL con query.
 
 ## 11. Solución de problemas
 
+### La aplicación no arranca y el error nombra un paquete que no encuentra
+
+Síntoma real, visto el 10 de agosto de 2026: la ventana no abre y salta
+`Error: Cannot find package '...@azure/core-util/index.js' imported from @azure/identity`.
+
+**No es un problema de código**, y la suite no lo detecta: las pruebas no importan `@azure/identity`
+por su ruta ESM, así que 266 pruebas pueden estar en verde con la aplicación incapaz de abrir. Sólo
+aparece arrancándola.
+
+La causa fue un paquete **vaciado dentro del almacén de pnpm**: la carpeta existía sin un solo
+archivo dentro. Eso importa porque `pnpm install` la da por buena —comprueba si existe, no si tiene
+contenido— y responde «Done» sin arreglar nada.
+
+Para localizarlo y repararlo:
+
+```bash
+find node_modules/.pnpm -mindepth 3 -maxdepth 4 -type d -empty
+```
+
+Borrar las carpetas que salgan y volver a ejecutar `pnpm install`, que entonces sí las baja.
+
+### Nunca borrar un worktree que tenga un junction a `node_modules`
+
+Así se vació el almacén en el caso anterior, y conviene entenderlo porque el mecanismo es silencioso.
+
+Para que un agente trabaje aislado en un `git worktree` hace falta que alcance las dependencias, y la
+forma barata en Windows es un junction:
+
+```bash
+cmd //c "mklink /J node_modules G:\Claude\SincroStudio
+ode_modules"
+```
+
+El problema es el borrado: **`git worktree remove --force` atraviesa el junction y vacía el
+destino**, es decir el `node_modules` del repositorio de verdad. No avisa, y como se detiene al
+primer error deja el estropicio a medias, que es lo que lo vuelve difícil de ver.
+
+El orden correcto es quitar primero el enlace y sólo después el worktree. En PowerShell, la API que
+borra el punto de reanálisis y **falla** si resultara ser un directorio real:
+
+```powershell
+[System.IO.Directory]::Delete("<worktree>
+ode_modules", $false)
+```
+
+Conviene comprobar antes y después que un paquete cualquiera del almacén sigue teniendo archivos.
+
 ### Ventana blanca o vacía
 
 1. Usar `pnpm desktop:start` para recompilar y abrir.
@@ -352,6 +399,14 @@ Ejecutar `pnpm install` y `pnpm build`. El lanzador no contiene Electron ni el b
 - Se requieren al menos 5.900 MiB libres para iniciar ASR local. La cifra sale de medir: el pico máximo sobre 189 minutos de material real fue 5.854 MiB, y el umbral anterior de 4.800 habría dejado arrancar un trabajo condenado a morir por falta de memoria.
 - También se comprueba la RAM del sistema, no sólo la de la GPU: hacen falta 3.500 MiB libres. Una ejecución real murió por memoria del host con la VRAM a un cuarto de su capacidad.
 - Para traducción, usar perfil rápido si auto no puede seleccionar 7B.
+- **Buscar una instancia huérfana de la propia aplicación.** Un Electron cuyo proceso padre ya no existe sigue reteniendo memoria de la GPU sin que nadie lo esté usando. Pasa al matar el lanzador con un `timeout` o desde un script, porque el árbol de Electron sobrevive al padre:
+
+  ```powershell
+  Get-CimInstance Win32_Process -Filter "Name='electron.exe'" | Select-Object ProcessId, ParentProcessId
+  ```
+
+  Si el padre no aparece en `Get-Process`, es huérfana y se puede cerrar.
+- Ojo con los `msedgewebview2`: WhatsApp, Teams y otras aplicaciones de escritorio abren varios cada una y ninguno se ve como «navegador».
 - Ante un OOM de VRAM **al transcribir**, el worker reduce el tamaño de fragmento y reintenta solo, siguiendo una escalera finita. Si la agota, falla con `gpu_memory_exhausted` enumerando los tamaños reales que se probaron.
 - Ante un OOM de VRAM **al alinear**, el fragmento no se reduce: la transcripción de ese bloque ya está completa y reducir la tiraría entera. El alineador se reintenta solo y, si no cabe, el trabajo se detiene con `alignment_memory_exhausted`. Reanudarlo repite sólo la alineación, no la transcripción.
 - Un OOM de RAM del sistema (`host_memory_exhausted`) no reintenta nada: reducir el fragmento no devuelve RAM del equipo porque el fragmento se procesa en la GPU. Cerrar aplicaciones y revisar el archivo de paginación.
