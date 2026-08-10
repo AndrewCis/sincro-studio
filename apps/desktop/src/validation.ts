@@ -3,6 +3,12 @@ import {
   isLocalTranslationProfile,
   isTranslationLanguage
 } from "../../../packages/translation-core/src/index.js";
+import {
+  FRAME_RATE_RANGE,
+  isMinGapMode,
+  isUsableFrameRate,
+  MIN_GAP_RANGE_MS
+} from "../../../packages/subtitle-core/src/index.js";
 
 export const SUPPORTED_LOCALES: StartLocalJobRequest["locale"][] = [
   "es-EC", "es-ES", "es-MX", "en-US", "fr-FR", "de-DE", "it-IT", "pt-BR", "ja-JP", "ko-KR", "zh-CN"
@@ -32,6 +38,35 @@ export function validateStartLocalJobRequest(value: unknown): StartLocalJobReque
   }
   if (!Number.isInteger(request.maxLines) || Number(request.maxLines) < 1 || Number(request.maxLines) > 4) {
     throw new RangeError("Las líneas por cue deben estar entre 1 y 4.");
+  }
+  // Ausente significa «trabajo encolado antes de P1-18»: se compone con el valor por defecto.
+  // Presente sí se valida, porque un valor absurdo se comería la duración de todos los cues.
+  if (
+    request.minGapMs !== undefined
+    && (
+      !Number.isInteger(request.minGapMs)
+      || Number(request.minGapMs) < MIN_GAP_RANGE_MS.minimum
+      || Number(request.minGapMs) > MIN_GAP_RANGE_MS.maximum
+    )
+  ) {
+    throw new RangeError(
+      `La separación entre cues debe estar entre ${MIN_GAP_RANGE_MS.minimum} y ${MIN_GAP_RANGE_MS.maximum} milisegundos.`
+    );
+  }
+  // Igual que arriba: ausente es un trabajo anterior a los modos y se resuelve por sus milisegundos.
+  if (request.minGapMode !== undefined && !isMinGapMode(request.minGapMode)) {
+    throw new TypeError("El modo de separación entre cues no es válido.");
+  }
+  // Null es «no hay cadencia forzada», que es legítimo incluso en el modo de cadencia de proyecto:
+  // ahí se degrada a la del medio. Lo que no se acepta es un número imposible.
+  if (
+    request.projectFrameRate !== undefined
+    && request.projectFrameRate !== null
+    && !isUsableFrameRate(request.projectFrameRate)
+  ) {
+    throw new RangeError(
+      `La cadencia del proyecto debe estar entre ${FRAME_RATE_RANGE.minimum} y ${FRAME_RATE_RANGE.maximum} fotogramas por segundo.`
+    );
   }
   if (request.outputFormat !== "srt" && request.outputFormat !== "text" && request.outputFormat !== "both") {
     throw new TypeError("El formato de salida no es valido.");

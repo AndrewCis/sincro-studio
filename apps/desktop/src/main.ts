@@ -26,6 +26,7 @@ import {
   sidecarDirectory
 } from "../../../packages/platform-core/src/index.js";
 import { inspectPythonRuntime } from "../../../packages/python-runtime/src/index.js";
+import { DEFAULT_SUBTITLE_CONFIG, MIN_GAP_RANGE_MS } from "../../../packages/subtitle-core/src/index.js";
 import { runAzureDesktopJob } from "./azure-job.js";
 import { AzureRuntime } from "./azure-runtime.js";
 import type {
@@ -78,6 +79,13 @@ const studioSessions = new Map<string, {
   outputDirectory: string;
   sourceStartMs: number;
   durationMs: number;
+  /**
+   * Separación con la que se abrió la revisión, o sea la del trabajo.
+   *
+   * Se guarda en la sesión para que recomponer, reconformar o guardar sin enviarla no vuelva al
+   * valor por defecto: el estudio enseñaría tiempos que no son los que se entregaron.
+   */
+  minGapMs: number;
   words: StudioSourceDocument["words"];
 }>();
 const repositoryRoot = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -349,7 +357,14 @@ async function executeNleJob(
   }, onProgress);
 }
 
-function studioLayout(value: unknown): { charactersPerLine: number; maxLines: number } {
+/**
+ * Parámetros de composición que llegan del renderer.
+ *
+ * `minGapMs` puede faltar: un cliente anterior a P1-18 no lo envía y el trabajo tampoco lo tenía
+ * guardado. Se devuelve sin resolver para que cada manejador decida el respaldo —la sesión abierta
+ * o el valor por defecto— en vez de inventar aquí un 80 que taparía la separación real del trabajo.
+ */
+function studioLayout(value: unknown): { charactersPerLine: number; maxLines: number; minGapMs?: number } {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new TypeError("La configuración del estudio no es válida.");
   }
@@ -360,9 +375,22 @@ function studioLayout(value: unknown): { charactersPerLine: number; maxLines: nu
   if (!Number.isInteger(request.maxLines) || Number(request.maxLines) < 1 || Number(request.maxLines) > 4) {
     throw new RangeError("Las líneas por subtítulo deben estar entre 1 y 4.");
   }
+  if (
+    request.minGapMs !== undefined
+    && (
+      !Number.isInteger(request.minGapMs)
+      || Number(request.minGapMs) < MIN_GAP_RANGE_MS.minimum
+      || Number(request.minGapMs) > MIN_GAP_RANGE_MS.maximum
+    )
+  ) {
+    throw new RangeError(
+      `La separación entre cues debe estar entre ${MIN_GAP_RANGE_MS.minimum} y ${MIN_GAP_RANGE_MS.maximum} milisegundos.`
+    );
+  }
   return {
     charactersPerLine: Number(request.charactersPerLine),
-    maxLines: Number(request.maxLines)
+    maxLines: Number(request.maxLines),
+    ...(request.minGapMs === undefined ? {} : { minGapMs: Number(request.minGapMs) })
   };
 }
 
@@ -503,11 +531,15 @@ async function openStudio(value: unknown) {
     throw new RangeError("El intervalo del estudio no es válido.");
   }
   const durationMs = Math.round(request.durationSeconds * 1_000);
+  // Un trabajo anterior a P1-18 no guardó separación: se compuso con la del compositor, así que ésa
+  // es la que reproduce sus tiempos.
+  const minGapMs = layout.minGapMs ?? DEFAULT_SUBTITLE_CONFIG.minGapMs;
   const source = await readStudioSource(
     normalizedPath,
     layout.charactersPerLine,
     layout.maxLines,
-    durationMs
+    durationMs,
+    minGapMs
   );
   const channelIndex = request.channelIndex === null ? null : Number(request.channelIndex);
   const waveformDataUrl = await studioWaveform(
@@ -523,6 +555,7 @@ async function openStudio(value: unknown) {
     outputDirectory,
     sourceStartMs: Math.round(request.startSeconds * 1_000),
     durationMs,
+    minGapMs,
     words: source.words
   });
   while (studioSessions.size > 20) studioSessions.delete(studioSessions.keys().next().value!);
@@ -535,6 +568,7 @@ async function openStudio(value: unknown) {
     trackOrdinal: Number(request.trackOrdinal),
     charactersPerLine: layout.charactersPerLine,
     maxLines: layout.maxLines,
+    minGapMs,
     cues: source.cues,
     warningCount: source.warningCount
   };
@@ -612,19 +646,25 @@ function registerIpc(): void {
   });
   ipcMain.handle("studio:open", (_event, value: unknown) => openStudio(value));
   ipcMain.handle("studio:recompose", (_event, value: unknown) => {
-    const { session } = studioSession(value);
+    const { id, session } = studioSession(value);
     const layout = studioLayout(value);
+    const minGapMs = layout.minGapMs ?? session.minGapMs;
     const recomposed = recomposeStudioSource(
       session.words,
       layout.charactersPerLine,
       layout.maxLines,
-      session.durationMs
+      session.durationMs,
+      minGapMs
     );
+    // La sesión se queda con la separación recién elegida: guardar después sin repetirla debe
+    // exportar lo que el usuario está viendo, no lo que traía el trabajo.
+    studioSessions.set(id, { ...session, minGapMs });
     return {
       cues: recomposed.cues,
       warningCount: recomposed.warningCount,
       charactersPerLine: layout.charactersPerLine,
-      maxLines: layout.maxLines
+      maxLines: layout.maxLines,
+      minGapMs
     };
   });
   ipcMain.handle("studio:conform", async (event, value: unknown) => {
@@ -659,11 +699,13 @@ function registerIpc(): void {
 
     // La sesión pasa a ser la del corte nuevo: guardar o recomponer después debe hacerlo contra él.
     // El tramo vuelve a cero porque el usuario elige el archivo entero, no un fragmento.
+    const minGapMs = layout.minGapMs ?? session.minGapMs;
     studioSessions.set(id, {
       ...session,
       sourcePath: revisedPath,
       sourceStartMs: 0,
       durationMs: outcome.revisedDurationMs,
+      minGapMs,
       words: outcome.words
     });
 
@@ -671,7 +713,8 @@ function registerIpc(): void {
       outcome.words,
       layout.charactersPerLine,
       layout.maxLines,
-      outcome.revisedDurationMs
+      outcome.revisedDurationMs,
+      minGapMs
     );
     // Los cues que se devuelven son los trasladados, no los recompuestos: recomponer descartaría
     // las ediciones manuales, que es justo lo que el reconformado existe para no perder. La
@@ -712,6 +755,7 @@ function registerIpc(): void {
       charactersPerLine: layout.charactersPerLine,
       maxLines: layout.maxLines,
       mediaDurationMs: session.durationMs,
+      minGapMs: layout.minGapMs ?? session.minGapMs,
       words: session.words,
       ...(formats ? { formats } : {})
     });

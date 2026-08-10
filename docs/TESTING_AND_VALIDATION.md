@@ -1,13 +1,13 @@
 # Pruebas y validación
 
-Última ejecución completa: **2 de agosto de 2026**.
+Última ejecución completa: **9 de agosto de 2026**.
 
 ## Resultado de la suite
 
 ```text
 pnpm check         PASS
-pnpm test          PASS — 198/199 TypeScript (1 saltada)
-pnpm test:python   PASS — 33/33 Python
+pnpm test          PASS — 265/266 TypeScript (1 saltada)
+pnpm test:python   PASS — 73/73 Python
 pnpm build         PASS
 ```
 
@@ -21,6 +21,8 @@ Estas pruebas no equivalen a ejecutar Cohere/Qwen/Hy-MT2 completos ni a consumir
 | --- | --- | --- |
 | `fixture-ffmpeg.ts` | ayudante, no suite: separa el FFmpeg que **fabrica** los medios de prueba del que se **prueba** | Infraestructura |
 | `conform-core.test.ts` | huellas, regiones conservadas, reordenamientos, cues huérfanos, lectura de SRT y supervivencia a una recodificación en AAC | Unitaria pura + audio real cortado con FFmpeg |
+| `job-store-migrations.test.ts` | versión de esquema, copia previa, orden bloqueo→copia→migración, rechazo de una base más nueva e idempotencia | Bases SQLite temporales reales, no dobles |
+| `translation-core.test.ts` | que la traducción abra la separación recortando el OUT y avise cuando no puede | Unitaria pura |
 | `conform-job.test.ts` | el recorrido de escritorio: traslado de cues y palabras, limpieza de los PCM intermedios y coherencia al recomponer después de reconformar | Audio real cortado con FFmpeg |
 | `window-security.test.ts` | política de navegación de la ventana, redacción de destinos bloqueados y recorte de la salida de error de procesos | Unitaria pura |
 | `legal-notices.test.ts` | aplanado del árbol de dependencias, lectura de licencias, invocación de pnpm sin shell y cobertura de los avisos versionados | Unitaria pura + el archivo real |
@@ -227,6 +229,51 @@ Confirma además que el refactor de esta sesión —backend `cuda/mps/cpu`, nomb
 modelo y etapas renombradas— no rompió la ruta real, que hasta entonces sólo estaba cubierta con
 workers falsos.
 
+### ASR inglés, primera medición real — 5 de agosto de 2026
+
+Charla divulgativa en inglés estadounidense (22 min en total, un hablante, audio de estudio).
+Material de terceros usado sólo como prueba interna: no sirve para portafolio ni marketing, y el
+archivo vive fuera del repositorio. Dos cortes con la CLI:
+
+```powershell
+pnpm benchmark -- "<medio>" --locale en-US --start 45 --duration 90 --output artifacts/prueba-ingles-01
+pnpm benchmark -- "<medio>" --locale en-US --start 180 --duration 300 --output artifacts/prueba-ingles-02
+```
+
+```text
+                        muestra 1      muestra 2
+Corte                   45 s + 90 s    180 s + 300 s
+Tiempo de proceso       87,0 s         35,9 s
+Velocidad               1,03×          8,35×
+Pico VRAM               4.262 MiB      4.972 MiB
+Cues / palabras         22 / 272       79 / 1.042
+Palabras fuera VAD      0              0
+Avisos QA               4              17  (todos de velocidad de lectura)
+WER                     no medido: sin referencia humana
+```
+
+La diferencia de velocidad entre muestras es la carga de los modelos, que en la corta domina el
+total. El número que sirve para presupuestar es el de la muestra larga, coherente con el ~7×
+medido en español sobre 35 min.
+
+Calidad, en revisión manual parcial (~1.300 palabras leídas, sin referencia):
+
+- error de palabra del orden del 1 %; términos técnicos y marcas (NTP, GPS, SIM, Ticketmaster,
+  Reddit, LinkedIn) correctos, con un fallo de nombre propio («Qantas» transcrito «Quanta»);
+- **el defecto dominante es la puntuación, no la palabra:** puntos que parten frases en curso
+  («keeping exact. Time», «do that? Regularly»). Es coherente con el diseño de restauración
+  segura, que sólo transfiere la puntuación cuando los tokens léxicos coinciden;
+- ninguna palabra fuera de VAD en ninguna de las dos muestras: sin señal de alucinación.
+
+**Hallazgo de composición.** Un control externo que aplica el estándar profesional de entrega
+(~80 ms mínimos entre cues, dos fotogramas a 25 fps) encontró que 43 de los 78 pares consecutivos
+de la muestra larga quedan por debajo — el contrato del compositor es 1 ms y lo produce
+literalmente cuando el habla es continua. El QA propio no los marca; los 17 avisos que sí reporta
+son los mismos 17 de velocidad de lectura que encontró el control externo. Ver P1-18.
+
+Lo que esto **no** demuestra: WER medido, acentos no estadounidenses, varios hablantes, música o
+ruido de fondo, duraciones largas. Es una primera medición, no una validación.
+
 ### Traducción ES→EN, RTX 3070
 
 ```text
@@ -303,7 +350,9 @@ Deliberadamente **no** afirma haber probado una instalación limpia. Lo que qued
 ### Idiomas
 
 - Español EC con referencia humana; luego ES/MX.
-- Inglés, francés, alemán, italiano y portugués con WER.
+- Inglés: la primera medición sin referencia ya existe (arriba); falta WER con referencia humana
+  y audio difícil — acentos, varios hablantes, ruido.
+- Francés, alemán, italiano y portugués con WER.
 - Japonés, coreano y chino con CER/segmentación adecuada.
 - Puntuación, mayúsculas, cifras, nombres y terminología.
 

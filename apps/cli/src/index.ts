@@ -59,7 +59,10 @@ import { AzureBatchProvider, LocalAsrProvider } from "../../../packages/provider
 import {
   composeSubtitles,
   DEFAULT_SUBTITLE_CONFIG,
+  FRAME_RATE_RANGE,
+  isUsableFrameRate,
   parseSrt,
+  resolveMinGap,
   serializeSrt,
   type SubtitleConfig
 } from "../../../packages/subtitle-core/src/index.js";
@@ -113,11 +116,48 @@ function hasFlag(args: ParsedArguments, name: string): boolean {
   return args.flags.has(name);
 }
 
-function subtitleConfig(args: ParsedArguments, durationMs: number): SubtitleConfig {
+/**
+ * Separación que va a usar este comando, y por qué.
+ *
+ * `--gap` y `--fps` conviven con una precedencia explícita: **`--gap` gana siempre**, porque es el
+ * valor de bajo nivel y quien lo escribe está pidiendo un número exacto. Sin `--gap`, `--fps` fija
+ * la cadencia del proyecto; sin ninguno de los dos manda la cadencia del medio, y si el medio no la
+ * declara —o no hay medio, como en `demo` y `recompose`— quedan los 80 ms de siempre.
+ *
+ * `--gap` no pasa por el filtro de `resolveMinGap` a propósito: un valor fuera de rango tiene que
+ * seguir reventando en `validateConfig` con su mensaje, no convertirse en silencio en 80.
+ */
+export function resolveCliMinGap(args: ParsedArguments, mediaFrameRate: number | null): { minGapMs: number; explanation: string } {
+  const rawGap = stringFlag(args, "gap");
+  if (rawGap !== undefined) {
+    // `--gap 1` reproduce la salida anterior a P1-18 sin tener que volver a transcribir.
+    const minGapMs = numberFlag(args, "gap", DEFAULT_SUBTITLE_CONFIG.minGapMs);
+    return { minGapMs, explanation: `${minGapMs} ms fijados a mano con --gap` };
+  }
+  const rawFps = stringFlag(args, "fps");
+  if (rawFps !== undefined) {
+    const projectFrameRate = numberFlag(args, "fps", 0);
+    if (!isUsableFrameRate(projectFrameRate)) {
+      throw new Error(`--fps debe estar entre ${FRAME_RATE_RANGE.minimum} y ${FRAME_RATE_RANGE.maximum}.`);
+    }
+    const resolution = resolveMinGap({ mode: "project-frame-rate", projectFrameRate, mediaFrameRate });
+    return { minGapMs: resolution.minGapMs, explanation: `${resolution.minGapMs} ms, dos fotogramas a ${projectFrameRate} fps (--fps)` };
+  }
+  const resolution = resolveMinGap({ mode: "automatic", mediaFrameRate });
+  return {
+    minGapMs: resolution.minGapMs,
+    explanation: resolution.source === "media-frame-rate"
+      ? `${resolution.minGapMs} ms, dos fotogramas a ${resolution.frameRate?.toFixed(3)} fps del medio`
+      : `${resolution.minGapMs} ms; el medio no declara cadencia legible, así que es el valor por defecto`
+  };
+}
+
+function subtitleConfig(args: ParsedArguments, durationMs: number, mediaFrameRate: number | null = null): SubtitleConfig {
   return {
     ...DEFAULT_SUBTITLE_CONFIG,
     maxCharactersPerLine: numberFlag(args, "chars", 42),
     maxLines: numberFlag(args, "lines", 2),
+    minGapMs: resolveCliMinGap(args, mediaFrameRate).minGapMs,
     mediaDurationMs: durationMs
   };
 }
@@ -253,7 +293,7 @@ async function commandPreflight(args: ParsedArguments): Promise<void> {
 
 async function commandRun(args: ParsedArguments): Promise<void> {
   const input = args.positionals[0];
-  if (!input) throw new Error("Uso: run <archivo> [--track 0] [--chars 42]");
+  if (!input) throw new Error("Uso: run <archivo> [--track 0] [--chars 42] [--gap 80]");
   const startSeconds = numberFlag(args, "start", 0);
   const locale = stringFlag(args, "locale", "es-EC")!;
   const inspection = await inspectMedia(input, stringFlag(args, "ffprobe"));
@@ -296,7 +336,11 @@ async function commandRun(args: ParsedArguments): Promise<void> {
     }));
   }
   if (providers.length === 0) throw new Error("--providers debe incluir azure o local.");
-  const config = subtitleConfig(args, Math.round(actualDurationSeconds * 1_000));
+  // `run` es el único comando con medio delante, así que es el único que puede derivar la
+  // separación de la cadencia. Se anuncia siempre: el usuario tiene que poder ver de dónde salió.
+  const mediaFrameRate = inspection.frameRate?.fps ?? null;
+  process.stderr.write(`Separación entre cues: ${resolveCliMinGap(args, mediaFrameRate).explanation}.\n`);
+  const config = subtitleConfig(args, Math.round(actualDurationSeconds * 1_000), mediaFrameRate);
   const entries = [];
   const preparedBlocks: unknown[] = [];
   for (const provider of providers) {
@@ -380,7 +424,7 @@ async function commandDemo(args: ParsedArguments): Promise<void> {
 
 async function commandRecompose(args: ParsedArguments): Promise<void> {
   const input = args.positionals[0];
-  if (!input) throw new Error("Uso: recompose <resultado.normalized.json> [--chars 42] [--output carpeta]");
+  if (!input) throw new Error("Uso: recompose <resultado.normalized.json> [--chars 42] [--gap 80] [--output carpeta]");
   const inputPath = resolve(input);
   const result = JSON.parse(await readFile(inputPath, "utf8")) as TranscriptionResult;
   const output = resolve(stringFlag(args, "output", dirname(inputPath))!);
@@ -410,9 +454,18 @@ function help(): void {
 
   preflight [--python ruta] [--ffmpeg ruta] [--ffprobe ruta]
   inspect <medio> [--ffprobe ruta]
-  run <medio> [--track 0] [--start 0] [--duration segundos] [--chars 42]
-  recompose <resultado.normalized.json> [--chars 42] [--duration-ms 600000]
-  demo [--chars 42] [--output carpeta]
+  run <medio> [--track 0] [--start 0] [--duration segundos] [--chars 42] [--lines 2] [--gap 80] [--fps 24]
+  recompose <resultado.normalized.json> [--chars 42] [--lines 2] [--gap 80] [--fps 24] [--duration-ms 600000]
+  demo [--chars 42] [--lines 2] [--gap 80] [--fps 24] [--output carpeta]
+
+  --gap es la separación mínima entre cues en milisegundos (80 = dos fotogramas a 25 fps).
+  Se abre recortando el final del cue anterior; ningún inicio se mueve. --gap 1 reproduce la
+  salida anterior a P1-18.
+
+  --fps fija la cadencia del proyecto y deriva la separación: dos fotogramas de esa cadencia
+  redondeados al milisegundo (24 -> 83, 25 -> 80, 30 -> 67, 23.976 -> 83). Sin --gap ni --fps,
+  'run' usa la cadencia que declare el medio y lo anuncia; si no la declara, o si el comando no
+  tiene medio delante, quedan los 80 ms por defecto. --gap gana sobre --fps.
 `);
 }
 

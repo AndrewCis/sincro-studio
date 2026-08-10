@@ -38,7 +38,7 @@ La diferencia importante es:
 | Fase | Estado | Evidencia | Brecha para cerrar la fase |
 | --- | --- | --- | --- |
 | 0. Banco de pruebas | Parcial | Corte real de 10 min en español y MP4 sintético de 61 min. Métricas de tiempo/VRAM/QA. | Faltan muestras reales 2/60/90 min, referencia humana, comparación Azure real y matriz VAD. La puerta pedía una hora real sin OOM. |
-| 1. Núcleo sin interfaz | Muy avanzado | Contratos, ffprobe/FFmpeg, CLI, bloques/checkpoints, SQLite, compositor, QA y exportación. | Formalizar migraciones, completar escenarios de fallo y confirmar reanudación end-to-end al matar el proceso. |
+| 1. Núcleo sin interfaz | Muy avanzado | Contratos, ffprobe/FFmpeg, CLI, bloques/checkpoints, SQLite, compositor, QA y exportación. | Completar escenarios de fallo y confirmar reanudación end-to-end al matar el proceso. |
 | 2. Azure completo | Implementado, no validado en producción | Configuración segura, Batch, polling, reanudación, coste, normalización y limpieza con pruebas simuladas. | Prueba real con cuenta del usuario, >1 h, cierre/reanudación, caducidad SAS y auditoría de limpieza/coste. |
 | 3. Local completo | Implementado, parcialmente validado | VAD/Cohere/Qwen secuenciales, checkpoints, 10 min reales en RTX 3070, gestor de modelos con descarga reanudable y verificación. | Recuperación automática de OOM, 60–90 min reales, comparación contra referencia/Azure. |
 | 4. Escritorio | Implementado como build de desarrollo | Electron seguro, React, cola, ajustes, temas, i18n, errores y flujos de entrada. | Onboarding, auditoría completa de teclado/WCAG, pruebas UI/Electron y distribución autónoma. |
@@ -51,7 +51,7 @@ La diferencia importante es:
 
 - Selector nativo de uno o varios archivos.
 - Arrastrar y soltar archivos sobre la aplicación.
-- Inspección con ffprobe: duración, tamaño, contenedor, pistas, códec, idioma, canales y pista predeterminada.
+- Inspección con ffprobe: duración, tamaño, contenedor, pistas, códec, idioma, canales, pista predeterminada y **cadencia** del medio, guardada como fracción exacta (24000/1001 no se redondea a 24). Un archivo de sólo audio no tiene cadencia y eso no es un error.
 - Selección de pista de audio por ordinal.
 - Selección de mezcla completa o canal individual para pistas multicanal.
 - Enlace HTTPS público:
@@ -84,7 +84,7 @@ Límites actuales:
 Límites actuales:
 
 - No hay una acción de **Pausar** distinta de cancelar y reanudar.
-- El worker local usa fragmentos de voz de 90 s objetivo y 120 s máximo. Aún no reduce automáticamente el tamaño tras un OOM; el proveedor sí impide iniciar cuando detecta menos de 5.900 MiB de VRAM libre o menos de 3.500 MiB de RAM del sistema.
+- El worker local usa fragmentos de voz de 90 s objetivo y 120 s máximo. Desde el 9 de agosto de 2026 **sí** reduce el tamaño tras un OOM de VRAM al transcribir, con límite duro de reintentos; un OOM al alinear no reduce nada, porque la transcripción de ese tamaño ya está completa y reducir invalidaría su checkpoint; el proveedor sí impide iniciar cuando detecta menos de 5.900 MiB de VRAM libre o menos de 3.500 MiB de RAM del sistema.
 - La reanudación conserva trabajo terminado, pero falta una prueba de instalación real que mate Electron/Python a mitad de una hora y confirme el recorrido completo.
 - No hay preflight de espacio libre ni estimación de temporales antes de empezar.
 
@@ -120,7 +120,7 @@ Idiomas expuestos porque ambos modelos los comparten:
 - Coreano: `ko-KR`.
 - Chino mandarín: `zh-CN`.
 
-Compatibilidad del modelo no equivale a validación propia. Sólo español ecuatoriano tiene prueba real documentada.
+Compatibilidad del modelo no equivale a validación propia. El español ecuatoriano tiene prueba real documentada y el inglés una primera medición corta sin referencia humana (5 de agosto de 2026; ver §5); el resto de idiomas, ninguna.
 
 ### 4.4 Azure Speech
 
@@ -189,6 +189,7 @@ Límites de QA:
 - La confianza existe en el contrato, pero todavía no se presenta como una regla integral de baja confianza en el editor.
 - “Texto en silencio” se calcula en benchmark, pero no es un diagnóstico semántico ni está completamente integrado en cada cue del editor.
 - No hay diccionario de proyecto, lista de términos ni glosario editorial.
+- El mínimo de 1 ms entre cues se produce literalmente cuando el habla es continua, y el estándar profesional de entrega son ~80 ms (dos fotogramas a 25 fps). Medido sobre la primera muestra real en inglés: 43 de 78 pares consecutivos por debajo, invisibles para el QA propio porque cumplen el contrato. Ver P1-18.
 
 ### 4.7 Traducción
 
@@ -241,7 +242,7 @@ Límites actuales:
 Límites actuales:
 
 - Guardar la cola reemplaza su tabla completa dentro de una transacción; no hay historial de operaciones.
-- Sólo existe migración inicial a versión 1, no un framework de migraciones evolutivas.
+- Hay corredor de migraciones con versión de esquema y copia previa desde el 9 de agosto de 2026: el orden es bloqueo de escritura, copia, migración, y si no se llega a migrar la copia se descarta en vez de quedar huérfana. Falta el log estructurado por trabajo (P1-12).
 - No hay prioridad, programación por horario, concurrencia CPU separada ni agrupaciones/proyectos.
 
 ### 4.9 Interfaz de escritorio
@@ -416,6 +417,20 @@ Corte autorizado en español ecuatoriano, primeros 10 minutos:
 - 52 avisos de velocidad de lectura;
 - WER no medido por falta de transcripción humana.
 
+### Inglés real, primera medición — 5 de agosto de 2026
+
+Charla divulgativa en inglés estadounidense, un hablante, audio de estudio. Material de terceros
+usado sólo como prueba interna. Dos cortes (90 s y 300 s) con la CLI de benchmark; artefactos en
+`artifacts/prueba-ingles-01` y `artifacts/prueba-ingles-02`:
+
+- muestra larga: 8,35× tiempo real, pico 4.972 MiB, 79 cues, 1.042 palabras;
+- 0 palabras fuera de VAD en ambas muestras;
+- ~1 % de error de palabra en revisión manual parcial, con la puntuación como defecto dominante
+  —coherente con la transferencia segura de puntuación—;
+- WER no medido por falta de referencia humana; sin audio difícil todavía.
+
+Detalle completo en `TESTING_AND_VALIDATION.md`.
+
 ### Duración sintética
 
 Existe un E2E que genera/inspecciona un MP4 de 61 minutos y extrae correctamente el último bloque. Valida offsets y mecánica multimedia, no calidad ASR ni estabilidad de una inferencia real de una hora.
@@ -490,7 +505,7 @@ No cambiar estas ubicaciones sin migración y documentación. No borrar datos de
 6. No hay prueba clean-machine sin herramientas de desarrollo.
 7. Faltan inferencias reales de 60/90 min y recuperación forzada.
 8. Azure no tiene E2E real autorizado.
-9. Sólo español tiene validación ASR real y la traducción tiene una muestra pequeña.
+9. El español tiene validación ASR real y el inglés sólo una primera medición corta sin referencia humana; los otros siete idiomas, ninguna. La traducción tiene una muestra pequeña.
 10. Falta la auditoría de accesibilidad y seguridad de release.
 11. Si además se pretende vender: el FFmpeg incluido es GPL-3.0 y debe recompilarse como LGPL (P0-09), y no existe subsistema de licenciamiento (P1-17). Las licencias de los modelos ya no bloquean. macOS, la plataforma del posicionamiento comercial, aún no se ha ejecutado en hardware real.
 

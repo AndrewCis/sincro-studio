@@ -10,12 +10,22 @@ import { AudioRecordingStore } from "../apps/desktop/src/recording-store.js";
 import { validateStartLocalJobRequest } from "../apps/desktop/src/validation.js";
 import { isUiLanguage, LANGUAGE_FIELD_LABEL, stageLabel, UI_COPY, UI_LANGUAGE_OPTIONS } from "../apps/ui/src/i18n.js";
 import { buildSubtitlePreview, channelPositionLabel, formatBytes, formatDuration, outputFormatForDeliverables, stageIndex, transcriptionModelLabel } from "../apps/ui/src/presentation.js";
-import { createExportQueueItem, exportQueueCounts, replaceExportQueueItemRequest, runSequentialExportQueue } from "../apps/ui/src/queue.js";
+import {
+  createExportQueueItem,
+  exportQueueCounts,
+  manualMinGapPatch,
+  minGapRequestFields,
+  replaceExportQueueItemRequest,
+  resolveRequestMinGapMs,
+  runSequentialExportQueue
+} from "../apps/ui/src/queue.js";
+import { subtitleConfigForJob } from "../apps/desktop/src/subtitle-config.js";
 import { THEME_UI_COPY } from "../apps/ui/src/theme-i18n.js";
 import { MODELS_UI_COPY } from "../apps/ui/src/models-i18n.js";
 import { friendlyErrorMessage } from "../apps/ui/src/errors.js";
+import { DEFAULT_SUBTITLE_CONFIG, resolveMinGap } from "../packages/subtitle-core/src/index.js";
 import type { DesktopJobResult, DesktopMediaInspection, DesktopQueueItemRecord } from "../apps/desktop/src/contracts.js";
-import type { MediaInspection } from "../packages/media-core/src/index.js";
+import type { MediaFrameRate, MediaInspection } from "../packages/media-core/src/index.js";
 
 const validRequest = {
   provider: "local" as const,
@@ -78,6 +88,23 @@ test("valida el contrato seguro del trabajo local", () => {
   assert.throws(() => validateStartLocalJobRequest({ ...validRequest, charactersPerLine: 0 }), /1 y 80/);
   assert.throws(() => validateStartLocalJobRequest({ ...validRequest, maxLines: 5 }), /1 y 4/);
   assert.equal(validateStartLocalJobRequest({ ...validRequest, charactersPerLine: 1 }).charactersPerLine, 1);
+  // P1-18: los trabajos encolados antes de que existiera la separación no la traen y deben pasar.
+  assert.equal(validateStartLocalJobRequest(validRequest).minGapMs, undefined);
+  assert.equal(validateStartLocalJobRequest({ ...validRequest, minGapMs: 1 }).minGapMs, 1);
+  assert.equal(validateStartLocalJobRequest({ ...validRequest, minGapMs: 500 }).minGapMs, 500);
+  assert.throws(() => validateStartLocalJobRequest({ ...validRequest, minGapMs: -1 }), /separación entre cues/);
+  assert.throws(() => validateStartLocalJobRequest({ ...validRequest, minGapMs: 501 }), /separación entre cues/);
+  assert.throws(() => validateStartLocalJobRequest({ ...validRequest, minGapMs: 80.5 }), /separación entre cues/);
+  // Los modos son una capa por encima y también son opcionales: un cliente anterior a ellos no los
+  // manda y su trabajo tiene que seguir entrando en la cola.
+  assert.equal(validateStartLocalJobRequest(validRequest).minGapMode, undefined);
+  assert.equal(validateStartLocalJobRequest(validRequest).projectFrameRate, undefined);
+  assert.equal(validateStartLocalJobRequest({ ...validRequest, minGapMode: "automatic" }).minGapMode, "automatic");
+  assert.equal(validateStartLocalJobRequest({ ...validRequest, minGapMode: "project-frame-rate", projectFrameRate: 24 }).projectFrameRate, 24);
+  assert.equal(validateStartLocalJobRequest({ ...validRequest, projectFrameRate: null }).projectFrameRate, null);
+  assert.throws(() => validateStartLocalJobRequest({ ...validRequest, minGapMode: "auto" }), /modo de separación/);
+  assert.throws(() => validateStartLocalJobRequest({ ...validRequest, projectFrameRate: 0 }), /cadencia del proyecto/);
+  assert.throws(() => validateStartLocalJobRequest({ ...validRequest, projectFrameRate: 1_000 }), /cadencia del proyecto/);
   assert.equal(validateStartLocalJobRequest({ ...validRequest, locale: "en-US" }).locale, "en-US");
   assert.throws(() => validateStartLocalJobRequest({ ...validRequest, locale: "ar-SA" }), /idioma/);
   assert.equal(validateStartLocalJobRequest({ ...validRequest, channelIndex: 1 }).channelIndex, 1);
@@ -142,7 +169,8 @@ test("la cola ejecuta un archivo a la vez, continúa tras errores y se puede det
       isDefault: true
     }],
     sourceType: "file",
-    sourceUrl: null
+    sourceUrl: null,
+    frameRate: 25
   };
   const items = ["a", "b", "c"].map((id) =>
     createExportQueueItem(id, { ...inspection, filename: `${id}.mp4`, path: `G:\\media\\${id}.mp4` }, {
@@ -195,7 +223,8 @@ test("editar un archivo conserva su identidad y lo devuelve a pendiente", () => 
     formatName: "mp4",
     audioTracks: [],
     sourceType: "file",
-    sourceUrl: null
+    sourceUrl: null,
+    frameRate: null
   };
   const item = {
     ...createExportQueueItem("queue-1", inspection, validRequest),
@@ -220,6 +249,248 @@ test("editar un archivo conserva su identidad y lo devuelve a pendiente", () => 
   assert.equal(edited.result, null);
 });
 
+test("un trabajo guardado antes de la cadencia se lee y se compone como antes", async () => {
+  // El escenario que no puede romperse: una fila que se escribió cuando la inspección no llevaba
+  // cadencia y la petición no llevaba modo. Se simula tal cual, sin los campos nuevos.
+  const root = await mkdtemp(join(tmpdir(), "sincro-cola-antigua-"));
+  try {
+    const store = new DesktopJobStore(join(root, "queue.sqlite"), {
+      artifactRoot: join(root, "artifacts"),
+      fallbackOutputRoot: join(root, "output")
+    });
+    const inspeccionAntigua = {
+      path: join(root, "viejo.mp4"),
+      filename: "viejo.mp4",
+      sizeBytes: 2_048,
+      durationMs: 600_000,
+      formatName: "mp4",
+      audioTracks: [{
+        audioOrdinal: 0,
+        codec: "aac",
+        channels: 2,
+        channelLayout: "stereo",
+        sampleRate: 48_000,
+        language: "es",
+        title: "Dialogo",
+        isDefault: true
+      }],
+      sourceType: "file",
+      sourceUrl: null
+      // Sin `frameRate` a propósito: así es como quedó escrita en la base de datos del usuario.
+    };
+    store.saveQueue([{
+      id: "viejo",
+      // El cast reproduce lo que llega de SQLite, que es JSON sin tipar y sin los campos nuevos.
+      inspection: inspeccionAntigua as unknown as DesktopMediaInspection,
+      request: { ...validRequest, sourcePath: inspeccionAntigua.path, minGapMs: 80 },
+      status: "pending",
+      result: null,
+      error: ""
+    }]);
+    const recuperado = store.loadQueue()[0]!;
+    store.close();
+    // Se lee como «no se sabe», igual que un archivo de sólo audio, y no como un error.
+    assert.equal(recuperado.inspection.frameRate, null);
+    assert.equal(recuperado.request.minGapMode, undefined);
+    // Y la separación que aplicaría sigue siendo la suya: 80 ms, no una derivada de nada.
+    const separacion = resolveMinGap({
+      mode: recuperado.request.minGapMode,
+      projectFrameRate: recuperado.request.projectFrameRate,
+      minGapMs: recuperado.request.minGapMs,
+      mediaFrameRate: recuperado.inspection.frameRate
+    });
+    assert.equal(separacion.minGapMs, 80);
+    assert.equal(separacion.source, "manual");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+/** Inspección reducida a lo único que mira el armado del compositor: la cadencia del medio. */
+function medioCon(frameRate: MediaFrameRate | null): Pick<MediaInspection, "frameRate"> {
+  return { frameRate };
+}
+
+function cadenciaEntera(fps: number): MediaFrameRate {
+  return { numerator: fps, denominator: 1, fps, field: "avg_frame_rate" };
+}
+
+/** 23,976 tal como llega de ffprobe: fracción exacta, nunca 24. */
+const CADENCIA_23_976: MediaFrameRate = {
+  numerator: 24_000,
+  denominator: 1_001,
+  fps: 24_000 / 1_001,
+  field: "avg_frame_rate"
+};
+
+test("el número derivado de la cadencia es el que llega al compositor, no los 80 ms de siempre", () => {
+  // Éste es el punto que no cubría nadie. Lo que estaba probado eran las funciones puras; el armado
+  // de la configuración con la que se compone el archivo que se entrega, no. Revertir esa línea en
+  // `local-job.ts` dejaba la derivación entera sin efecto —83 ms en pantalla, 80 en el archivo— y la
+  // suite seguía en verde. Es el mismo defecto que P1-19 existe para evitar, una capa más abajo.
+  const peticion = {
+    charactersPerLine: 42,
+    maxLines: 2,
+    minGapMs: DEFAULT_SUBTITLE_CONFIG.minGapMs,
+    minGapMode: "automatic" as const,
+    projectFrameRate: null
+  };
+  assert.deepEqual(subtitleConfigForJob(peticion, medioCon(cadenciaEntera(24)), 600_000), {
+    ...DEFAULT_SUBTITLE_CONFIG,
+    maxCharactersPerLine: 42,
+    maxLines: 2,
+    minGapMs: 83,
+    mediaDurationMs: 600_000
+  });
+  // La fracción exacta da los mismos 83 ms: que coincida con 24 es el resultado de la derivación,
+  // no una cadencia redondeada antes de derivar.
+  assert.equal(subtitleConfigForJob(peticion, medioCon(CADENCIA_23_976), 600_000).minGapMs, 83);
+  assert.equal(subtitleConfigForJob(peticion, medioCon(cadenciaEntera(25)), 600_000).minGapMs, 80);
+  assert.equal(subtitleConfigForJob(peticion, medioCon(cadenciaEntera(30)), 600_000).minGapMs, 67);
+  // Un archivo de sólo audio no tiene cadencia y eso no es un error: son los 80 ms del compositor.
+  assert.equal(
+    subtitleConfigForJob(peticion, medioCon(null), 600_000).minGapMs,
+    DEFAULT_SUBTITLE_CONFIG.minGapMs
+  );
+});
+
+test("el armado del compositor respeta los otros dos modos y la petición que no declara ninguno", () => {
+  const base = { charactersPerLine: 42, maxLines: 2 };
+  // Manual: mandan los milisegundos aunque el medio traiga cadencia y el proyecto la fuerce.
+  assert.equal(
+    subtitleConfigForJob({ ...base, minGapMs: 120, minGapMode: "manual", projectFrameRate: 24 }, medioCon(cadenciaEntera(25)), 1_000).minGapMs,
+    120
+  );
+  // Cadencia forzada: manda la del proyecto, que es exactamente para lo que existe.
+  assert.equal(
+    subtitleConfigForJob({ ...base, minGapMs: 80, minGapMode: "project-frame-rate", projectFrameRate: 24 }, medioCon(cadenciaEntera(25)), 1_000).minGapMs,
+    83
+  );
+  // Compatibilidad, que es la parte delicada: una petición sin modo NO consulta la cadencia del
+  // medio. Recomponer a 83 ms un trabajo entregado a 80 sería cambiarle el archivo al usuario.
+  assert.equal(subtitleConfigForJob({ ...base, minGapMs: 80 }, medioCon(cadenciaEntera(24)), 1_000).minGapMs, 80);
+  assert.equal(
+    subtitleConfigForJob(base, medioCon(cadenciaEntera(24)), 1_000).minGapMs,
+    DEFAULT_SUBTITLE_CONFIG.minGapMs
+  );
+});
+
+/**
+ * Quita comentarios antes de buscar en el código fuente.
+ *
+ * Sin esto, un comentario que sólo NOMBRE `minGapMs` pone la suite en rojo acusando al archivo de
+ * volver a decidir la separación por su cuenta. Es una acusación falsa, y además choca con la regla
+ * del proyecto de comentar explicando el porqué: la prueba castigaría justo lo que se pide hacer.
+ */
+function codigoSinComentarios(fuente: string): string {
+  return fuente
+    .replace(/\/\*[\s\S]*?\*\//gu, " ")
+    .replace(/\/\/[^\n]*/gu, " ");
+}
+
+test("las dos rutas arman la configuración con la misma función y ninguna la vuelve a montar", async () => {
+  // Invariante 4: el compositor es el mismo para Azure y para la ruta local, así que la resolución
+  // de la separación tiene que serlo también; si no, el compositor sería el mismo y compondría
+  // distinto, que es justo lo que la invariante prohíbe.
+  //
+  // Esta prueba lee el código porque el punto que falla no se puede ejercitar de otra forma: correr
+  // un trabajo de verdad pide GPU con el worker de Python o una cuenta de Azure pagada. Lo que fija
+  // es la conexión —que el número derivado llegue al compositor—, que es precisamente lo que un
+  // refactor puede dejar suelto sin que ninguna otra prueba se ponga roja.
+  for (const archivo of ["local-job.ts", "azure-job.ts"]) {
+    const codigo = codigoSinComentarios(
+      await readFile(new URL(`../apps/desktop/src/${archivo}`, import.meta.url), "utf8")
+    );
+    // Se comprueba la llamada, no su formato: exigir los nombres de los argumentos y una sola línea
+    // convertiría un renombre o el formateador en un rojo con una acusación falsa, y una prueba que
+    // acusa en falso acaba borrada por ruidosa.
+    assert.match(
+      codigo,
+      /subtitleConfigForJob\s*\(/u,
+      `${archivo} ya no arma la configuración con la función compartida`
+    );
+    assert.match(
+      codigo,
+      /composeSubtitles\s*\(/u,
+      `${archivo} ya no compone con la configuración que arma`
+    );
+    assert.doesNotMatch(
+      codigo,
+      /minGapMs/u,
+      `${archivo} vuelve a decidir la separación por su cuenta`
+    );
+  }
+});
+
+test("abrir a revisar y la fila de la cola usan la separación con la que se compone", () => {
+  // Un trabajo entregado en automático sobre un medio a 24 fps se compuso a 83 ms. Abrir el estudio
+  // con los 80 del campo manual movería los OUT que ya se entregaron, y la fila de la cola enseñaría
+  // 80 para un trabajo que va a salir a 83.
+  const entregado = { minGapMs: 80, minGapMode: "automatic" as const, projectFrameRate: null };
+  assert.equal(resolveRequestMinGapMs(entregado, { frameRate: 24 }), 83);
+  assert.equal(
+    resolveRequestMinGapMs({ ...entregado, minGapMode: "project-frame-rate", projectFrameRate: 24 }, { frameRate: 25 }),
+    83
+  );
+  assert.equal(resolveRequestMinGapMs({ ...entregado, minGapMode: "manual", minGapMs: 120 }, { frameRate: 24 }), 120);
+  // Sólo audio, trabajos anteriores a los modos y la fila que todavía no existe: sus milisegundos
+  // de siempre, o el valor por defecto del compositor.
+  assert.equal(resolveRequestMinGapMs(entregado, { frameRate: null }), 80);
+  assert.equal(resolveRequestMinGapMs({ minGapMs: 80 }, { frameRate: 24 }), 80);
+  assert.equal(resolveRequestMinGapMs(undefined, undefined), DEFAULT_SUBTITLE_CONFIG.minGapMs);
+});
+
+test("escribir los milisegundos en el editor de la cola cambia también el modo a manual", () => {
+  const fila = { minGapMs: 80, minGapMode: "automatic" as const, projectFrameRate: null };
+  const medio = { frameRate: 24 };
+  assert.equal(resolveRequestMinGapMs(fila, medio), 83);
+  const editada = { ...fila, ...manualMinGapPatch(120) };
+  // Sin declarar el modo, los 120 escritos a mano se quedarían en la petición sin que nadie los
+  // mirara: la cadencia del medio seguiría mandando y el archivo saldría a 83.
+  assert.equal(resolveRequestMinGapMs(editada, medio), 120);
+  assert.equal(editada.minGapMode, "manual");
+});
+
+test("la petición que arma la interfaz lleva el modo y la cadencia forzada, no sólo los milisegundos", () => {
+  const base = { charactersPerLine: 42, maxLines: 2 };
+  // Los milisegundos del control viajan, pero el que decide es el modo. Si sólo viajaran ellos, el
+  // proceso principal leería una petición sin modo —que significa «no consultes la cadencia»— y el
+  // selector quedaría pintado y sin efecto: 80 ms sobre un medio a 24.
+  const automatico = minGapRequestFields({ minGapMs: 80, minGapMode: "automatic", projectFrameRate: null });
+  assert.deepEqual(automatico, { minGapMs: 80, minGapMode: "automatic", projectFrameRate: null });
+  assert.equal(subtitleConfigForJob({ ...base, ...automatico }, medioCon(cadenciaEntera(24)), 60_000).minGapMs, 83);
+  // Y sin `projectFrameRate` en la petición, un medio a 25 daría 80: el usuario habría fijado 24 fps
+  // en la interfaz para nada.
+  const forzado = minGapRequestFields({ minGapMs: 80, minGapMode: "project-frame-rate", projectFrameRate: 24 });
+  assert.equal(subtitleConfigForJob({ ...base, ...forzado }, medioCon(cadenciaEntera(25)), 60_000).minGapMs, 83);
+});
+
+test("la interfaz no vuelve a decidir la separación por su cuenta en ninguno de sus tres puntos", async () => {
+  // Los tres puntos son lógica de una línea metida dentro del JSX, que no se puede ejercitar sin
+  // montar React. Por eso viven en `queue.ts`, que sí se prueba; esto fija que los tres sigan
+  // llamándola, porque devolver cualquiera de ellos a su versión anterior deja la suite en verde y
+  // el archivo entregado con otra separación.
+  const codigo = codigoSinComentarios(
+    await readFile(new URL("../apps/ui/src/App.tsx", import.meta.url), "utf8")
+  );
+  assert.match(
+    codigo,
+    /minGapRequestFields\s*\(/u,
+    "la petición nueva ya no lleva el modo y la cadencia forzada"
+  );
+  // Dos veces: una para abrir el estudio y otra para la fila de la cola. Se cuenta en vez de fijar
+  // el nombre de cada variable, que es detalle de escritura y no de comportamiento.
+  assert.ok(
+    (codigo.match(/resolveRequestMinGapMs\s*\(/gu) ?? []).length >= 2,
+    "el estudio o la fila de la cola dejaron de resolver la separación del trabajo"
+  );
+  assert.equal(
+    (codigo.match(/manualMinGapPatch\s*\(/gu) ?? []).length,
+    2,
+    "el deslizador y el número del editor de la cola tienen que fijar el modo manual"
+  );
+});
+
 test("SQLite conserva la cola y recupera un trabajo interrumpido como pendiente", async () => {
   const root = await mkdtemp(join(tmpdir(), "sincro-queue-"));
   const databasePath = join(root, "queue.sqlite");
@@ -242,7 +513,8 @@ test("SQLite conserva la cola y recupera un trabajo interrumpido como pendiente"
       isDefault: true
     }],
     sourceType: "file",
-    sourceUrl: null
+    sourceUrl: null,
+    frameRate: 24_000 / 1_001
   });
   const completedResult: DesktopJobResult = {
     jobId: "job-complete",
@@ -302,6 +574,8 @@ test("SQLite conserva la cola y recupera un trabajo interrumpido como pendiente"
     assert.equal(restored[1]?.status, "pending");
     assert.equal(restored[1]?.error, "");
     assert.equal(restored[1]?.request.locale, "en-US");
+    // La cadencia sobrevive a la ida y vuelta por SQLite sin redondearse a 24.
+    assert.equal(restored[0]?.inspection.frameRate, 24_000 / 1_001);
     secondRun.saveQueue([restored[1]!]);
     secondRun.close();
 
@@ -334,7 +608,8 @@ test("reduce ffprobe al contrato serializable de la interfaz", () => {
       language: "es",
       title: "Programa",
       isDefault: true
-    }]
+    }],
+    frameRate: { numerator: 24_000, denominator: 1_001, fps: 24_000 / 1_001, field: "avg_frame_rate" }
   };
   const desktop = toDesktopInspection(inspection);
   assert.equal(desktop.audioTracks[0]?.audioOrdinal, 0);
@@ -342,6 +617,9 @@ test("reduce ffprobe al contrato serializable de la interfaz", () => {
   assert.equal(desktop.sourceType, "file");
   assert.equal(desktop.sourceUrl, null);
   assert.equal("streamIndex" in desktop.audioTracks[0]!, false);
+  // El renderer recibe el número, no la fracción, y sin redondear a 24: 23,976 es el dato real.
+  assert.equal(desktop.frameRate, 24_000 / 1_001);
+  assert.equal(toDesktopInspection({ ...inspection, frameRate: null }).frameRate, null);
 });
 
 test("presenta duración, tamaño y etapas de forma determinista", () => {
@@ -430,4 +708,29 @@ test("el gestor de modelos está traducido en los nueve idiomas de interfaz", ()
   // Un texto sin traducir es peor que uno ausente: parece correcto y no lo es.
   assert.notEqual(MODELS_UI_COPY.ja.download, MODELS_UI_COPY.en.download);
   assert.notEqual(MODELS_UI_COPY.es.remove, MODELS_UI_COPY.en.remove);
+});
+
+test("la cadencia y sus modos están traducidos en los nueve idiomas", () => {
+  const claves = [
+    "minGapModeLabel", "minGapModeAutomatic", "minGapModeProjectFrameRate", "minGapModeManual",
+    "projectFrameRateLabel", "exactProjectFrameRateAria", "framesPerSecondShort",
+    "minGapFromMedia", "minGapFromProject", "frameRateUnknownWarning"
+  ] as const;
+  for (const option of UI_LANGUAGE_OPTIONS) {
+    const copy = UI_COPY[option.value];
+    for (const clave of claves) {
+      assert.ok(copy[clave]?.trim().length > 0, `${option.value}.${clave} vacío`);
+    }
+    // Las frases con marcadores tienen que llevarlos: si un idioma pierde el {ms} o el {fps},
+    // el usuario ve una frase a la que le falta justo el número que explica todo.
+    for (const clave of ["minGapFromMedia", "minGapFromProject"] as const) {
+      assert.ok(copy[clave].includes("{ms}"), `${option.value}.${clave} sin {ms}`);
+      assert.ok(copy[clave].includes("{fps}"), `${option.value}.${clave} sin {fps}`);
+    }
+    // Admitir que no se conoce la cadencia es el mensaje que no puede quedarse en inglés.
+    if (option.value !== "en") {
+      assert.notEqual(copy.frameRateUnknownWarning, UI_COPY.en.frameRateUnknownWarning, `${option.value} sin traducir`);
+      assert.notEqual(copy.minGapModeLabel, UI_COPY.en.minGapModeLabel, `${option.value} sin traducir`);
+    }
+  }
 });

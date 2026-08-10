@@ -76,6 +76,21 @@ export interface UiCopy {
   maxLinesPerCue: string;
   line: string;
   lines: string;
+  minGapBetweenCues: string;
+  exactMinGapAria: string;
+  minGapHelp: string;
+  millisecondsShort: string;
+  minGapModeLabel: string;
+  minGapModeAutomatic: string;
+  minGapModeProjectFrameRate: string;
+  minGapModeManual: string;
+  projectFrameRateLabel: string;
+  exactProjectFrameRateAria: string;
+  framesPerSecondShort: string;
+  /** Frases con marcadores `{ms}` y `{fps}`: cada idioma decide su propio orden de palabras. */
+  minGapFromMedia: string;
+  minGapFromProject: string;
+  frameRateUnknownWarning: string;
   longWordHelp: string;
   realPreview: string;
   cue: string;
@@ -124,6 +139,14 @@ const en: UiCopy = {
   privateNoCost: "Private · no per-minute cost", active: "Active", cloudProcessing: "Cloud processing", comingSoon: "Coming soon", srtSettings: "SRT settings",
   audioLanguage: "Audio language", changeInSettings: "Change in Settings", sample: "Sample", quickTest: "Quick test · 2 min", validatedCut: "Validated cut · 10 min",
   charactersPerLine: "Characters per line", exactCharactersAria: "Exact characters per line", maxLinesPerCue: "Maximum lines per cue", line: "line", lines: "lines",
+  minGapBetweenCues: "Gap between subtitles", exactMinGapAria: "Exact gap between subtitles in milliseconds",
+  minGapHelp: "80 ms is two frames at 25 fps: below that the eye reads two subtitles as a single block. The gap is opened by trimming the end of the previous subtitle, never by delaying the next one.",
+  millisecondsShort: "ms",
+  minGapModeLabel: "How the gap is decided", minGapModeAutomatic: "From the file", minGapModeProjectFrameRate: "Project frame rate", minGapModeManual: "Milliseconds by hand",
+  projectFrameRateLabel: "Project frame rate", exactProjectFrameRateAria: "Exact project frame rate in frames per second", framesPerSecondShort: "fps",
+  minGapFromMedia: "{ms} ms · two frames at the {fps} fps read from the file",
+  minGapFromProject: "{ms} ms · two frames at the {fps} fps set for the project",
+  frameRateUnknownWarning: "This file declares no frame rate, so 80 ms are used: two frames at 25 fps. If you deliver at another cadence, set the project frame rate.",
   longWordHelp: "A word longer than the limit is always kept whole.", realPreview: "Real preview", cue: "Cue", charactersInCue: "characters in cue",
   perLine: "per line", upTo: "up to", localRoute: "Local route", createSubtitlesButton: "Create subtitles",
   webPreviewHint: "Web preview: open the Electron app to process.", processingLocally: "Processing on this computer", elapsed: "elapsed", cancel: "Cancel",
@@ -148,6 +171,14 @@ const es: UiCopy = {
   privateNoCost: "Privado · sin coste por minuto", active: "Activo", cloudProcessing: "Procesamiento en la nube", comingSoon: "Próximamente", srtSettings: "Ajustes del SRT",
   audioLanguage: "Idioma del audio", changeInSettings: "Cambiar en Configuración", sample: "Muestra", quickTest: "Prueba rápida · 2 min", validatedCut: "Corte validado · 10 min",
   charactersPerLine: "Caracteres por línea", exactCharactersAria: "Valor exacto de caracteres por línea", maxLinesPerCue: "Líneas máximas por cue", line: "línea", lines: "líneas",
+  minGapBetweenCues: "Separación entre cues", exactMinGapAria: "Valor exacto de separación entre cues en milisegundos",
+  minGapHelp: "80 ms son dos fotogramas a 25 fps: por debajo, el ojo lee dos cues como un solo bloque. La separación se abre recortando el final del cue anterior, nunca retrasando el siguiente.",
+  millisecondsShort: "ms",
+  minGapModeLabel: "Cómo se decide la separación", minGapModeAutomatic: "Según el archivo", minGapModeProjectFrameRate: "Cadencia del proyecto", minGapModeManual: "Milisegundos a mano",
+  projectFrameRateLabel: "Cadencia del proyecto", exactProjectFrameRateAria: "Valor exacto de la cadencia del proyecto en fotogramas por segundo", framesPerSecondShort: "fps",
+  minGapFromMedia: "{ms} ms · dos fotogramas a los {fps} fps leídos del archivo",
+  minGapFromProject: "{ms} ms · dos fotogramas a los {fps} fps fijados para el proyecto",
+  frameRateUnknownWarning: "Este archivo no declara cadencia, así que se usan 80 ms: dos fotogramas a 25 fps. Si entregas a otra cadencia, fija la del proyecto.",
   longWordHelp: "Una palabra más larga que el límite siempre se conserva completa.", realPreview: "Vista previa real", cue: "Cue", charactersInCue: "caracteres en el cue",
   perLine: "por línea", upTo: "hasta", localRoute: "Ruta local", createSubtitlesButton: "Crear subtítulos",
   webPreviewHint: "Vista previa web: abre la aplicación Electron para procesar.", processingLocally: "Procesando en este equipo", elapsed: "transcurridos", cancel: "Cancelar",
@@ -172,6 +203,14 @@ const de: UiCopy = {
   privateNoCost: "Privat · keine Kosten pro Minute", active: "Aktiv", cloudProcessing: "Cloud-Verarbeitung", comingSoon: "Demnächst", srtSettings: "SRT-Einstellungen",
   audioLanguage: "Audiosprache", changeInSettings: "In Einstellungen ändern", sample: "Ausschnitt", quickTest: "Schnelltest · 2 Min.", validatedCut: "Validierter Ausschnitt · 10 Min.",
   charactersPerLine: "Zeichen pro Zeile", exactCharactersAria: "Exakte Zeichen pro Zeile", maxLinesPerCue: "Maximale Zeilen pro Cue", line: "Zeile", lines: "Zeilen",
+  minGapBetweenCues: "Abstand zwischen Untertiteln", exactMinGapAria: "Exakter Abstand zwischen Untertiteln in Millisekunden",
+  minGapHelp: "80 ms sind zwei Bilder bei 25 fps: darunter liest das Auge zwei Untertitel als einen einzigen Block. Der Abstand entsteht durch Kürzen des vorherigen Untertitels, nie durch Verzögern des nächsten.",
+  millisecondsShort: "ms",
+  minGapModeLabel: "Wie der Abstand bestimmt wird", minGapModeAutomatic: "Aus der Datei", minGapModeProjectFrameRate: "Projekt-Bildrate", minGapModeManual: "Millisekunden von Hand",
+  projectFrameRateLabel: "Projekt-Bildrate", exactProjectFrameRateAria: "Exakte Projekt-Bildrate in Bildern pro Sekunde", framesPerSecondShort: "fps",
+  minGapFromMedia: "{ms} ms · zwei Bilder bei den {fps} fps aus der Datei",
+  minGapFromProject: "{ms} ms · zwei Bilder bei den {fps} fps des Projekts",
+  frameRateUnknownWarning: "Diese Datei gibt keine Bildrate an, daher werden 80 ms verwendet: zwei Bilder bei 25 fps. Lege die Projekt-Bildrate fest, wenn du mit einer anderen Bildrate lieferst.",
   longWordHelp: "Ein Wort, das länger als das Limit ist, bleibt immer vollständig.", realPreview: "Echte Vorschau", cue: "Cue", charactersInCue: "Zeichen im Cue",
   perLine: "pro Zeile", upTo: "bis zu", localRoute: "Lokaler Ablauf", createSubtitlesButton: "Untertitel erstellen",
   webPreviewHint: "Web-Vorschau: Öffne zum Verarbeiten die Electron-App.", processingLocally: "Verarbeitung auf diesem Computer", elapsed: "vergangen", cancel: "Abbrechen",
@@ -196,6 +235,14 @@ const fr: UiCopy = {
   privateNoCost: "Privé · aucun coût par minute", active: "Actif", cloudProcessing: "Traitement dans le cloud", comingSoon: "Bientôt", srtSettings: "Paramètres SRT",
   audioLanguage: "Langue de l’audio", changeInSettings: "Modifier dans Paramètres", sample: "Extrait", quickTest: "Test rapide · 2 min", validatedCut: "Extrait validé · 10 min",
   charactersPerLine: "Caractères par ligne", exactCharactersAria: "Nombre exact de caractères par ligne", maxLinesPerCue: "Lignes maximales par cue", line: "ligne", lines: "lignes",
+  minGapBetweenCues: "Écart entre les sous-titres", exactMinGapAria: "Écart exact entre les sous-titres en millisecondes",
+  minGapHelp: "80 ms correspondent à deux images à 25 fps : en dessous, l’œil lit deux sous-titres comme un seul bloc. L’écart est créé en raccourcissant la fin du sous-titre précédent, jamais en retardant le suivant.",
+  millisecondsShort: "ms",
+  minGapModeLabel: "Comment l’écart est décidé", minGapModeAutomatic: "D’après le fichier", minGapModeProjectFrameRate: "Cadence du projet", minGapModeManual: "Millisecondes à la main",
+  projectFrameRateLabel: "Cadence du projet", exactProjectFrameRateAria: "Cadence exacte du projet en images par seconde", framesPerSecondShort: "ips",
+  minGapFromMedia: "{ms} ms · deux images aux {fps} ips lues dans le fichier",
+  minGapFromProject: "{ms} ms · deux images aux {fps} ips fixées pour le projet",
+  frameRateUnknownWarning: "Ce fichier ne déclare aucune cadence, donc 80 ms sont utilisées : deux images à 25 ips. Si vous livrez à une autre cadence, fixez celle du projet.",
   longWordHelp: "Un mot plus long que la limite est toujours conservé en entier.", realPreview: "Aperçu réel", cue: "Cue", charactersInCue: "caractères dans le cue",
   perLine: "par ligne", upTo: "jusqu’à", localRoute: "Parcours local", createSubtitlesButton: "Créer les sous-titres",
   webPreviewHint: "Aperçu web : ouvrez l’application Electron pour traiter.", processingLocally: "Traitement sur cet ordinateur", elapsed: "écoulées", cancel: "Annuler",
@@ -220,6 +267,14 @@ const it: UiCopy = {
   privateNoCost: "Privato · nessun costo al minuto", active: "Attivo", cloudProcessing: "Elaborazione cloud", comingSoon: "Prossimamente", srtSettings: "Impostazioni SRT",
   audioLanguage: "Lingua dell’audio", changeInSettings: "Cambia in Impostazioni", sample: "Campione", quickTest: "Test rapido · 2 min", validatedCut: "Estratto validato · 10 min",
   charactersPerLine: "Caratteri per riga", exactCharactersAria: "Numero esatto di caratteri per riga", maxLinesPerCue: "Righe massime per cue", line: "riga", lines: "righe",
+  minGapBetweenCues: "Distanza tra i sottotitoli", exactMinGapAria: "Distanza esatta tra i sottotitoli in millisecondi",
+  minGapHelp: "80 ms sono due fotogrammi a 25 fps: al di sotto l’occhio legge due sottotitoli come un unico blocco. La distanza si apre accorciando la fine del sottotitolo precedente, mai ritardando il successivo.",
+  millisecondsShort: "ms",
+  minGapModeLabel: "Come si decide la distanza", minGapModeAutomatic: "Dal file", minGapModeProjectFrameRate: "Frame rate del progetto", minGapModeManual: "Millisecondi a mano",
+  projectFrameRateLabel: "Frame rate del progetto", exactProjectFrameRateAria: "Frame rate esatto del progetto in fotogrammi al secondo", framesPerSecondShort: "fps",
+  minGapFromMedia: "{ms} ms · due fotogrammi ai {fps} fps letti dal file",
+  minGapFromProject: "{ms} ms · due fotogrammi ai {fps} fps impostati per il progetto",
+  frameRateUnknownWarning: "Questo file non dichiara un frame rate, quindi si usano 80 ms: due fotogrammi a 25 fps. Se consegni a un’altra cadenza, imposta quella del progetto.",
   longWordHelp: "Una parola più lunga del limite viene sempre mantenuta intera.", realPreview: "Anteprima reale", cue: "Cue", charactersInCue: "caratteri nel cue",
   perLine: "per riga", upTo: "fino a", localRoute: "Percorso locale", createSubtitlesButton: "Crea sottotitoli",
   webPreviewHint: "Anteprima web: apri l’app Electron per elaborare.", processingLocally: "Elaborazione su questo computer", elapsed: "trascorsi", cancel: "Annulla",
@@ -244,6 +299,14 @@ const pt: UiCopy = {
   privateNoCost: "Privado · sem custo por minuto", active: "Ativo", cloudProcessing: "Processamento na nuvem", comingSoon: "Em breve", srtSettings: "Configurações do SRT",
   audioLanguage: "Idioma do áudio", changeInSettings: "Alterar em Configurações", sample: "Amostra", quickTest: "Teste rápido · 2 min", validatedCut: "Trecho validado · 10 min",
   charactersPerLine: "Caracteres por linha", exactCharactersAria: "Número exato de caracteres por linha", maxLinesPerCue: "Máximo de linhas por cue", line: "linha", lines: "linhas",
+  minGapBetweenCues: "Intervalo entre legendas", exactMinGapAria: "Intervalo exato entre legendas em milissegundos",
+  minGapHelp: "80 ms são dois quadros a 25 fps: abaixo disso o olho lê duas legendas como um único bloco. O intervalo é aberto encurtando o fim da legenda anterior, nunca atrasando a seguinte.",
+  millisecondsShort: "ms",
+  minGapModeLabel: "Como o intervalo é decidido", minGapModeAutomatic: "Pelo arquivo", minGapModeProjectFrameRate: "Taxa de quadros do projeto", minGapModeManual: "Milissegundos à mão",
+  projectFrameRateLabel: "Taxa de quadros do projeto", exactProjectFrameRateAria: "Taxa de quadros exata do projeto em quadros por segundo", framesPerSecondShort: "fps",
+  minGapFromMedia: "{ms} ms · dois quadros nos {fps} fps lidos do arquivo",
+  minGapFromProject: "{ms} ms · dois quadros nos {fps} fps definidos para o projeto",
+  frameRateUnknownWarning: "Este arquivo não declara taxa de quadros, então são usados 80 ms: dois quadros a 25 fps. Se entregar em outra cadência, defina a do projeto.",
   longWordHelp: "Uma palavra maior que o limite é sempre mantida inteira.", realPreview: "Prévia real", cue: "Cue", charactersInCue: "caracteres no cue",
   perLine: "por linha", upTo: "até", localRoute: "Rota local", createSubtitlesButton: "Criar legendas",
   webPreviewHint: "Prévia web: abra o aplicativo Electron para processar.", processingLocally: "Processando neste computador", elapsed: "decorridos", cancel: "Cancelar",
@@ -268,6 +331,14 @@ const ja: UiCopy = {
   privateNoCost: "非公開 · 1分あたりの費用なし", active: "有効", cloudProcessing: "クラウド処理", comingSoon: "近日公開", srtSettings: "SRT設定",
   audioLanguage: "音声言語", changeInSettings: "設定で変更", sample: "サンプル", quickTest: "クイックテスト · 2分", validatedCut: "検証用クリップ · 10分",
   charactersPerLine: "1行あたりの文字数", exactCharactersAria: "1行あたりの正確な文字数", maxLinesPerCue: "1キューの最大行数", line: "行", lines: "行",
+  minGapBetweenCues: "字幕間の間隔", exactMinGapAria: "字幕間の正確な間隔（ミリ秒）",
+  minGapHelp: "80 ms は 25 fps の2フレームです。これより短いと、目は2つの字幕を1つの塊として読みます。間隔は前の字幕の終わりを縮めて確保し、次の字幕の開始は決して遅らせません。",
+  millisecondsShort: "ms",
+  minGapModeLabel: "間隔の決め方", minGapModeAutomatic: "ファイルから", minGapModeProjectFrameRate: "プロジェクトのフレームレート", minGapModeManual: "ミリ秒を手入力",
+  projectFrameRateLabel: "プロジェクトのフレームレート", exactProjectFrameRateAria: "プロジェクトの正確なフレームレート（フレーム毎秒）", framesPerSecondShort: "fps",
+  minGapFromMedia: "{ms} ms · ファイルから読み取った {fps} fps の2フレーム",
+  minGapFromProject: "{ms} ms · プロジェクトに指定した {fps} fps の2フレーム",
+  frameRateUnknownWarning: "このファイルはフレームレートを申告していないため、80 ms（25 fps の2フレーム）を使用します。別のフレームレートで納品する場合は、プロジェクトのフレームレートを指定してください。",
   longWordHelp: "上限より長い単語も分割せず、そのまま保持します。", realPreview: "実際のプレビュー", cue: "キュー", charactersInCue: "キュー内の文字",
   perLine: "1行あたり", upTo: "最大", localRoute: "ローカル処理", createSubtitlesButton: "字幕を作成",
   webPreviewHint: "Webプレビュー：処理するにはElectronアプリを開いてください。", processingLocally: "このコンピューターで処理中", elapsed: "経過", cancel: "キャンセル",
@@ -292,6 +363,14 @@ const ko: UiCopy = {
   privateNoCost: "비공개 · 분당 비용 없음", active: "활성", cloudProcessing: "클라우드 처리", comingSoon: "출시 예정", srtSettings: "SRT 설정",
   audioLanguage: "오디오 언어", changeInSettings: "설정에서 변경", sample: "샘플", quickTest: "빠른 테스트 · 2분", validatedCut: "검증 클립 · 10분",
   charactersPerLine: "줄당 문자 수", exactCharactersAria: "줄당 정확한 문자 수", maxLinesPerCue: "큐당 최대 줄 수", line: "줄", lines: "줄",
+  minGapBetweenCues: "자막 간 간격", exactMinGapAria: "자막 간 정확한 간격(밀리초)",
+  minGapHelp: "80 ms는 25 fps에서 두 프레임입니다. 그보다 짧으면 눈이 두 자막을 한 덩어리로 읽습니다. 간격은 앞 자막의 끝을 줄여서 확보하며, 다음 자막의 시작은 절대 미루지 않습니다.",
+  millisecondsShort: "ms",
+  minGapModeLabel: "간격을 정하는 방식", minGapModeAutomatic: "파일에서", minGapModeProjectFrameRate: "프로젝트 프레임 레이트", minGapModeManual: "밀리초 직접 입력",
+  projectFrameRateLabel: "프로젝트 프레임 레이트", exactProjectFrameRateAria: "프로젝트의 정확한 프레임 레이트(초당 프레임)", framesPerSecondShort: "fps",
+  minGapFromMedia: "{ms} ms · 파일에서 읽은 {fps} fps의 두 프레임",
+  minGapFromProject: "{ms} ms · 프로젝트에 지정한 {fps} fps의 두 프레임",
+  frameRateUnknownWarning: "이 파일은 프레임 레이트를 알려주지 않으므로 80 ms, 즉 25 fps의 두 프레임을 사용합니다. 다른 프레임 레이트로 납품한다면 프로젝트 프레임 레이트를 지정하세요.",
   longWordHelp: "제한보다 긴 단어도 항상 온전히 유지됩니다.", realPreview: "실제 미리보기", cue: "큐", charactersInCue: "큐의 문자",
   perLine: "줄당", upTo: "최대", localRoute: "로컬 경로", createSubtitlesButton: "자막 만들기",
   webPreviewHint: "웹 미리보기: 처리하려면 Electron 앱을 여세요.", processingLocally: "이 컴퓨터에서 처리 중", elapsed: "경과", cancel: "취소",
@@ -316,6 +395,14 @@ const zh: UiCopy = {
   privateNoCost: "私密 · 无每分钟费用", active: "已启用", cloudProcessing: "云端处理", comingSoon: "即将推出", srtSettings: "SRT设置",
   audioLanguage: "音频语言", changeInSettings: "在设置中更改", sample: "样本", quickTest: "快速测试 · 2分钟", validatedCut: "验证片段 · 10分钟",
   charactersPerLine: "每行字符数", exactCharactersAria: "每行精确字符数", maxLinesPerCue: "每条字幕最大行数", line: "行", lines: "行",
+  minGapBetweenCues: "字幕间隔", exactMinGapAria: "字幕之间的精确间隔（毫秒）",
+  minGapHelp: "80 毫秒相当于 25 fps 下的两帧：低于此值，眼睛会把两条字幕读成一整块。间隔通过缩短上一条字幕的结束时间来留出，绝不推迟下一条字幕的开始。",
+  millisecondsShort: "ms",
+  minGapModeLabel: "间隔的决定方式", minGapModeAutomatic: "取自文件", minGapModeProjectFrameRate: "项目帧率", minGapModeManual: "手动输入毫秒",
+  projectFrameRateLabel: "项目帧率", exactProjectFrameRateAria: "项目的精确帧率（帧每秒）", framesPerSecondShort: "fps",
+  minGapFromMedia: "{ms} 毫秒 · 从文件读到的 {fps} fps 下的两帧",
+  minGapFromProject: "{ms} 毫秒 · 为项目设定的 {fps} fps 下的两帧",
+  frameRateUnknownWarning: "该文件未声明帧率，因此使用 80 毫秒，即 25 fps 下的两帧。若按其他帧率交付，请设置项目帧率。",
   longWordHelp: "超过限制的单词始终保持完整。", realPreview: "实际预览", cue: "字幕", charactersInCue: "条字幕中的字符",
   perLine: "每行", upTo: "最多", localRoute: "本地流程", createSubtitlesButton: "创建字幕",
   webPreviewHint: "网页预览：请打开Electron应用进行处理。", processingLocally: "正在此电脑上处理", elapsed: "已用时间", cancel: "取消",

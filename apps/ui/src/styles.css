@@ -212,7 +212,11 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .line-control > div { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .line-control button { min-height: 31px; padding: 0 5px; border: 1px solid #d9d7d0; border-radius: 7px; color: #6b716a; background: #f7f5ef; font-size: 8px; }
 .line-control button.active { color: white; border-color: var(--green); background: var(--green); }
+/* El selector de cómo se decide la separación son tres opciones, no cuatro como las líneas. */
+.gap-mode-control > div { grid-template-columns: repeat(3, 1fr); }
 .character-help { margin: 12px 0 0; color: #858b84; font-size: 9px; line-height: 1.45; }
+/* Admitir que no se conoce la cadencia tiene que verse; en gris se lee como una nota más. */
+.frame-rate-unknown { color: #9a6a24; }
 .translation-row { margin-top: 12px; }
 .text-output-note { min-height: 94px; display: flex; align-items: center; gap: 12px; margin-top: 18px; padding: 17px; border: 1px solid #d6e2d9; border-radius: 9px; color: var(--green); background: var(--green-soft); }
 .text-output-note svg { width: 22px; }
@@ -827,7 +831,9 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .studio-search input { height: 34px; font-size: 9px; }
 .studio-search label > span { min-width: 18px; color: #8e9990; font-size: 8px; text-align: right; }
 .studio-search button { min-height: 30px; padding: 0 8px; }
-.studio-layout-tools { display: grid; grid-template-columns: 1fr 70px; gap: 7px; margin-top: 12px; }
+/* Tres controles de recomposición en una fila: caracteres, líneas y separación entre cues. Los tres
+   sólo recomponen datos normalizados, así que viven juntos y sobre el mismo botón (invariante 5). */
+.studio-layout-tools { display: grid; grid-template-columns: minmax(0, 1fr) 54px 74px; gap: 7px; margin-top: 12px; }
 .studio-layout-tools label,
 .studio-shift label { min-width: 0; display: grid; gap: 5px; color: #9ea7a0; font-size: 8px; }
 .studio-layout-tools input,
@@ -1165,6 +1171,7 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 :root[data-theme="dark"] .language-summary > span,
 :root[data-theme="dark"] .line-control > span,
 :root[data-theme="dark"] .output-format-control > span { color: #c7cec8; }
+:root[data-theme="dark"] .frame-rate-unknown { color: #d8b071; }
 :root[data-theme="dark"] .engine-card { color: var(--ink); border-color: #404840; background: #1b201c; }
 :root[data-theme="dark"] .engine-card.selected { border-color: #6fa382; background: #202e25; }
 :root[data-theme="dark"] .engine-card.needs-setup:not(.selected):hover { border-color: #8e7461; background: #2a231f; }

@@ -25,6 +25,7 @@ import {
 } from "../apps/ui/src/studio-timeline.js";
 import { studioCueWarningDetails } from "../apps/ui/src/studio-warnings.js";
 import { runCommand } from "../packages/media-core/src/index.js";
+import { composeSubtitles, DEFAULT_SUBTITLE_CONFIG } from "../packages/subtitle-core/src/index.js";
 import { resolveFixtureFfmpeg } from "./fixture-ffmpeg.js";
 
 const words = [
@@ -64,6 +65,21 @@ test("el reproductor usa controles propios y no vuelve a mostrar la interfaz HTM
   assert.doesNotMatch(source, /studio-snap-toggle/u);
 });
 
+test("el estudio ofrece la separación entre cues junto a caracteres y líneas", async () => {
+  const source = await readFile(join(process.cwd(), "apps", "ui", "src", "Studio.tsx"), "utf8");
+  // El estudio es el único sitio de la aplicación donde recomponer es gratis: sin este control, para
+  // cambiar la separación de un trabajo ya transcrito había que volver a lanzarlo (invariante 5).
+  const tools = /<div className="studio-layout-tools">(?<body>[\s\S]*?)<\/div>/u.exec(source)?.groups?.body ?? "";
+  assert.match(tools, /copy\.characters/u);
+  assert.match(tools, /copy\.lines/u);
+  assert.match(tools, /copy\.minGap/u);
+  assert.match(tools, /setMinGapMs\(clampStudioMinGap\(event\.target\.value, document\.minGapMs\)\)/u);
+  // Y lo que se recompone, guarda o reconforma lleva el valor elegido, no el del compositor.
+  assert.match(source, /onRecompose\(charactersPerLine, maxLines, minGapMs\)/u);
+  assert.match(source, /onSave\(cues, charactersPerLine, maxLines, minGapMs, formats\)/u);
+  assert.match(source, /onConform\([^)]*maxLines, minGapMs\)/u);
+});
+
 test("el zoom conserva bajo el mouse el mismo instante de la timeline", () => {
   const oldWidth = 1_000;
   const scrollLeft = 200;
@@ -80,18 +96,54 @@ test("mueve y redimensiona subtítulos con límites e imán sin solaparlos", () 
     { startMs: 1_500, endMs: 2_500 },
     { startMs: 3_000, endMs: 4_000 }
   ];
-  assert.deepEqual(editStudioCueTiming(cues, 1, "move", -480, 5_000, true, 30), {
+  // Con 1 ms —«sin exigencia editorial»— el editor topa donde topaba antes de P1-18.
+  assert.deepEqual(editStudioCueTiming(cues, 1, "move", -480, 5_000, true, 30, 1), {
     startMs: 1_001,
     endMs: 2_001
   });
-  assert.deepEqual(editStudioCueTiming(cues, 1, "end", 480, 5_000, true, 30), {
+  assert.deepEqual(editStudioCueTiming(cues, 1, "end", 480, 5_000, true, 30, 1), {
     startMs: 1_500,
     endMs: 2_999
   });
-  assert.deepEqual(editStudioCueTiming(cues, 1, "start", -2_000, 5_000, false, 30), {
+  assert.deepEqual(editStudioCueTiming(cues, 1, "start", -2_000, 5_000, false, 30, 1), {
     startMs: 1_001,
     endMs: 2_500
   });
+});
+
+test("el arrastre no puede dejar un par por debajo de la separación mínima", () => {
+  const cues = [
+    { startMs: 0, endMs: 1_000 },
+    { startMs: 1_500, endMs: 2_500 },
+    { startMs: 3_000, endMs: 4_000 }
+  ];
+  // Antes el tope era `anterior.endMs + 1`: el editor empujaba al usuario exactamente al estado que
+  // él mismo marca como defecto y luego le pedía deshacerlo con el aviso `short_gap`.
+  assert.deepEqual(editStudioCueTiming(cues, 1, "move", -480, 5_000, true, 30, 80), {
+    startMs: 1_080,
+    endMs: 2_080
+  });
+  assert.deepEqual(editStudioCueTiming(cues, 1, "end", 480, 5_000, true, 30, 80), {
+    startMs: 1_500,
+    endMs: 2_920
+  });
+  assert.deepEqual(editStudioCueTiming(cues, 1, "start", -2_000, 5_000, false, 30, 80), {
+    startMs: 1_080,
+    endMs: 2_500
+  });
+  // Y lo que sale del editor ya no dispara el aviso que sí disparaba con el tope de 1 ms.
+  const arrastrado = editStudioCueTiming(cues, 0, "end", 5_000, 5_000, false, 30, 80);
+  assert.equal(arrastrado.endMs, 1_420, "el OUT se detiene 80 ms antes del IN siguiente");
+
+  // Cuando la separación no cabe se vuelve al tope estructural: romper el cue sería peor.
+  const pegados = [
+    { startMs: 0, endMs: 1_000 },
+    { startMs: 1_010, endMs: 1_050 },
+    { startMs: 1_060, endMs: 2_000 }
+  ];
+  const apretado = editStudioCueTiming(pegados, 1, "start", -500, 3_000, false, 30, 200);
+  assert.equal(apretado.startMs, 1_001);
+  assert.ok(apretado.startMs < apretado.endMs, "el cue nunca puede quedar invertido");
 });
 
 test("el botón del cue pausa si ya está reproduciendo ese subtítulo", () => {
@@ -110,12 +162,61 @@ test("explica cada advertencia con medida, límite y recomendación", () => {
     warningCodes: ["reading_speed", "line_too_long"],
     manuallyEdited: false
   }];
-  const details = studioCueWarningDetails(cues, 0, 42, 2_000, "es");
+  const details = studioCueWarningDetails(cues, 0, 42, DEFAULT_SUBTITLE_CONFIG.minGapMs, 2_000, "es");
   assert.deepEqual(details.map((detail) => detail.code), ["line_too_long", "reading_speed"]);
   assert.match(details[0]!.measurement, /límite: 42/u);
   assert.match(details[1]!.measurement, /límite: 17 cps/u);
   assert.equal(details[1]!.severity, "advisory");
   assert.match(details[1]!.recommendation, /No es un error/u);
+});
+
+test("distingue el solape de la separación corta y manda corregir el OUT anterior", () => {
+  const cue = (id: number, startMs: number, endMs: number) => ({
+    id,
+    startMs,
+    endMs,
+    text: "Un subtítulo cualquiera",
+    lines: ["Un subtítulo cualquiera"],
+    warningCodes: [] as string[],
+    manuallyEdited: false
+  });
+  // 30 ms de separación: no se solapan, pero el ojo los lee como un solo bloque (P1-18).
+  const pegados = studioCueWarningDetails([cue(1, 0, 2_000), cue(2, 2_030, 4_000)], 1, 42, 80, 10_000, "es");
+  const shortGap = pegados.find((detail) => detail.code === "short_gap");
+  assert.ok(shortGap, "el estudio debe explicar la separación corta, no sólo marcarla");
+  assert.equal(pegados.some((detail) => detail.code === "overlap"), false);
+  assert.match(shortGap.measurement, /30 ms/u);
+  assert.match(shortGap.measurement, /límite: 80 ms/u);
+  // La corrección nunca es mover este IN: está anclado al habla.
+  assert.match(shortGap.recommendation, /OUT del subtítulo anterior/u);
+  // Con 80 ms exactos ya no hay nada que decir.
+  const correcto = studioCueWarningDetails([cue(1, 0, 2_000), cue(2, 2_080, 4_000)], 1, 42, 80, 10_000, "es");
+  assert.equal(correcto.some((detail) => detail.code === "short_gap"), false);
+  // Un solape sigue reportándose como solape y no como separación corta.
+  const solapado = studioCueWarningDetails([cue(1, 0, 2_000), cue(2, 1_900, 4_000)], 1, 42, 80, 10_000, "es");
+  assert.equal(solapado.some((detail) => detail.code === "overlap"), true);
+  assert.equal(solapado.some((detail) => detail.code === "short_gap"), false);
+});
+
+test("el umbral del estudio es el del trabajo, no la constante del compositor", () => {
+  const cue = (id: number, startMs: number, endMs: number) => ({
+    id,
+    startMs,
+    endMs,
+    text: "Un subtítulo cualquiera",
+    lines: ["Un subtítulo cualquiera"],
+    warningCodes: [] as string[],
+    manuallyEdited: false
+  });
+  const par = [cue(1, 0, 2_000), cue(2, 2_150, 4_000)];
+  // 150 ms de separación: correcto para un trabajo de 80 ms, corto para uno de 200. Con el umbral
+  // escrito fijo, el proceso principal marcaba la insignia y este panel no sabía explicarla.
+  const conOchenta = studioCueWarningDetails(par, 1, 42, 80, 10_000, "es");
+  assert.equal(conOchenta.some((detail) => detail.code === "short_gap"), false);
+  const conDoscientos = studioCueWarningDetails(par, 1, 42, 200, 10_000, "es");
+  const aviso = conDoscientos.find((detail) => detail.code === "short_gap");
+  assert.ok(aviso, "con 200 ms el par de 150 ms sí es corto");
+  assert.match(aviso.measurement, /límite: 200 ms/u);
 });
 
 test("sirve rangos de bytes para que Chromium pueda buscar dentro del video", async () => {
@@ -149,14 +250,63 @@ test("abre y recompone el resultado normalizado sin volver a transcribir", async
   try {
     const normalizedPath = join(root, "normalizado.json");
     await writeFile(normalizedPath, `${JSON.stringify({ provider: "local", words })}\n`, "utf8");
-    const opened = await readStudioSource(normalizedPath, 20, 2, 4_000);
+    const opened = await readStudioSource(normalizedPath, 20, 2, 4_000, DEFAULT_SUBTITLE_CONFIG.minGapMs);
     assert.equal(opened.words.length, 6);
     assert.ok(opened.cues.length >= 2);
     assert.ok(opened.cues.every((cue) => cue.lines.length <= 2));
 
-    const narrow = recomposeStudioSource(opened.words, 8, 1, 4_000);
+    const narrow = recomposeStudioSource(opened.words, 8, 1, 4_000, DEFAULT_SUBTITLE_CONFIG.minGapMs);
     assert.ok(narrow.cues.length > opened.cues.length);
     assert.deepEqual(narrow.words, opened.words);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("el estudio revisa con la separación del trabajo y no con la del compositor", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sincro-studio-gap-"));
+  try {
+    const normalizedPath = join(root, "normalizado.json");
+    // Habla continua: sin pausas largas el recorte del OUT es lo único que abre la separación.
+    const continuo = Array.from({ length: 24 }, (_value, index) => ({
+      text: `palabra${index}`,
+      startMs: index * 320,
+      endMs: index * 320 + 300
+    }));
+    await writeFile(normalizedPath, `${JSON.stringify({ provider: "local", words: continuo })}\n`, "utf8");
+
+    // Reproducir una entrega antigua: compuesta con 1 ms, el estudio debe enseñar esos tiempos.
+    const antigua = await readStudioSource(normalizedPath, 20, 2, 20_000, 1);
+    const entregada = composeSubtitles(continuo, {
+      maxCharactersPerLine: 20,
+      maxLines: 2,
+      mediaDurationMs: 20_000,
+      minGapMs: 1
+    });
+    assert.deepEqual(
+      antigua.cues.map((cue) => [cue.startMs, cue.endMs]),
+      entregada.cues.map((cue) => [cue.startMs, cue.endMs]),
+      "abrir el estudio no puede mover ni un milisegundo de lo entregado"
+    );
+
+    // Y con el valor profesional el estudio recompone de verdad, sin mover ningún inicio.
+    const revisada = recomposeStudioSource(antigua.words, 20, 2, 20_000, 80);
+    assert.equal(revisada.cues.length, antigua.cues.length);
+    assert.deepEqual(
+      revisada.cues.map((cue) => cue.startMs),
+      antigua.cues.map((cue) => cue.startMs),
+      "cambiar la separación nunca retrasa un inicio"
+    );
+    assert.ok(
+      revisada.cues.some((cue, index) => cue.endMs < antigua.cues[index]!.endMs),
+      "con 80 ms tiene que haber recortado algún OUT"
+    );
+    for (let index = 1; index < revisada.cues.length; index += 1) {
+      const anterior = revisada.cues[index - 1]!;
+      const hueco = revisada.cues[index]!.startMs - anterior.endMs;
+      const recortable = anterior.endMs - anterior.startMs > DEFAULT_SUBTITLE_CONFIG.minDurationMs;
+      assert.ok(hueco >= 80 || !recortable, `separación de ${hueco} ms con margen para recortar`);
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -189,7 +339,8 @@ test("guarda una copia SRT editada, su QA y nunca sobrescribe", async () => {
       cues,
       charactersPerLine: 20,
       maxLines: 2,
-      mediaDurationMs: 4_000
+      mediaDurationMs: 4_000,
+      minGapMs: DEFAULT_SUBTITLE_CONFIG.minGapMs
     });
     const second = await saveEditedStudioSrt({
       outputDirectory: root,
@@ -197,7 +348,8 @@ test("guarda una copia SRT editada, su QA y nunca sobrescribe", async () => {
       cues,
       charactersPerLine: 20,
       maxLines: 2,
-      mediaDurationMs: 4_000
+      mediaDurationMs: 4_000,
+      minGapMs: DEFAULT_SUBTITLE_CONFIG.minGapMs
     });
     assert.notEqual(first.srtPath, second.srtPath);
     assert.match(first.srtPath, /Clase de cacao - editado\.srt$/u);
@@ -212,7 +364,8 @@ test("guarda una copia SRT editada, su QA y nunca sobrescribe", async () => {
       cues: [cues[0], { ...cues[1], startMs: 1_000 }],
       charactersPerLine: 20,
       maxLines: 2,
-      mediaDurationMs: 4_000
+      mediaDurationMs: 4_000,
+      minGapMs: DEFAULT_SUBTITLE_CONFIG.minGapMs
     }), /solapa/);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -247,6 +400,7 @@ test("el editor exporta texto, SRT, WebVTT y JSON temporizado", async () => {
       charactersPerLine: 42,
       maxLines: 2,
       mediaDurationMs: 2_000,
+      minGapMs: DEFAULT_SUBTITLE_CONFIG.minGapMs,
       formats: ["text"]
     });
     assert.equal(textOnly.srtPath, null);
@@ -260,6 +414,7 @@ test("el editor exporta texto, SRT, WebVTT y JSON temporizado", async () => {
       charactersPerLine: 42,
       maxLines: 2,
       mediaDurationMs: 2_000,
+      minGapMs: DEFAULT_SUBTITLE_CONFIG.minGapMs,
       formats: ["srt", "text", "vtt", "json"],
       words: [
         { text: "Primera", startMs: 0, endMs: 400, confidence: .98 },

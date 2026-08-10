@@ -17,6 +17,7 @@ import type {
   DesktopStudioSaveFormat,
   DesktopStudioSaveResult
 } from "../../desktop/src/contracts.js";
+import { MIN_GAP_RANGE_MS } from "../../../packages/subtitle-core/src/index.js";
 import { Icon } from "./icons.js";
 import type { UiLanguage } from "./i18n.js";
 import { STUDIO_UI_COPY } from "./studio-i18n.js";
@@ -25,6 +26,8 @@ import {
   clampStudioTime,
   editStudioCueTiming,
   shouldPauseCuePlayback,
+  studioCueEndCeiling,
+  studioCueStartFloor,
   studioScrollForZoomAnchor,
   studioTimeFromPointer,
   type StudioCueTimingEdit
@@ -39,15 +42,16 @@ interface SubtitleStudioProps {
   filename: string;
   language: UiLanguage;
   onClose(): void;
-  onRecompose(charactersPerLine: number, maxLines: number): Promise<Pick<DesktopStudioDocument, "cues" | "warningCount">>;
-  onSave(cues: DesktopStudioCue[], charactersPerLine: number, maxLines: number, formats: DesktopStudioSaveFormat[]): Promise<DesktopStudioSaveResult>;
+  onRecompose(charactersPerLine: number, maxLines: number, minGapMs: number): Promise<Pick<DesktopStudioDocument, "cues" | "warningCount">>;
+  onSave(cues: DesktopStudioCue[], charactersPerLine: number, maxLines: number, minGapMs: number, formats: DesktopStudioSaveFormat[]): Promise<DesktopStudioSaveResult>;
   onPickRevisedCut(): Promise<DesktopMediaInspection | null>;
   onConform(
     revisedPath: string,
     trackOrdinal: number,
     cues: DesktopStudioCue[],
     charactersPerLine: number,
-    maxLines: number
+    maxLines: number,
+    minGapMs: number
   ): Promise<DesktopConformResult>;
   /** Resultado del último reconformado, o null si no se ha hecho ninguno en esta revisión. */
   conform: DesktopConformResult | null;
@@ -99,6 +103,19 @@ function matchingCue(cue: DesktopStudioCue, search: string): boolean {
   return Boolean(search.trim()) && cue.text.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
 }
 
+/**
+ * Separación escrita a mano, dentro del rango que acepta el compositor.
+ *
+ * Vaciar el campo vuelve a la separación con la que se abrió la revisión, no a 0: 0 significa «sin
+ * exigencia editorial» y apagaría en silencio la regla mientras el usuario todavía está tecleando.
+ */
+function clampStudioMinGap(value: string, fallback: number): number {
+  if (value.trim().length === 0) return fallback;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(MIN_GAP_RANGE_MS.minimum, Math.min(MIN_GAP_RANGE_MS.maximum, Math.round(parsed)));
+}
+
 export function SubtitleStudio({
   document,
   filename,
@@ -135,6 +152,9 @@ export function SubtitleStudio({
   const [cues, setCues] = useState(() => cloneCues(document.cues));
   const [charactersPerLine, setCharactersPerLine] = useState(document.charactersPerLine);
   const [maxLines, setMaxLines] = useState(document.maxLines);
+  // Nace con la separación del trabajo: es la que hace que lo que se ve aquí sean los tiempos que se
+  // entregaron. Cambiarla sólo recompone datos normalizados, igual que caracteres y líneas.
+  const [minGapMs, setMinGapMs] = useState(document.minGapMs);
   const [currentMs, setCurrentMs] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -168,9 +188,9 @@ export function SubtitleStudio({
   const manualCount = useMemo(() => cues.filter((cue) => cue.manuallyEdited).length, [cues]);
   const cueWarnings = useMemo(
     () => cues.map((_cue, index) =>
-      studioCueWarningDetails(cues, index, charactersPerLine, document.durationMs, language)
+      studioCueWarningDetails(cues, index, charactersPerLine, minGapMs, document.durationMs, language)
     ),
-    [charactersPerLine, cues, document.durationMs, language]
+    [charactersPerLine, cues, document.durationMs, language, minGapMs]
   );
   const warningCount = useMemo(
     () => cueWarnings.reduce((total, warnings) => total + warnings.length, 0),
@@ -395,7 +415,8 @@ export function SubtitleStudio({
       deltaMs,
       document.durationMs,
       magneticSnap,
-      document.durationMs / canvasWidth * 10
+      document.durationMs / canvasWidth * 10,
+      minGapMs
     );
     const original = gesture.originalCues[gesture.cueIndex];
     if (!original) return;
@@ -453,18 +474,18 @@ export function SubtitleStudio({
     ));
   }
 
+  // Los topes son los mismos del arrastre: escribir el tiempo a mano no debe poder dejar al usuario
+  // en el estado que el propio editor marca como defecto (`short_gap`).
   function updateTime(index: number, field: "startMs" | "endMs", seconds: number): void {
     if (!Number.isFinite(seconds)) return;
     commit((current) => current.map((cue, cueIndex) => {
       if (cueIndex !== index) return cue;
       const requested = Math.round(seconds * 1_000);
       if (field === "startMs") {
-        const minimum = cueIndex === 0 ? 0 : current[cueIndex - 1]!.endMs + 1;
+        const minimum = studioCueStartFloor(current, cueIndex, minGapMs);
         return { ...cue, startMs: Math.max(minimum, Math.min(cue.endMs - 1, requested)), manuallyEdited: true };
       }
-      const maximum = cueIndex === current.length - 1
-        ? document.durationMs
-        : current[cueIndex + 1]!.startMs - 1;
+      const maximum = studioCueEndCeiling(current, cueIndex, document.durationMs, minGapMs);
       return { ...cue, endMs: Math.min(maximum, Math.max(cue.startMs + 1, requested)), manuallyEdited: true };
     }));
   }
@@ -555,7 +576,7 @@ export function SubtitleStudio({
     setBusy("recompose");
     setMessage("");
     try {
-      const recomposed = await onRecompose(charactersPerLine, maxLines);
+      const recomposed = await onRecompose(charactersPerLine, maxLines, minGapMs);
       undoRef.current = [...undoRef.current.slice(-99), cloneCues(cues)];
       redoRef.current = [];
       setCues(cloneCues(recomposed.cues));
@@ -596,7 +617,7 @@ export function SubtitleStudio({
     setConformProgress({ stage: "extrayendo-anterior", fraction: 0 });
     const stopListening = window.sincro?.onConformProgress(setConformProgress);
     try {
-      await onConform(revisedCut.path, conformTrack, cues, charactersPerLine, maxLines);
+      await onConform(revisedCut.path, conformTrack, cues, charactersPerLine, maxLines, minGapMs);
       // No se cierra el panel ni se limpia nada más: el estudio se remonta con el corte nuevo y el
       // resumen llega por la prop `conform`, que sobrevive a ese remontaje.
       setConformOpen(false);
@@ -614,7 +635,7 @@ export function SubtitleStudio({
     setBusy("save");
     setMessage("");
     try {
-      const saved = await onSave(cues, charactersPerLine, maxLines, formats);
+      const saved = await onSave(cues, charactersPerLine, maxLines, minGapMs, formats);
       setSavedResult(saved);
       setMessage(`${copy.saved} · ${saved.warningCount} ${copy.issues}`);
     } catch (caught) {
@@ -859,6 +880,7 @@ export function SubtitleStudio({
           <div className="studio-layout-tools">
             <label><span>{copy.characters}</span><input type="number" min="1" max="80" value={charactersPerLine} onChange={(event) => setCharactersPerLine(Math.max(1, Math.min(80, Number(event.target.value) || 1)))}/></label>
             <label><span>{copy.lines}</span><select value={maxLines} onChange={(event) => setMaxLines(Number(event.target.value))}>{[1, 2, 3, 4].map((value) => <option value={value} key={value}>{value}</option>)}</select></label>
+            <label><span>{copy.minGap}</span><input type="number" min={MIN_GAP_RANGE_MS.minimum} max={MIN_GAP_RANGE_MS.maximum} value={minGapMs} onChange={(event) => setMinGapMs(clampStudioMinGap(event.target.value, document.minGapMs))}/></label>
             <button type="button" onClick={() => { void recompose(); }} disabled={busy !== null}><Icon name="spark"/> {copy.recompose}</button>
           </div>
           <div className="studio-shift">

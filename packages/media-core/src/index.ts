@@ -18,6 +18,22 @@ export interface AudioTrack {
   isDefault: boolean;
 }
 
+/**
+ * Cadencia declarada por el contenedor: la fracción tal cual y su valor en fotogramas por segundo.
+ *
+ * Se guarda la fracción además del decimal porque 24000/1001 son 23,976023976… y ningún decimal la
+ * representa exacta. Redondearla a 24 al guardarla sería mentir sobre el material, y la cadencia es
+ * justo el dato con el que una casa de subtitulado verifica una entrega.
+ */
+export interface MediaFrameRate {
+  numerator: number;
+  denominator: number;
+  /** La división ya hecha. Para 24000/1001 son 23,976023976…, nunca 24. */
+  fps: number;
+  /** Campo de ffprobe del que salió, para poder explicar de dónde vino el número. */
+  field: "avg_frame_rate" | "r_frame_rate";
+}
+
 export interface MediaInspection {
   path: string;
   filename: string;
@@ -25,6 +41,14 @@ export interface MediaInspection {
   formatName: string;
   durationMs: number;
   audioTracks: AudioTrack[];
+  /**
+   * Cadencia del medio, o null cuando no la hay.
+   *
+   * Null **no es un error**: un WAV o un MP3 no tienen cadencia y son entradas legítimas y
+   * frecuentes de un trabajo de subtitulado. Quien la necesite debe tratar el null como «no se
+   * sabe» y decirlo, no inventar un valor.
+   */
+  frameRate: MediaFrameRate | null;
 }
 
 interface FfprobeStream {
@@ -37,7 +61,9 @@ interface FfprobeStream {
   sample_rate?: string;
   bit_rate?: string;
   duration?: string;
-  disposition?: { default?: number };
+  avg_frame_rate?: string;
+  r_frame_rate?: string;
+  disposition?: { default?: number; attached_pic?: number };
   tags?: Record<string, string>;
 }
 
@@ -186,6 +212,51 @@ function toFiniteNumber(value: unknown): number | null {
   return Number.isFinite(number) ? number : null;
 }
 
+/**
+ * Lee una cadencia escrita como fracción, que es como la entrega ffprobe ("24000/1001", "25/1").
+ *
+ * Devuelve null para todo lo que no sea una fracción utilizable. El caso importante es `"0/0"`: es
+ * lo que escriben varios contenedores cuando no llevan número de fotogramas o duración, y significa
+ * «no lo sé», no «cero fotogramas por segundo». Lo mismo vale para `0/N` y `N/0`. Confundir esos
+ * tres con un dato real es exactamente cómo se acaba derivando una separación absurda.
+ */
+export function parseFrameRateFraction(value: unknown): { numerator: number; denominator: number; fps: number } | null {
+  if (typeof value !== "string") return null;
+  const match = /^\s*(\d+)\s*\/\s*(\d+)\s*$/u.exec(value);
+  if (!match) return null;
+  const numerator = Number(match[1]);
+  const denominator = Number(match[2]);
+  if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || numerator <= 0 || denominator <= 0) return null;
+  return { numerator, denominator, fps: numerator / denominator };
+}
+
+/**
+ * Elige la cadencia de un stream de video entre los dos campos que publica ffprobe.
+ *
+ * **Se prefiere `avg_frame_rate` y `r_frame_rate` es sólo el respaldo.** El motivo:
+ *
+ * - `avg_frame_rate` son fotogramas partido por duración, o sea la cadencia real del material. En
+ *   un archivo de cadencia constante sale exacta —24000/1001 para 23,976— y es la que el cliente
+ *   nombra cuando pide la entrega.
+ * - `r_frame_rate` es la cadencia base que ffprobe deduce de la base de tiempos, y en dos casos
+ *   habituales miente hacia arriba: con material entrelazado codificado por campos reporta la
+ *   frecuencia de campo (50 en PAL, donde se entrega a 25) y con contenedores de base de tiempos
+ *   fina —Matroska en milisegundos— puede reportar 1000. Derivar de ahí daría 40 ms o 2 ms, que es
+ *   justo el defecto que este trabajo existe para evitar.
+ *
+ * El respaldo existe porque `avg_frame_rate` sí viene "0/0" en contenedores que no llevan el conteo
+ * de fotogramas, y ahí un número discutible que el consumidor puede descartar rinde más que ninguno.
+ * La plausibilidad no se decide aquí: media-core reporta lo que dice el archivo, y es
+ * `isUsableFrameRate` de subtitle-core quien decide si se actúa sobre ese número.
+ */
+export function selectStreamFrameRate(stream: { avg_frame_rate?: unknown; r_frame_rate?: unknown }): MediaFrameRate | null {
+  const average = parseFrameRateFraction(stream.avg_frame_rate);
+  if (average) return { ...average, field: "avg_frame_rate" };
+  const base = parseFrameRateFraction(stream.r_frame_rate);
+  if (base) return { ...base, field: "r_frame_rate" };
+  return null;
+}
+
 export function parseFfprobe(document: FfprobeDocument, path: string, sizeBytes: number): MediaInspection {
   const audioStreams = (document.streams ?? []).filter((stream) => stream.codec_type === "audio");
   const audioTracks: AudioTrack[] = audioStreams.map((stream, audioOrdinal) => {
@@ -209,13 +280,21 @@ export function parseFfprobe(document: FfprobeDocument, path: string, sizeBytes:
   const durationMs = formatDuration === null
     ? Math.max(0, ...audioTracks.map((track) => track.durationMs ?? 0))
     : Math.round(formatDuration * 1_000);
+  // Sólo un stream de video tiene cadencia. Se descarta el `attached_pic` a propósito: la carátula
+  // incrustada de un MP3 viaja como stream de video y ffprobe le pone cadencias inventadas —90000/1
+  // es la habitual—, así que sin este filtro un archivo de sólo audio con portada acabaría
+  // declarando una cadencia que no existe.
+  const videoStream = (document.streams ?? []).find(
+    (stream) => stream.codec_type === "video" && stream.disposition?.attached_pic !== 1
+  );
   return {
     path,
     filename: basename(path),
     sizeBytes,
     formatName: document.format?.format_name ?? "unknown",
     durationMs,
-    audioTracks
+    audioTracks,
+    frameRate: videoStream ? selectStreamFrameRate(videoStream) : null
   };
 }
 

@@ -4,11 +4,19 @@ import {
   composeSubtitles,
   DEFAULT_SUBTITLE_CONFIG,
   formatSrtTimestamp,
+  FRAME_RATE_RANGE,
+  isMinGapMode,
+  isUsableFrameRate,
+  MIN_GAP_RANGE_MS,
+  minGapForFrameRate,
+  parseSrt,
   readingCharacterCount,
+  resolveMinGap,
   subtitleReadingSpeed,
   validateCues,
   wrapWords
 } from "../packages/subtitle-core/src/index.js";
+import type { SubtitleCue } from "../packages/subtitle-core/src/index.js";
 import type { WordTiming } from "../packages/provider-contracts/src/index.js";
 
 const text = "La Ing. María compró 12,5 kg de café ecuatoriano para la demostración final del sistema.";
@@ -17,6 +25,51 @@ const words: WordTiming[] = text.split(" ").map((token, index) => ({
   startMs: index * 420,
   endMs: index * 420 + 340
 }));
+
+/** Palabras pegadas unas a otras: el caso en el que el compositor tenía que abrir el hueco a mano. */
+const CONTINUOUS_TOKENS = ["hoy", "el", "taller", "abre", "a", "las", "ocho"];
+const continuousSpeech: WordTiming[] = Array.from({ length: 35 }, (_, index) => ({
+  text: CONTINUOUS_TOKENS[index % CONTINUOUS_TOKENS.length]!,
+  startMs: index * 400,
+  endMs: index * 400 + 400
+}));
+const CONTINUOUS_CONFIG = { minDurationMs: 1_000, maxDurationMs: 3_000, mediaDurationMs: 20_000 };
+
+/** Habla tan apretada que ni siquiera se llega a la duración mínima: el peor caso posible. */
+const dense: WordTiming[] = Array.from({ length: 30 }, (_, index) => ({
+  text: `palabra${index}`,
+  startMs: index * 120,
+  endMs: index * 120 + 300
+}));
+const DENSE_CONFIG = { maxCharactersPerLine: 20, minDurationMs: 500, mediaDurationMs: 10_000 };
+
+/**
+ * Cadencia al filo: cada cue dura 1150 ms contra una duración mínima de 1000.
+ *
+ * Con 80 ms el recorte cabe por poco —queda en 1070 ms— y con 320 ya no cabe. Es el único material
+ * que distingue «recortar todo lo que se pueda» de «recortar sólo cuando sobra tiempo»: en los
+ * materiales holgados, un techo legible con margen de más pasa desapercibido.
+ */
+const tightCadence: WordTiming[] = Array.from({ length: 8 }, (_, index) => ({
+  text: `palabra${index}`,
+  startMs: index * 1_150,
+  endMs: index * 1_150 + 1_100
+}));
+const TIGHT_CADENCE_CONFIG = {
+  maxCharactersPerLine: 1,
+  maxLines: 1,
+  minDurationMs: 1_000,
+  maxDurationMs: 3_000,
+  mediaDurationMs: 12_000
+};
+
+function cueGaps(cues: readonly SubtitleCue[]): number[] {
+  return cues.slice(1).map((cue, index) => cue.startMs - cues[index]!.endMs);
+}
+
+function cueStarts(cues: readonly SubtitleCue[]): number[] {
+  return cues.map((cue) => cue.startMs);
+}
 
 test("la velocidad de lectura ignora espacios y puntuación", () => {
   assert.equal(readingCharacterCount("Hola, mundo!"), 9);
@@ -49,13 +102,8 @@ for (const maxCharactersPerLine of [1, 20, 32, 37, 42, 48, 60, 80]) {
   });
 }
 
-test("no solapa cues y conserva separación de un milisegundo", () => {
-  const dense = Array.from({ length: 30 }, (_, index) => ({
-    text: `palabra${index}`,
-    startMs: index * 120,
-    endMs: index * 120 + 300
-  }));
-  const result = composeSubtitles(dense, { maxCharactersPerLine: 20, minDurationMs: 500, mediaDurationMs: 10_000 });
+test("no solapa cues ni cuando la separación pedida no cabe", () => {
+  const result = composeSubtitles(dense, DENSE_CONFIG);
   for (let index = 1; index < result.cues.length; index += 1) {
     assert.ok(result.cues[index]!.startMs > result.cues[index - 1]!.endMs);
   }
@@ -92,4 +140,312 @@ test("permite 1–80 y conserva palabras indivisibles completas", () => {
 test("el corte de línea es determinista", () => {
   const tokens = ["uno", "dos", "tres", "cuatro", "cinco", "seis"];
   assert.deepEqual(wrapWords(tokens, 15, 2), wrapWords(tokens, 15, 2));
+});
+
+// ---------------------------------------------------------------------------
+// P1-18 · separación mínima entre cues
+//
+// La regla es de entrega, no de reproducción: por debajo de dos fotogramas el ojo no ve el
+// parpadeo que le dice que el texto cambió y lee dos cues como uno solo. Sin estas pruebas la
+// regla se rompe en la primera refactorización del compositor y nadie se entera hasta que una
+// agencia rechaza el archivo.
+// ---------------------------------------------------------------------------
+
+test("con el valor por defecto ningún par consecutivo baja del umbral profesional", () => {
+  // El 80 va escrito a mano a propósito: comparar contra `DEFAULT_SUBTITLE_CONFIG` dejaría pasar
+  // que alguien bajara el valor por defecto, que es justo el cambio que rompe la entrega.
+  assert.equal(DEFAULT_SUBTITLE_CONFIG.minGapMs, 80, "dos fotogramas a 25 fps");
+  const result = composeSubtitles(continuousSpeech, CONTINUOUS_CONFIG);
+  assert.ok(result.cues.length >= 3, "el material de prueba debe producir varios cues");
+  for (const gap of cueGaps(result.cues)) {
+    assert.ok(gap >= DEFAULT_SUBTITLE_CONFIG.minGapMs, `separación de ${gap} ms`);
+  }
+  assert.equal(result.warnings.some((warning) => warning.code === "short_gap"), false);
+  assert.equal(result.warnings.some((warning) => warning.code === "overlap"), false);
+});
+
+test("ningún inicio de cue se mueve con ningún valor de separación", () => {
+  const materials = [
+    { label: "frase", words, overrides: { mediaDurationMs: 20_000 } },
+    { label: "habla continua", words: continuousSpeech, overrides: CONTINUOUS_CONFIG },
+    { label: "habla apretada", words: dense, overrides: DENSE_CONFIG }
+  ];
+  for (const material of materials) {
+    // La referencia es la salida anterior a P1-18: si algún inicio cambia, la lectura se
+    // desincroniza respecto a lo que se oye, y eso no lo arregla ningún ajuste posterior.
+    const reference = composeSubtitles(material.words, { ...material.overrides, minGapMs: 1 });
+    for (const minGapMs of [MIN_GAP_RANGE_MS.minimum, 1, 20, 80, 160, 320, MIN_GAP_RANGE_MS.maximum]) {
+      const result = composeSubtitles(material.words, { ...material.overrides, minGapMs });
+      assert.deepEqual(
+        cueStarts(result.cues),
+        cueStarts(reference.cues),
+        `${material.label} con ${minGapMs} ms movió algún inicio`
+      );
+      for (const cue of result.cues) {
+        assert.equal(cue.startMs, cue.words[0]?.startMs, `${material.label}: el inicio se soltó del habla`);
+      }
+    }
+  }
+});
+
+test("sólo se renuncia a la separación cuando el cue anterior ya no da más de sí", () => {
+  // Las demás pruebas fijan «cuando se rinde, avisa»; ésta fija «sólo se rinde si no queda otra».
+  // Sin ella, añadir margen de seguridad al techo legible haría que el compositor abandonara la
+  // separación antes de tiempo y reintrodujera pares por debajo del umbral con la suite en verde.
+  const materials = [
+    { label: "frase", words, overrides: { mediaDurationMs: 20_000 } },
+    { label: "habla continua", words: continuousSpeech, overrides: CONTINUOUS_CONFIG },
+    { label: "habla apretada", words: dense, overrides: DENSE_CONFIG },
+    { label: "cadencia al filo", words: tightCadence, overrides: TIGHT_CADENCE_CONFIG }
+  ];
+  for (const material of materials) {
+    for (const minGapMs of [40, 80, 160, 320, MIN_GAP_RANGE_MS.maximum]) {
+      const config = { ...DEFAULT_SUBTITLE_CONFIG, ...material.overrides, minGapMs };
+      const result = composeSubtitles(material.words, config);
+      result.cues.slice(1).forEach((cue, index) => {
+        const previous = result.cues[index]!;
+        const gap = cue.startMs - previous.endMs;
+        if (gap >= minGapMs) return;
+        // La única excusa admitida: recortar más dejaría al cue anterior por debajo de lo legible.
+        assert.ok(
+          previous.endMs - previous.startMs <= config.minDurationMs,
+          `${material.label} con ${minGapMs} ms: ${gap} ms de separación y el cue ${previous.id} `
+          + `dura ${previous.endMs - previous.startMs} ms, de sobra para recortar`
+        );
+        // Y la renuncia queda reportada en el cue de la derecha.
+        assert.ok(
+          result.warnings.some((warning) => warning.code === "short_gap" && warning.cueId === cue.id),
+          `${material.label} con ${minGapMs} ms: la separación corta del cue ${cue.id} quedó sin avisar`
+        );
+      });
+    }
+  }
+});
+
+test("avisa en vez de forzar un cue ilegible cuando el anterior ya está en su duración mínima", () => {
+  // Dos palabras sueltas separadas por 150 ms. Con 1 carácter por línea cada palabra es su propio
+  // cue, y el primero necesita sus 1000 ms completos: recortar 80 ms lo dejaría por debajo de la
+  // duración legible, así que se conserva la duración y se reporta el par.
+  const tight: WordTiming[] = [
+    { text: "uno", startMs: 0, endMs: 900 },
+    { text: "dos", startMs: 1_050, endMs: 1_900 }
+  ];
+  const result = composeSubtitles(tight, {
+    maxCharactersPerLine: 1,
+    maxLines: 1,
+    minDurationMs: 1_000,
+    mediaDurationMs: 5_000
+  });
+  assert.equal(result.cues.length, 2);
+  assert.equal(result.cues[0]!.endMs - result.cues[0]!.startMs, 1_000, "no se recorta por debajo de lo legible");
+  assert.equal(result.cues[1]!.startMs, 1_050, "el inicio del segundo cue sigue anclado al habla");
+  assert.equal(result.warnings.some((warning) => warning.code === "duration"), false);
+  const shortGap = result.warnings.find((warning) => warning.code === "short_gap");
+  assert.ok(shortGap, "la imposibilidad tiene que quedar reportada, no silenciada");
+  assert.equal(shortGap.cueId, 2);
+  assert.match(shortGap.message, /50 ms/);
+  assert.match(shortGap.message, /80 ms/);
+});
+
+test("el valor antiguo de un milisegundo reproduce la salida anterior a P1-18", () => {
+  // Tiempos capturados con el compositor de `baseline-0.0.1`, antes de que existiera `minGapMs`.
+  // Si alguna vez dejan de coincidir es que se rompió la compatibilidad con salidas ya entregadas.
+  const antes = [[0, 2_799], [2_800, 5_599], [5_600, 8_399], [8_400, 11_199], [11_200, 14_000]];
+  const result = composeSubtitles(continuousSpeech, { ...CONTINUOUS_CONFIG, minGapMs: 1 });
+  assert.deepEqual(result.cues.map((cue) => [cue.startMs, cue.endMs]), antes);
+  assert.deepEqual(cueGaps(result.cues), [1, 1, 1, 1]);
+  // Con 1 ms el par cumple lo pedido: no hay nada que avisar.
+  assert.equal(result.warnings.some((warning) => warning.code === "short_gap"), false);
+});
+
+test("recomponer con otra separación no altera las palabras normalizadas", () => {
+  // Invariante 5 de CLAUDE.md: este parámetro recompone, no vuelve a transcribir. Lo único que
+  // puede cambiar entre dos valores es el final de cada cue.
+  const entrada = continuousSpeech.map((word) => ({ ...word }));
+  const reference = composeSubtitles(entrada, { ...CONTINUOUS_CONFIG, minGapMs: 1 });
+  for (const minGapMs of [0, 40, 80, 250, 500]) {
+    const result = composeSubtitles(entrada, { ...CONTINUOUS_CONFIG, minGapMs });
+    assert.deepEqual(result.cues.map((cue) => cue.words), reference.cues.map((cue) => cue.words));
+    assert.deepEqual(result.cues.map((cue) => cue.text), reference.cues.map((cue) => cue.text));
+    assert.deepEqual(result.cues.map((cue) => cue.lines), reference.cues.map((cue) => cue.lines));
+  }
+  assert.deepEqual(entrada, continuousSpeech, "componer no puede tocar las palabras que recibe");
+});
+
+test("rechaza separaciones fuera del rango admitido", () => {
+  assert.throws(() => composeSubtitles(words, { minGapMs: -1 }), /separación mínima entre cues/);
+  assert.throws(() => composeSubtitles(words, { minGapMs: MIN_GAP_RANGE_MS.maximum + 1 }), /separación mínima entre cues/);
+  assert.throws(() => composeSubtitles(words, { minGapMs: 80.5 }), /separación mínima entre cues/);
+});
+
+test("valida la separación en un archivo ya compuesto", () => {
+  // El caso real: un SRT entregado antes de P1-18, releído para revisarlo.
+  const antiguo = composeSubtitles(continuousSpeech, { ...CONTINUOUS_CONFIG, minGapMs: 1 });
+  const warnings = validateCues(parseSrt(antiguo.srt), { ...DEFAULT_SUBTITLE_CONFIG, ...CONTINUOUS_CONFIG });
+  const shortGaps = warnings.filter((warning) => warning.code === "short_gap");
+  assert.equal(shortGaps.length, 4);
+  assert.deepEqual(shortGaps.map((warning) => warning.cueId), [2, 3, 4, 5]);
+  assert.equal(warnings.some((warning) => warning.code === "overlap"), false);
+});
+
+test("deriva la separación de la cadencia: dos fotogramas redondeados al milisegundo", () => {
+  // La tabla que motiva todo esto. 80 ms son correctos a 25 fps y quedan cortos a 24, que es
+  // exactamente por lo que una casa de subtitulado devuelve una entrega por 3 ms.
+  assert.equal(minGapForFrameRate(24), 83);
+  assert.equal(minGapForFrameRate(25), 80);
+  assert.equal(minGapForFrameRate(30), 67);
+  assert.equal(minGapForFrameRate(50), 40);
+  assert.equal(minGapForFrameRate(60), 33);
+  assert.equal(minGapForFrameRate(48), 42);
+});
+
+test("las cadencias fraccionarias no se redondean a la entera antes de derivar", () => {
+  // La afirmación que de verdad protege la regla. Con 23,976 y 29,97 esta prueba no distinguía
+  // nada: redondeadas o no, dan el mismo milisegundo, así que cambiar la derivación a
+  // `2000 / Math.round(fps)` la dejaba en verde. Hace falta una cadencia donde el redondeo SÍ mueva
+  // el resultado: a 12,5 fps dos fotogramas son 160 ms, y redondeando la cadencia a 13 saldrían 154.
+  for (const [fps, esperado] of [[12.5, 160], [6.25, 320], [7.5, 267]] as const) {
+    assert.equal(minGapForFrameRate(fps), esperado, `${fps} fps`);
+    // Y esto deja escrito por qué sirven estos casos y no 23,976: aquí redondear cambia el número.
+    assert.notEqual(esperado, Math.round(2_000 / Math.round(fps)), `${fps} fps no distingue el redondeo`);
+  }
+  // 24000/1001 es 23,976023976… y llega así desde ffprobe. Aquí 23,976 y 24 coinciden en 83 ms,
+  // pero la derivación parte del valor exacto, no de una cadencia entera inventada.
+  assert.equal(minGapForFrameRate(24_000 / 1_001), 83);
+  assert.equal(minGapForFrameRate(30_000 / 1_001), 67);
+  assert.equal(minGapForFrameRate(60_000 / 1_001), 33);
+  assert.equal(minGapForFrameRate(24_000 / 1_001), minGapForFrameRate(24));
+  assert.equal(minGapForFrameRate(30_000 / 1_001), minGapForFrameRate(30));
+  // El resultado siempre es entero: el SRT no admite más resolución que el milisegundo.
+  for (const fps of [23.976, 24, 25, 29.97, 30, 47.952, 50, 59.94, 60, 120]) {
+    assert.ok(Number.isInteger(minGapForFrameRate(fps)), `${fps} fps no dio un entero`);
+  }
+});
+
+test("rechaza cadencias que no son cadencias", () => {
+  // 1000 es lo que reporta `r_frame_rate` de un Matroska con base de tiempos en milisegundos.
+  // Aceptarlo daría 2 ms de separación, que es peor que admitir que no se conoce la cadencia.
+  assert.equal(isUsableFrameRate(1_000), false);
+  assert.equal(isUsableFrameRate(0), false);
+  assert.equal(isUsableFrameRate(-25), false);
+  assert.equal(isUsableFrameRate(Number.NaN), false);
+  assert.equal(isUsableFrameRate(Number.POSITIVE_INFINITY), false);
+  assert.equal(isUsableFrameRate(null), false);
+  assert.equal(isUsableFrameRate("25"), false);
+  assert.equal(isUsableFrameRate(FRAME_RATE_RANGE.maximum), true);
+  assert.equal(isUsableFrameRate(24_000 / 1_001), true);
+  assert.throws(() => minGapForFrameRate(0), /cadencia/);
+  assert.throws(() => minGapForFrameRate(1_000), /cadencia/);
+});
+
+test("la separación derivada nunca sale del rango que acepta el compositor", () => {
+  // A 1 fps dos fotogramas son 2 000 ms, que el compositor rechazaría. Se recorta al tope en vez
+  // de producir una configuración que revienta más adelante.
+  assert.equal(minGapForFrameRate(FRAME_RATE_RANGE.minimum), MIN_GAP_RANGE_MS.maximum);
+  for (const fps of [1, 4, 24, 25, 30, 480]) {
+    const derived = minGapForFrameRate(fps);
+    assert.ok(derived >= MIN_GAP_RANGE_MS.minimum && derived <= MIN_GAP_RANGE_MS.maximum);
+    assert.doesNotThrow(() => composeSubtitles(words, { minGapMs: derived }));
+  }
+});
+
+test("precedencia de los tres modos: manual gana a cadencia forzada y ésta a la del medio", () => {
+  const todo = { minGapMs: 120, projectFrameRate: 24, mediaFrameRate: 25 };
+  // Con los tres datos presentes, cada modo elige el suyo y sólo el suyo.
+  assert.deepEqual(
+    resolveMinGap({ mode: "manual", ...todo }),
+    { minGapMs: 120, mode: "manual", source: "manual", frameRate: null }
+  );
+  assert.deepEqual(
+    resolveMinGap({ mode: "project-frame-rate", ...todo }),
+    { minGapMs: 83, mode: "project-frame-rate", source: "project-frame-rate", frameRate: 24 }
+  );
+  assert.deepEqual(
+    resolveMinGap({ mode: "automatic", ...todo }),
+    { minGapMs: 80, mode: "automatic", source: "media-frame-rate", frameRate: 25 }
+  );
+  // Sin modo declarado manda el dato más fuerte presente: milisegundos, luego cadencia forzada.
+  assert.equal(resolveMinGap(todo).source, "manual");
+  assert.equal(resolveMinGap({ projectFrameRate: 24, mediaFrameRate: 25 }).source, "project-frame-rate");
+});
+
+test("automático usa la cadencia del medio y la cadencia forzada la ignora", () => {
+  assert.equal(resolveMinGap({ mode: "automatic", mediaFrameRate: 24 }).minGapMs, 83);
+  assert.equal(resolveMinGap({ mode: "automatic", mediaFrameRate: 24_000 / 1_001 }).minGapMs, 83);
+  assert.equal(resolveMinGap({ mode: "automatic", mediaFrameRate: 30 }).minGapMs, 67);
+  // Un medio a 25 con el proyecto forzado a 24: manda el proyecto, que es para lo que existe.
+  const forzado = resolveMinGap({ mode: "project-frame-rate", projectFrameRate: 24, mediaFrameRate: 25 });
+  assert.equal(forzado.minGapMs, 83);
+  assert.equal(forzado.frameRate, 24);
+});
+
+test("sin cadencia legible cae a los 80 ms de siempre y lo declara", () => {
+  // Éste es el caso del archivo de sólo audio y el de un contenedor que no declara cadencia.
+  for (const mediaFrameRate of [null, undefined, 0, 1_000, Number.NaN]) {
+    const resolution = resolveMinGap({ mode: "automatic", mediaFrameRate });
+    assert.equal(resolution.minGapMs, DEFAULT_SUBTITLE_CONFIG.minGapMs);
+    // `source: "default"` es lo que permite a la interfaz decir que no conoce la cadencia en vez
+    // de enseñar 80 ms como si los hubiera derivado de algo.
+    assert.equal(resolution.source, "default");
+    assert.equal(resolution.frameRate, null);
+  }
+  // La cadencia de proyecto sin valor válido se degrada a la del medio antes que al valor por defecto.
+  assert.equal(resolveMinGap({ mode: "project-frame-rate", projectFrameRate: null, mediaFrameRate: 24 }).source, "media-frame-rate");
+  assert.equal(resolveMinGap({ mode: "project-frame-rate", projectFrameRate: 900, mediaFrameRate: null }).source, "default");
+});
+
+test("un trabajo guardado sin información de cadencia compone exactamente como antes", () => {
+  // El contrato de la cola: sin `minGapMode` la cadencia del medio NO se consulta jamás. Si el modo
+  // ausente significara «automático», abrir la cola tras actualizar recompondría a 83 ms un trabajo
+  // entregado a 80, y el usuario revisaría un archivo distinto del que entregó.
+  const anteriorAP118 = resolveMinGap({ mediaFrameRate: 24 });
+  assert.equal(anteriorAP118.minGapMs, DEFAULT_SUBTITLE_CONFIG.minGapMs);
+  assert.equal(anteriorAP118.source, "default");
+  const guardadoConSeparacion = resolveMinGap({ minGapMs: 80, mediaFrameRate: 24 });
+  assert.equal(guardadoConSeparacion.minGapMs, 80);
+  assert.equal(guardadoConSeparacion.source, "manual");
+  // El 1 ms con el que se reproducen entregas anteriores a P1-18 tampoco se toca.
+  assert.equal(resolveMinGap({ minGapMs: 1, mediaFrameRate: 24 }).minGapMs, 1);
+  assert.equal(resolveMinGap({ minGapMs: 0, mediaFrameRate: 24 }).minGapMs, 0, "0 es un valor elegido, no un hueco");
+  // La prueba de verdad: la composición sale idéntica a la de un compositor sin modos.
+  const sinModos = composeSubtitles(continuousSpeech, { ...CONTINUOUS_CONFIG, minGapMs: 80 });
+  const conModos = composeSubtitles(continuousSpeech, {
+    ...CONTINUOUS_CONFIG,
+    minGapMs: resolveMinGap({ minGapMs: 80, mediaFrameRate: 24 }).minGapMs
+  });
+  assert.equal(conModos.srt, sinModos.srt);
+});
+
+test("una separación imposible se trata como ausente, no se recorta en silencio", () => {
+  // Quien valida la petición ya la rechaza con su mensaje; ajustarla aquí escondería el error.
+  assert.equal(resolveMinGap({ mode: "manual", minGapMs: 9_000 }).source, "default");
+  assert.equal(resolveMinGap({ mode: "manual", minGapMs: 80.5 }).source, "default");
+  assert.equal(resolveMinGap({ mode: "manual", minGapMs: -1 }).minGapMs, DEFAULT_SUBTITLE_CONFIG.minGapMs);
+  assert.equal(resolveMinGap().minGapMs, DEFAULT_SUBTITLE_CONFIG.minGapMs);
+});
+
+test("valida los modos que llegan por un contrato", () => {
+  assert.equal(isMinGapMode("automatic"), true);
+  assert.equal(isMinGapMode("project-frame-rate"), true);
+  assert.equal(isMinGapMode("manual"), true);
+  assert.equal(isMinGapMode("auto"), false);
+  assert.equal(isMinGapMode(undefined), false);
+  assert.equal(isMinGapMode(null), false);
+});
+
+test("componer a 24 fps abre los dos fotogramas que con 80 ms se quedaban cortos", () => {
+  // El defecto completo, de punta a punta: mismo material, y la diferencia de 3 ms que decide si la
+  // entrega se acepta o se devuelve.
+  const gap24 = resolveMinGap({ mode: "automatic", mediaFrameRate: 24 }).minGapMs;
+  assert.equal(gap24, 83);
+  const composicion = composeSubtitles(continuousSpeech, { ...CONTINUOUS_CONFIG, minGapMs: gap24 });
+  const separaciones = composicion.cues.slice(1).map((cue, index) => cue.startMs - composicion.cues[index]!.endMs);
+  assert.ok(separaciones.length > 0, "el material de prueba tiene que encadenar cues");
+  assert.deepEqual(separaciones.filter((separacion) => separacion < 83), []);
+  // Y con los 80 ms del valor por defecto ese mismo material sí entrega pares por debajo de 83.
+  const a80 = composeSubtitles(continuousSpeech, { ...CONTINUOUS_CONFIG, minGapMs: 80 });
+  const cortas = a80.cues.slice(1)
+    .map((cue, index) => cue.startMs - a80.cues[index]!.endMs)
+    .filter((separacion) => separacion < 83);
+  assert.ok(cortas.length > 0, "sin este trabajo, entregar a 24 fps con 80 ms deja pares cortos");
 });

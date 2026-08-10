@@ -7,6 +7,7 @@ import { conformStudioSession } from "../apps/desktop/src/conform-job.js";
 import { recomposeStudioSource } from "../apps/desktop/src/studio.js";
 import { runCommand } from "../packages/media-core/src/index.js";
 import type { WordTiming } from "../packages/provider-contracts/src/index.js";
+import { DEFAULT_SUBTITLE_CONFIG } from "../packages/subtitle-core/src/index.js";
 import { resolveFixtureFfmpeg } from "./fixture-ffmpeg.js";
 
 /**
@@ -148,7 +149,13 @@ test("recomponer después de reconformar respeta los tiempos del corte nuevo", a
       minimumRunMs: 500
     });
 
-    const recompuesto = recomposeStudioSource(outcome.words, 42, 2, outcome.revisedDurationMs);
+    const recompuesto = recomposeStudioSource(
+      outcome.words,
+      42,
+      2,
+      outcome.revisedDurationMs,
+      DEFAULT_SUBTITLE_CONFIG.minGapMs
+    );
     assert.ok(recompuesto.cues.length > 0, "debe recomponer algo a partir de las palabras trasladadas");
     assert.ok(
       recompuesto.cues.every((cue) => cue.endMs <= outcome.revisedDurationMs),

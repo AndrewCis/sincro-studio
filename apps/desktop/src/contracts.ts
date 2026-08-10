@@ -2,6 +2,7 @@ import type {
   LocalTranslationProfile,
   TranslationLanguage
 } from "../../../packages/translation-core/src/index.js";
+import type { MinGapMode } from "../../../packages/subtitle-core/src/index.js";
 
 export type DesktopStage =
   | "analyzing"
@@ -35,6 +36,15 @@ export interface DesktopMediaInspection {
   audioTracks: DesktopAudioTrack[];
   sourceType: "file" | "url" | "recording";
   sourceUrl: string | null;
+  /**
+   * Cadencia del medio en fotogramas por segundo, o null cuando no la hay.
+   *
+   * Llega al renderer como un solo número —la fracción exacta se queda en media-core— porque la
+   * interfaz sólo tiene que enseñarla y derivar de ella. Null significa «sólo audio o contenedor sin
+   * cadencia», que no es un error, y obliga a la interfaz a decir que no la conoce. Un elemento de
+   * la cola guardado antes de este cambio tampoco la trae y se lee como null.
+   */
+  frameRate: number | null;
 }
 
 export interface DesktopRecordingSession {
@@ -66,6 +76,24 @@ export interface StartLocalJobRequest {
   durationSeconds: number;
   charactersPerLine: number;
   maxLines: number;
+  /**
+   * Separación mínima entre cues en milisegundos.
+   *
+   * Es opcional a propósito: los trabajos que quedaron en la cola de SQLite antes de P1-18 no la
+   * llevan, y al reanudarlos deben componerse con el valor por defecto del compositor en vez de
+   * fallar la validación. Ver `DEFAULT_SUBTITLE_CONFIG.minGapMs`.
+   *
+   * Sigue siendo la verdad de bajo nivel: los dos campos de abajo son una capa por encima que
+   * decide qué milisegundos se usan, no la sustituyen.
+   */
+  minGapMs?: number;
+  /**
+   * Cómo se decide la separación. Ausente significa el comportamiento anterior a los modos:
+   * mandan los milisegundos, y la cadencia del medio no se consulta. Ver `resolveMinGap`.
+   */
+  minGapMode?: MinGapMode;
+  /** Cadencia del proyecto fijada por el usuario; sólo se usa en el modo `project-frame-rate`. */
+  projectFrameRate?: number | null;
   outputFormat: OutputFormat;
   translationTarget: TranslationLanguage | null;
   /** Local translation quality profile. Legacy clients omit it and use automatic selection. */
@@ -129,6 +157,15 @@ export interface DesktopStudioOpenRequest {
   durationSeconds: number;
   charactersPerLine: number;
   maxLines: number;
+  /**
+   * Separación mínima con la que se compuso el trabajo.
+   *
+   * Sin esto el estudio recomponía siempre con el valor por defecto y mostraba —y guardaba— tiempos
+   * distintos de los entregados. Es opcional porque los trabajos que quedaron en la cola antes de
+   * P1-18 no la llevan; en ese caso se usa el valor por defecto del compositor, que es con el que
+   * también se compusieron ellos.
+   */
+  minGapMs?: number;
 }
 
 export interface DesktopStudioCue {
@@ -151,6 +188,8 @@ export interface DesktopStudioDocument {
   trackOrdinal: number;
   charactersPerLine: number;
   maxLines: number;
+  /** Separación con la que está compuesto lo que se muestra. El editor la usa como umbral y tope. */
+  minGapMs: number;
   cues: DesktopStudioCue[];
   warningCount: number;
 }
@@ -159,6 +198,8 @@ export interface DesktopStudioRecomposeRequest {
   sessionId: string;
   charactersPerLine: number;
   maxLines: number;
+  /** Ausente en clientes anteriores a P1-18: entonces manda la separación con la que se abrió. */
+  minGapMs?: number;
 }
 
 export interface DesktopStudioSaveRequest extends DesktopStudioRecomposeRequest {
@@ -177,6 +218,8 @@ export interface DesktopConformRequest {
   cues: DesktopStudioCue[];
   charactersPerLine: number;
   maxLines: number;
+  /** Ausente en clientes anteriores a P1-18: entonces manda la separación con la que se abrió. */
+  minGapMs?: number;
 }
 
 /** Por qué un subtítulo no pudo trasladarse. Se muestra al usuario, no se resuelve por él. */
@@ -356,7 +399,7 @@ export interface SincroDesktopApi {
   loadExportQueue(): Promise<DesktopQueueItemRecord[]>;
   saveExportQueue(items: DesktopQueueItemRecord[]): Promise<void>;
   openStudio(request: DesktopStudioOpenRequest): Promise<DesktopStudioDocument>;
-  recomposeStudio(request: DesktopStudioRecomposeRequest): Promise<Pick<DesktopStudioDocument, "cues" | "warningCount" | "charactersPerLine" | "maxLines">>;
+  recomposeStudio(request: DesktopStudioRecomposeRequest): Promise<Pick<DesktopStudioDocument, "cues" | "warningCount" | "charactersPerLine" | "maxLines" | "minGapMs">>;
   saveStudio(request: DesktopStudioSaveRequest): Promise<DesktopStudioSaveResult>;
   conformStudio(request: DesktopConformRequest): Promise<DesktopConformResult>;
   onConformProgress(listener: (progress: DesktopConformProgress) => void): () => void;

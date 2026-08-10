@@ -12,6 +12,11 @@ import type {
   DesktopQueueItemRecord,
   DesktopQueueStatus
 } from "./contracts.js";
+import {
+  migrateJobStore,
+  type JobStoreMigration,
+  type JobStoreMigrationReport
+} from "./job-store-migrations.js";
 import { validateStartLocalJobRequest } from "./validation.js";
 
 const MAXIMUM_QUEUE_ITEMS = 1_000;
@@ -30,6 +35,13 @@ interface QueueRow {
 export interface DesktopJobStoreOptions {
   artifactRoot?: string;
   fallbackOutputRoot?: string;
+  /**
+   * Registro alternativo de migraciones. En producción no se pasa nunca: existe para
+   * que una migración futura se pueda probar contra SQLite de verdad antes de que le
+   * toque correr en la máquina del usuario, donde ya no hay marcha atrás.
+   */
+  migrations?: readonly JobStoreMigration[] | undefined;
+  now?: (() => Date) | undefined;
 }
 
 function objectValue(value: unknown, label: string): Record<string, unknown> {
@@ -101,7 +113,14 @@ function validateInspection(value: unknown): DesktopMediaInspection {
     formatName: stringValue(inspection.formatName, "El formato del medio", 512),
     audioTracks: inspection.audioTracks.map(validateAudioTrack),
     sourceType,
-    sourceUrl
+    sourceUrl,
+    // Una fila guardada antes de esto no trae cadencia y se lee como null, igual que un archivo de
+    // sólo audio: los dos significan «no se sabe» y los dos componen con la separación de siempre.
+    // No se filtra por plausibilidad aquí; se guarda lo que dijo el contenedor y es `resolveMinGap`
+    // quien decide si actúa sobre ese número.
+    frameRate: inspection.frameRate === undefined || inspection.frameRate === null
+      ? null
+      : finiteNumber(inspection.frameRate, "La cadencia del medio")
   };
 }
 
@@ -210,40 +229,43 @@ export function validateQueueItemRecord(value: unknown): DesktopQueueItemRecord 
   };
 }
 
+/**
+ * Abre y migra fuera del constructor para poder cerrar el archivo si algo falla. Si el
+ * handle se quedara abierto, Windows mantendría bloqueado el `.sqlite` y ni el usuario
+ * ni una recuperación posterior podrían tocarlo justo cuando más falta hace.
+ */
+function openMigratedDatabase(
+  path: string,
+  options: DesktopJobStoreOptions
+): { database: DatabaseSync; migration: JobStoreMigrationReport } {
+  const database = new DatabaseSync(path);
+  try {
+    database.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;");
+    return {
+      database,
+      migration: migrateJobStore(database, { migrations: options.migrations, now: options.now })
+    };
+  } catch (error) {
+    database.close();
+    throw error;
+  }
+}
+
 export class DesktopJobStore {
   readonly #database: DatabaseSync;
   readonly #artifactRoot: string | null;
   readonly #fallbackOutputRoot: string | null;
+  /** Qué hizo la apertura con el esquema; sirve para el log estructurado de P1-12. */
+  readonly migration: JobStoreMigrationReport;
   #closed = false;
 
   constructor(path: string, options: DesktopJobStoreOptions = {}) {
     if (path !== ":memory:") mkdirSync(dirname(resolve(path)), { recursive: true });
     this.#artifactRoot = options.artifactRoot ? resolve(options.artifactRoot) : null;
     this.#fallbackOutputRoot = options.fallbackOutputRoot ? resolve(options.fallbackOutputRoot) : null;
-    this.#database = new DatabaseSync(path);
-    this.#database.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;");
-    const versionRow = this.#database.prepare("PRAGMA user_version").get();
-    const version = Number(versionRow?.user_version ?? 0);
-    if (version > 1) throw new Error(`La base de datos de Sincro Studio usa un esquema más nuevo (${version}).`);
-    if (version < 1) {
-      this.#database.exec(`
-        BEGIN IMMEDIATE;
-        CREATE TABLE IF NOT EXISTS queue_items (
-          id TEXT PRIMARY KEY NOT NULL,
-          position INTEGER NOT NULL,
-          inspection_json TEXT NOT NULL,
-          request_json TEXT NOT NULL,
-          status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'completed', 'failed')),
-          result_json TEXT,
-          error TEXT NOT NULL DEFAULT '',
-          created_at TEXT NOT NULL,
-          updated_at TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS queue_items_position ON queue_items(position);
-        PRAGMA user_version = 1;
-        COMMIT;
-      `);
-    }
+    const opened = openMigratedDatabase(path, options);
+    this.#database = opened.database;
+    this.migration = opened.migration;
   }
 
   #validateItem(value: unknown): DesktopQueueItemRecord {

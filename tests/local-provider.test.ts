@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
   LocalAsrProvider,
+  LocalWorkerError,
   localWorkerExitMessage,
   parseNvidiaGpuMemory
 } from "../packages/providers/src/local.js";
@@ -59,6 +60,232 @@ test("consume el protocolo JSONL del worker y conserva métricas", async () => {
     assert.equal(result.metrics.estimatedCostUsd, 0);
     assert.ok((result.metrics.peakVramMiB ?? 0) >= 1234);
     assert.deepEqual(events, ["vad"]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Worker falso que responde con lo que se le indique, contando cuántas veces lo lanzaron.
+ *
+ * La política de memoria vive dentro del worker —un solo proceso pesado a la vez, invariante 9— y
+ * estas pruebas comprueban justo eso desde fuera: el proveedor no puede añadir reintentos propios,
+ * porque dos capas reintentando multiplican el tiempo perdido en vez de acotarlo.
+ */
+async function fakeWorker(directory: string, name: string, body: string): Promise<string> {
+  const worker = join(directory, name);
+  const counter = join(directory, `${name}.arranques`);
+  await writeFile(worker, `
+    import { appendFileSync, writeFileSync } from "node:fs";
+    appendFileSync(${JSON.stringify(counter)}, "x");
+    process.stdin.setEncoding("utf8");
+    let input = "";
+    process.stdin.on("data", chunk => input += chunk);
+    process.stdin.on("end", () => {
+      const request = JSON.parse(input.trim());
+      ${body}
+    });
+  `, "utf8");
+  return counter;
+}
+
+async function launches(counter: string): Promise<number> {
+  try {
+    return (await readFile(counter, "utf8")).length;
+  } catch {
+    return 0;
+  }
+}
+
+test("agotada la escalera de fragmentos, el fallo llega con su código, sus métricas y sin relanzar el worker", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "sincro-local-oom-"));
+  try {
+    // Los tamaños son los de los fragmentos reales, no los objetivos de la escalera: es lo que
+    // emite el worker desde P1-02 y lo único que le sirve al usuario para decidir.
+    const counter = await fakeWorker(directory, "worker-sin-vram.mjs", `
+      process.stdout.write(JSON.stringify({type:"progress",stage:"transcription",fraction:null,
+        detail:"Sin memoria en el acelerador con fragmentos de 120 s; se reintenta con 60 s."}) + "\\n");
+      process.stdout.write(JSON.stringify({type:"error",
+        error:"El acelerador se quedo sin memoria con todos los tamanos de fragmento probados (120 s, 60 s y 30 s).",
+        code:"gpu_memory_exhausted",
+        metrics:{chunkTargetsTriedSeconds:[90,45,22],chunkLongestSecondsTried:[120,60,30],oomAttempts:3}}) + "\\n");
+      process.exit(1);
+    `);
+    const detalles: string[] = [];
+    const provider = new LocalAsrProvider({
+      pythonPath: process.execPath,
+      workerPath: join(directory, "worker-sin-vram.mjs"),
+      computeCapabilities: null
+    });
+    await assert.rejects(
+      provider.transcribe({
+        audioPath: join(directory, "audio.wav"),
+        durationMs: 1_000,
+        locale: "es-EC",
+        artifactDirectory: directory,
+        onProgress: (event) => { if (event.detail) detalles.push(event.detail); }
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof LocalWorkerError);
+        // El mensaje tiene que decir qué tamaños se probaron: es lo que permite al usuario decidir
+        // si cerrar aplicaciones y reanudar sirve de algo.
+        assert.match(error.message, /120 s, 60 s y 30 s/u);
+        assert.equal(error.code, "gpu_memory_exhausted");
+        assert.deepEqual(error.workerMetrics?.chunkLongestSecondsTried, [120, 60, 30]);
+        return true;
+      }
+    );
+    // Un único arranque: la reducción es asunto del worker, el proveedor no reintenta encima.
+    assert.equal(await launches(counter), 1);
+    // Y la reducción se le contó al usuario mientras ocurría, no sólo al final.
+    assert.ok(detalles.some((detail) => /se reintenta con 60 s/u.test(detail)), detalles.join(" | "));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("un OOM de RAM del equipo se distingue del de la GPU y no habla de reducir el fragmento", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "sincro-local-host-"));
+  try {
+    const counter = await fakeWorker(directory, "worker-sin-ram.mjs", `
+      process.stdout.write(JSON.stringify({type:"error",
+        error:"El proceso se quedo sin memoria del sistema, no del acelerador. Reducir el tamano de fragmento no lo arregla.",
+        code:"host_memory_exhausted",
+        metrics:{chunkTargetsTriedSeconds:[90],oomAttempts:1}}) + "\\n");
+      process.exit(1);
+    `);
+    const provider = new LocalAsrProvider({
+      pythonPath: process.execPath,
+      workerPath: join(directory, "worker-sin-ram.mjs"),
+      computeCapabilities: null
+    });
+    await assert.rejects(
+      provider.transcribe({
+        audioPath: join(directory, "audio.wav"),
+        durationMs: 1_000,
+        locale: "es-EC",
+        artifactDirectory: directory
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof LocalWorkerError);
+        // Códigos distintos porque el consejo al usuario es distinto: aquí cerrar la GPU no ayuda.
+        assert.equal(error.code, "host_memory_exhausted");
+        assert.deepEqual(error.workerMetrics?.chunkTargetsTriedSeconds, [90]);
+        return true;
+      }
+    );
+    assert.equal(await launches(counter), 1);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("un OOM al alinear llega con su propio código y sin haber reducido el fragmento", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "sincro-local-alineacion-"));
+  try {
+    const counter = await fakeWorker(directory, "worker-sin-vram-alineando.mjs", `
+      process.stdout.write(JSON.stringify({type:"error",
+        error:"El acelerador se quedo sin memoria al alinear los fragmentos de 120 s. La transcripcion de este bloque ya esta completa y guardada.",
+        code:"alignment_memory_exhausted",
+        metrics:{chunkLongestSecondsTried:[120],oomAttempts:1,
+          attempts:[{attempt:0,stage:"alignment",memory:"gpu",chunkLongestSeconds:120,alignmentPasses:2}]}}) + "\\n");
+      process.exit(1);
+    `);
+    const provider = new LocalAsrProvider({
+      pythonPath: process.execPath,
+      workerPath: join(directory, "worker-sin-vram-alineando.mjs"),
+      computeCapabilities: null
+    });
+    await assert.rejects(
+      provider.transcribe({
+        audioPath: join(directory, "audio.wav"),
+        durationMs: 1_000,
+        locale: "es-EC",
+        artifactDirectory: directory
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof LocalWorkerError);
+        // Código distinto del de la escalera agotada porque el estado es distinto: aquí la
+        // transcripción está intacta y reanudar sólo repite la alineación. Un único tamaño
+        // probado, prueba de que no hubo reducción que tirara el trabajo hecho.
+        assert.equal(error.code, "alignment_memory_exhausted");
+        assert.deepEqual(error.workerMetrics?.chunkLongestSecondsTried, [120]);
+        return true;
+      }
+    );
+    assert.equal(await launches(counter), 1);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("cuando la reducción sale adelante, el resultado conserva las métricas del fallback", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "sincro-local-fallback-"));
+  try {
+    await fakeWorker(directory, "worker-reducido.mjs", `
+      process.stdout.write(JSON.stringify({type:"result",result:{
+        provider:"local",language:request.locale,text:"hola",words:[],segments:[],speechIntervals:[],
+        metrics:{elapsedMs:1,peakVramMiB:4972,estimatedCostUsd:0,stages:[]},
+        metadata:{chunkTargetSeconds:45,chunkLongestSeconds:60,oomFallbacks:1,
+          oomFallback:{chunkTargetsTriedSeconds:[90],chunkLongestSecondsTried:[120],oomAttempts:1}}
+      }}) + "\\n");
+    `);
+    const provider = new LocalAsrProvider({
+      pythonPath: process.execPath,
+      workerPath: join(directory, "worker-reducido.mjs"),
+      computeCapabilities: null
+    });
+    const result = await provider.transcribe({
+      audioPath: join(directory, "audio.wav"),
+      durationMs: 1_000,
+      locale: "es-EC",
+      artifactDirectory: directory
+    });
+    // Un trabajo que sobrevivió reduciendo el fragmento no es idéntico a uno que fue a la primera:
+    // el informe tiene que poder decirlo, y por eso las métricas del fallback viajan en metadata.
+    // El tamaño real del fragmento —60 s— viaja junto al objetivo, que es 45 s y nunca existió.
+    assert.equal(result.metadata.chunkTargetSeconds, 45);
+    assert.equal(result.metadata.chunkLongestSeconds, 60);
+    assert.equal(result.metadata.oomFallbacks, 1);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("los parámetros de la política sólo viajan al worker cuando el motor los fija", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "sincro-local-parametros-"));
+  try {
+    const eco = join(directory, "solicitud.json");
+    await fakeWorker(directory, "worker-eco.mjs", `
+      writeFileSync(${JSON.stringify(eco)}, JSON.stringify(request));
+      process.stdout.write(JSON.stringify({type:"result",result:{
+        provider:"local",language:request.locale,text:"",words:[],segments:[],speechIntervals:[],
+        metrics:{elapsedMs:1,peakVramMiB:0,estimatedCostUsd:0,stages:[]},metadata:{}
+      }}) + "\\n");
+    `);
+    const base = {
+      pythonPath: process.execPath,
+      workerPath: join(directory, "worker-eco.mjs"),
+      computeCapabilities: null
+    };
+    const request = {
+      audioPath: join(directory, "audio.wav"),
+      durationMs: 1_000,
+      locale: "es-EC",
+      artifactDirectory: directory
+    };
+
+    await new LocalAsrProvider(base).transcribe(request);
+    const porDefecto = JSON.parse(await readFile(eco, "utf8")) as Record<string, unknown>;
+    // Sin valor explícito no se envía nada: los de fábrica son del worker, y duplicarlos aquí
+    // crearía dos fuentes de verdad para el mismo parámetro del motor.
+    assert.equal("chunk_minimum_seconds" in porDefecto, false);
+    assert.equal("oom_max_retries" in porDefecto, false);
+
+    await new LocalAsrProvider({ ...base, chunkMinimumSeconds: 30, oomMaxRetries: 1 }).transcribe(request);
+    const ajustado = JSON.parse(await readFile(eco, "utf8")) as Record<string, unknown>;
+    assert.equal(ajustado.chunk_minimum_seconds, 30);
+    assert.equal(ajustado.oom_max_retries, 1);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

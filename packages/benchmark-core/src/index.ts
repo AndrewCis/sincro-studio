@@ -1,7 +1,11 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { TranscriptionResult, VadInterval, WordTiming } from "../../provider-contracts/src/index.js";
-import type { CompositionResult, SubtitleConfig } from "../../subtitle-core/src/index.js";
+import {
+  DELIVERY_BLOCKING_WARNING_CODES,
+  type CompositionResult,
+  type SubtitleConfig
+} from "../../subtitle-core/src/index.js";
 
 export interface WerResult {
   wer: number;
@@ -104,7 +108,13 @@ export interface BenchmarkReport {
     durationSeconds: number;
     locale: string;
   };
-  subtitleConfig: Pick<SubtitleConfig, "maxCharactersPerLine" | "maxLines" | "minDurationMs" | "maxDurationMs" | "maxCharactersPerSecond">;
+  /**
+   * Retrato de los parámetros con los que se compuso.
+   *
+   * Incluye `minGapMs` porque dos ejecuciones con separaciones distintas producen SRT distintos: sin
+   * él, el informe dejaba de describir el archivo que lo acompaña y dos informes eran indistinguibles.
+   */
+  subtitleConfig: Pick<SubtitleConfig, "maxCharactersPerLine" | "maxLines" | "minDurationMs" | "maxDurationMs" | "maxCharactersPerSecond" | "minGapMs">;
   referenceProvided: boolean;
   providers: ProviderBenchmark[];
   comparison: {
@@ -165,7 +175,8 @@ export function buildBenchmarkReport(input: BenchmarkInput): BenchmarkReport {
       maxLines: input.subtitleConfig.maxLines,
       minDurationMs: input.subtitleConfig.minDurationMs,
       maxDurationMs: input.subtitleConfig.maxDurationMs,
-      maxCharactersPerSecond: input.subtitleConfig.maxCharactersPerSecond
+      maxCharactersPerSecond: input.subtitleConfig.maxCharactersPerSecond,
+      minGapMs: input.subtitleConfig.minGapMs
     },
     referenceProvided: input.referenceText !== undefined,
     providers,
@@ -176,7 +187,11 @@ export function buildBenchmarkReport(input: BenchmarkInput): BenchmarkReport {
     gate: {
       tenMinuteSliceCompleted: input.durationSeconds === 600 && providers.length >= 1,
       longFormCompleted: input.durationSeconds >= 3_600 && providers.length >= 1,
-      allSrtValid: input.entries.every((entry) => !entry.composition.warnings.some((warning) => ["overlap", "empty", "past_media", "line_too_long"].includes(warning.code))),
+      // La lista vive en `subtitle-core`: enumerarla aquí a mano fue lo que dejó al QA propio ciego a
+      // `short_gap`, o sea justo a la regla que este informe debía vigilar.
+      allSrtValid: input.entries.every((entry) =>
+        !entry.composition.warnings.some((warning) => DELIVERY_BLOCKING_WARNING_CODES.includes(warning.code))
+      ),
       localUnder7500MiB: local?.peakVramMiB === null || local?.peakVramMiB === undefined ? null : local.peakVramMiB < 7_500
     }
   };
@@ -201,7 +216,7 @@ export function benchmarkMarkdown(report: BenchmarkReport): string {
 
 Generado: ${report.createdAt}
 
-Pista: ${report.source.audioTrackOrdinal} · canal: ${report.source.audioChannelIndex === null ? "mezcla" : report.source.audioChannelIndex + 1} · corte: ${report.source.startSeconds}s–${report.source.startSeconds + report.source.durationSeconds}s · idioma: ${report.source.locale} · ${report.subtitleConfig.maxCharactersPerLine} caracteres/línea
+Pista: ${report.source.audioTrackOrdinal} · canal: ${report.source.audioChannelIndex === null ? "mezcla" : report.source.audioChannelIndex + 1} · corte: ${report.source.startSeconds}s–${report.source.startSeconds + report.source.durationSeconds}s · idioma: ${report.source.locale} · ${report.subtitleConfig.maxCharactersPerLine} caracteres/línea · separación mínima: ${report.subtitleConfig.minGapMs} ms
 
 Motor | Tiempo | RTFx | Pico VRAM | Coste estimado | WER | Palabras fuera de voz | Avisos SRT
 --- | ---: | ---: | ---: | ---: | ---: | ---: | ---:

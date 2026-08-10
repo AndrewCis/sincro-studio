@@ -11,6 +11,99 @@ from typing import Any
 
 BACKENDS = ("cuda", "mps", "cpu")
 
+GPU_MEMORY = "gpu"
+HOST_MEMORY = "host"
+
+# Tokens que delatan de qué memoria habla el error. Se separan del resto de la clasificación
+# porque quedarse sin VRAM y quedarse sin RAM del equipo son fallos distintos: el primero se
+# arregla achicando el fragmento de voz y el segundo no. Confundirlos produce reintentos que no
+# pueden funcionar.
+_ACCELERATOR_TOKENS = ("cuda", "hip ", "rocm", "mps backend", "gpu", "vram")
+_EXHAUSTION_TOKENS = ("out of memory", "memory allocation", "outofmemory", "alloc failed")
+
+# El agotamiento de RAM del equipo llega con formas muy distintas según quién lo detecte: el
+# asignador de PyTorch, el de NumPy o el propio Windows. Hay evidencia real de una ejecución que
+# murió por RAM del sistema con la VRAM a un cuarto de uso, así que estas formas importan tanto
+# como las de GPU. Sólo entran aquí las frases que no pueden significar otra cosa.
+_HOST_MEMORY_MARKERS = (
+    "paging file is too small",
+    "archivo de paginación",
+    "winerror 1455",
+    "winerror 8",
+    "defaultcpuallocator",
+    "cannot allocate memory",
+    "can't allocate memory",
+    "not enough memory resources",
+    "std::bad_alloc",
+    "errno 12",
+)
+
+# «unable to allocate» aparece en fallos que no tienen nada que ver con la memoria —«unable to
+# allocate mask for gpu tensor», por ejemplo—, y clasificar de más hacia el lado del host es lo
+# más dañino que puede hacer esta función: el host es terminal, así que un falso positivo aborta
+# un trabajo que podía continuar y entierra la causa real bajo un consejo sobre el archivo de
+# paginación. Por eso exige que el texto además hable de una cantidad de memoria.
+_HOST_AMBIGUOUS_MARKERS = ("unable to allocate", "failed to allocate")
+_HOST_MEMORY_EVIDENCE = (
+    "memory",
+    "memoria",
+    " bytes",
+    "gib",
+    "mib",
+    "kib",
+    "gb ",
+    "array with shape",
+)
+
+
+def _exception_chain(error: BaseException, limit: int = 12) -> list[BaseException]:
+    """La causa original suele ir envuelta; se recorre la cadena sin ciclos ni profundidad infinita."""
+    seen: set[int] = set()
+    chain: list[BaseException] = []
+    current: BaseException | None = error
+    while current is not None and len(chain) < limit and id(current) not in seen:
+        seen.add(id(current))
+        chain.append(current)
+        current = current.__cause__ or current.__context__
+    return chain
+
+
+def _is_accelerator_exhaustion(text: str) -> bool:
+    return any(token in text for token in _ACCELERATOR_TOKENS) and any(
+        token in text for token in _EXHAUSTION_TOKENS
+    )
+
+
+def _is_host_exhaustion(text: str) -> bool:
+    if any(marker in text for marker in _HOST_MEMORY_MARKERS):
+        return True
+    return any(marker in text for marker in _HOST_AMBIGUOUS_MARKERS) and any(
+        evidence in text for evidence in _HOST_MEMORY_EVIDENCE
+    )
+
+
+def classify_memory_error(error: BaseException) -> str | None:
+    """
+    Distingue quedarse sin memoria del acelerador de quedarse sin memoria del equipo.
+
+    Devuelve `"gpu"`, `"host"` o `None`. Sólo el primero se puede mitigar reduciendo el tamaño de
+    fragmento; tratar un OOM de RAM como si fuera de GPU sólo consigue repetir el trabajo hasta
+    volver a morir igual.
+    """
+    for item in _exception_chain(error):
+        text = f"{type(item).__name__}: {item}".lower()
+        # PyTorch expone su propio tipo para el agotamiento del acelerador; el texto puede variar
+        # entre versiones, el nombre del tipo no.
+        if type(item).__name__ == "OutOfMemoryError":
+            return GPU_MEMORY
+        if _is_accelerator_exhaustion(text):
+            return GPU_MEMORY
+        if _is_host_exhaustion(text):
+            return HOST_MEMORY
+        if isinstance(item, MemoryError):
+            return HOST_MEMORY
+    return None
+
 
 def available_backends(torch: Any) -> tuple[str, ...]:
     """Backends the installed PyTorch can actually use, most capable first."""

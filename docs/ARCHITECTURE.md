@@ -43,6 +43,7 @@ apps/
     translation-job.ts             traducción posterior al ASR
     export-job.ts                  plan y finalización no destructiva
     job-store.ts                   cola SQLite
+    job-store-migrations.ts        registro de migraciones, copia previa y versionado
     azure-*.ts                     configuración, sesión y runtime Azure
     remote-media.ts                URL segura + yt-dlp
     recording-store.ts             grabación por fragmentos
@@ -134,6 +135,14 @@ sandbox          = true
 Cada worker recibe una solicitud JSON Lines por stdin y devuelve progreso/resultado/error por stdout. stderr se reserva para diagnóstico. No abre un puerto de red.
 
 El worker ASR atiende una solicitud por proceso. Esto ayuda a liberar memoria al terminar incluso si una biblioteca retiene referencias internas.
+
+Un `{"type":"error"}` puede llevar además `code` y `metrics`. `code` es una cadena estable para que quien invoca distinga qué pasó sin analizar texto en español; `metrics` describe la política de memoria que se aplicó. `LocalWorkerError` en `packages/providers/src/local.ts` los expone como `code` y `workerMetrics`. Códigos vigentes:
+
+| `code` | Significado | Qué se conserva |
+| --- | --- | --- |
+| `gpu_memory_exhausted` | Faltó VRAM al transcribir con todos los tamaños de fragmento de la escalera. | Los checkpoints de transcripción de cada tamaño probado. |
+| `alignment_memory_exhausted` | Faltó VRAM al alinear. El fragmento **no** se reduce: la transcripción de ese tamaño ya está completa. | La transcripción entera del bloque y lo que la alineación llevara hecho. |
+| `host_memory_exhausted` | Faltó RAM del equipo. Reducir el fragmento no lo arregla porque el fragmento se procesa en el acelerador. | Igual que el anterior; el trabajo se detiene sin reintentar. |
 
 ## 3.1 Capacidades de cómputo
 
@@ -272,8 +281,18 @@ La duración y las reglas de subtítulo no forman parte de esa huella: los check
 - Dentro del provider de cada bloque:
   - `cohere-checkpoint.json` — prefijo contiguo de fragmentos transcritos compatibles.
   - `qwen-checkpoint.json` — prefijo contiguo de fragmentos alineados compatibles.
+  - `cohere-checkpoint-r1.json`, `qwen-checkpoint-r1.json`, `-r2`… — los mismos, para cada tamaño de fragmento probado tras un OOM de VRAM. El primer intento conserva los nombres históricos a propósito: renombrarlos dejaría huérfano el progreso reanudable de los trabajos que ya están en disco.
+  - `chunk-0000.wav`, `chunk-r1-0000.wav`… — audio de cada fragmento. **El audio de un intento que falló se borra**; el checkpoint no. El directorio es permanente y nadie más lo recoge, y el checkpoint sigue siendo válido sin sus WAV porque cada intento los reescribe desde el PCM del bloque antes de usarlos.
 - Escritura atómica para no aceptar JSON parcial.
 - Un checkpoint incompatible se ignora; nunca se mezcla silenciosamente.
+
+### Política de memoria del motor local
+
+Un OOM del acelerador **al transcribir** reduce el tamaño de fragmento y reintenta, siguiendo una escalera finita calculada de antemano (por defecto tres planes; suelo y número de reintentos son parámetros del motor, no constantes). Cada reducción escribe su propio juego de artefactos.
+
+Un OOM del acelerador **al alinear** no reduce nada. La geometría de los fragmentos es la que valida los checkpoints, así que reducirla descartaría una transcripción ya completa y obligaría a repetir la etapa cara por un fallo de la barata. El alineador se reintenta solo, sobre los mismos fragmentos y su propio checkpoint, con el acelerador ya liberado; el presupuesto de reintentos se agota en cuanto una pasada deja de avanzar. Si aun así no cabe, el trabajo se detiene con `alignment_memory_exhausted` y reanudarlo repite sólo la alineación.
+
+Los tamaños que aparecen en mensajes y métricas son los de los **fragmentos reales** (`chunkLongestSeconds`, `chunkLongestSecondsTried`), no los objetivos de la escalera: el agrupador estira hasta el máximo cuando el habla es continua, así que con los valores de fábrica el objetivo dice 90 s y la tarjeta procesa fragmentos de 120 s.
 
 ## 6. Flujo Azure
 
@@ -297,7 +316,7 @@ La tarifa configurada por el usuario se usa como estimación. No representa una 
 
 El worker agrupa cues con contexto, pero la unidad de integridad son IDs. Un resultado sólo es válido si conserva exactamente esos IDs. Los bloques válidos quedan reanudables.
 
-La traducción no hereda marcas por palabra. `translation-core` reparte una traducción larga en una o más partes dentro del intervalo del cue original, ponderadas por longitud, y vuelve a ejecutar las reglas de líneas/QA.
+La traducción no hereda marcas por palabra. `translation-core` reparte una traducción larga en una o más partes dentro del intervalo del cue original, ponderadas por longitud, y vuelve a ejecutar las reglas de líneas/QA —incluida la separación mínima entre partes, con el mismo criterio que el compositor de origen: ver §8.
 
 La salida traducida es hermana, no sustituta:
 
@@ -310,7 +329,23 @@ local.en.srt
 
 `subtitle-core` no conoce Azure, Cohere, Qwen ni la UI. Recibe palabras temporizadas y una configuración. Esto garantiza recomposición gratuita y resultados comparables.
 
-El estudio abre el `*.normalized.json`, conserva las palabras originales y genera cues. Las ediciones manuales de texto/tiempo se manejan en React; guardar vuelve a validar y serializar desde main.
+**Separación entre cues (`minGapMs`, por defecto 80 ms).** Tercer parámetro de recomposición junto a caracteres por línea y líneas por cue: cambiarlo recompone datos normalizados y no vuelve a transcribir (invariante 5). El compositor abre la separación **recortando el final del cue anterior**; el inicio sale del habla y no se mueve nunca, con ningún valor. Cuando recortar dejaría el cue anterior por debajo de `minDurationMs`, se conserva la duración legible y `validateCues` emite el aviso `short_gap` en el cue de la derecha, igual que hace con `overlap`. El suelo estructural sigue siendo 1 ms —dos cues que comparten un milisegundo se solapan para cualquier reproductor—, así que `minGapMs: 0` significa «sin exigencia editorial» y reproduce la salida anterior a P1-18, igual que `1`. Rango admitido en `MIN_GAP_RANGE_MS`, compartido por CLI (`--gap`), interfaz y validación del proceso principal. Ver D-029 y D-030.
+
+**De dónde salen esos milisegundos: la cadencia (`minGapMode`, `projectFrameRate`).** «Dos fotogramas» es la regla; lo que cambia entre proyectos es cuánto dura un fotograma. 80 ms son dos fotogramas a 25 fps, pero a 24 fps son 83,3 ms, así que entregar a 24 con 80 deja la separación por debajo del mínimo y una casa de subtitulado que lo verifique con herramienta devuelve el archivo por 3 ms. `minGapForFrameRate` (`subtitle-core`) es la derivación pura —`round(2000 / fps)`, recortada a `MIN_GAP_RANGE_MS`— y da 24 → 83, 25 → 80, 30 → 67, 23,976 → 83, 50 → 40, 60 → 33.
+
+`resolveMinGap` (`subtitle-core`, también pura) resuelve los tres modos con esta precedencia, de más fuerte a más débil: **milisegundos a mano**, **cadencia de proyecto forzada** y, de base, **cadencia del medio**. Devuelve además `source`, que es lo que permite a la interfaz decir de dónde salió el número; `source: "default"` significa literalmente «no se conoce la cadencia, esto son los 80 ms de siempre» y la interfaz lo dice en vez de fingir que la conoce. **Sin modo declarado la cadencia del medio no se consulta jamás:** un trabajo que quedó en la cola lleva `minGapMs` y nada más, y tiene que volver a componerse con esos milisegundos. Si el modo ausente significara «automático», actualizar el programa recompondría a 83 ms un trabajo entregado a 80. Automático es el valor por defecto de la interfaz para un proyecto nuevo, no el de un contrato que llega sin el campo.
+
+La cadencia la captura `media-core` en la inspección (`MediaInspection.frameRate`, fracción y decimal). **Se prefiere `avg_frame_rate` y `r_frame_rate` es sólo el respaldo:** el primero son fotogramas partido por duración, o sea la cadencia real del material, mientras que el segundo se deduce de la base de tiempos y miente hacia arriba en dos casos habituales —material entrelazado por campos reporta 50 donde se entrega a 25, y Matroska con base de tiempos en milisegundos reporta 1000—. El respaldo existe porque `avg_frame_rate` viene `"0/0"` en contenedores sin conteo de fotogramas. La plausibilidad no se decide en media-core, que reporta lo que dice el archivo, sino en `isUsableFrameRate` (`FRAME_RATE_RANGE`, 1–480 fps). Un archivo de sólo audio no tiene cadencia y eso **no es un error**: `frameRate` es null y se compone con la separación de siempre. La carátula incrustada de un MP3 se descarta por `attached_pic`, porque viaja como stream de video con cadencias inventadas.
+
+En la CLI, `--gap` y `--fps` conviven con `--gap` ganando siempre; sin ninguno de los dos, `run` usa la cadencia del medio y **anuncia por stderr de dónde salió la separación**. `demo` y `recompose` no tienen medio delante, así que se quedan en los 80 ms.
+
+**Dónde se arma la configuración con la que se compone el archivo.** En escritorio, una sola función pura: `subtitleConfigForJob` (`apps/desktop/src/subtitle-config.ts`), que recibe la petición, la inspección del medio y la duración, y devuelve el `SubtitleConfig`. La usan `local-job.ts` y `azure-job.ts`, y ése es el alcance real de la invariante 4: si el compositor es el mismo pero cada ruta resolviera la separación por su cuenta, el compositor sería el mismo y compondría distinto. La cadencia sale siempre de la inspección del medio, nunca de la petición; la petición sólo puede forzar otra, y esa precedencia la decide `resolveMinGap`. En la interfaz, la misma lógica vive en `apps/ui/src/queue.ts` —`resolveRequestMinGapMs` (estudio y fila de la cola), `minGapRequestFields` (petición nueva) y `manualMinGapPatch` (editar los milisegundos fija el modo manual)— y no dentro del JSX. La razón de los dos cortes es de prueba, no estética: con el armado escrito a mano en cada sitio, revertir una línea dejaba la derivación entera sin efecto —83 ms en pantalla, 80 en el archivo— y la suite seguía en verde, porque lo probado eran las funciones puras y no el punto donde el número llega al compositor.
+
+La regla vale para **los dos entregables**. `translation-core` parte el cue de origen en trozos y aplica el mismo criterio en cada frontera: recorta el final del trozo anterior, nunca retrasa el inicio del siguiente, y cuando el trozo ya está en su duración mínima conserva la duración y deja el aviso. Antes partía con 1 ms fijo, así que el SRT del idioma destino salía incumpliendo la norma que el del idioma origen sí respetaba.
+
+Los códigos que invalidan una entrega viven en `DELIVERY_BLOCKING_WARNING_CODES` (`subtitle-core`), no repartidos por cada consumidor: el veredicto `allSrtValid` del informe de benchmark los lee de ahí, y `benchmark.json` guarda `minGapMs` dentro de `subtitleConfig` porque dos ejecuciones con separaciones distintas producen archivos distintos.
+
+El estudio abre el `*.normalized.json`, conserva las palabras originales y genera cues. **Recompone con la separación del trabajo, no con la del compositor**: la interfaz la vuelve a resolver con `resolveMinGap` a partir del modo del trabajo y de la cadencia guardada en su inspección, para que abrir un trabajo compuesto en automático a 83 ms no enseñe los 80 ms del campo manual. `DesktopStudioOpenRequest` la transporta, la sesión de main la recuerda y recomponer, reconformar y guardar la reutilizan; sin eso el estudio enseñaba y exportaba tiempos distintos de los entregados. El panel de recomposición la expone junto a caracteres y líneas, así que cambiarla dentro de la aplicación no repite la transcripción (invariante 5). Los topes del editor —arrastre y campos de IN/OUT— son esa misma separación, no el milisegundo estructural: el editor no debe empujar al usuario al estado que él mismo marca como defecto. Cuando la separación no cabe sin invertir el cue, el tope vuelve al estructural. Las ediciones manuales de texto/tiempo se manejan en React; guardar vuelve a validar y serializar desde main, y el `*.qa.json` deja constancia de contra qué separación se comprobó.
 
 La URL `sincro-media://preview/<token>` no revela la ruta. El mapa token→ruta vive sólo durante la sesión. `media-preview.ts` implementa HTTP Range para que Chromium pueda buscar en el video.
 
@@ -359,7 +394,7 @@ Configuración:
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
 PRAGMA foreign_keys = ON;
-PRAGMA user_version = 1;
+PRAGMA user_version = 1;   -- versión de esquema; la escribe el corredor de migraciones (§10.1)
 ```
 
 Tabla actual `queue_items`:
@@ -374,7 +409,25 @@ Tabla actual `queue_items`:
 
 Al abrir, todo `running` vuelve a `pending`. Las rutas y objetos se validan antes de exponerlos. La escritura de la colección usa una transacción.
 
-Para futuras versiones: agregar migraciones incrementales por `user_version`; nunca borrar/recrear datos del usuario como sustituto de una migración.
+### 10.1 Migraciones de esquema
+
+`apps/desktop/src/job-store-migrations.ts` es el corredor; `job-store.ts` sólo lo invoca al abrir. El esquema de la tabla ya no se declara en el constructor: la versión 1 **es** la primera migración del registro, así que sólo hay una definición del esquema y no dos que puedan separarse.
+
+Contrato:
+
+- **Registro ordenado y consecutivo.** `JOB_STORE_MIGRATIONS` va 1, 2, 3…, sin huecos ni repetidos —el corredor lo comprueba y falla si no—, y una migración ya publicada nunca se edita: en la máquina del usuario ya corrió y su efecto no se repite. Añadir una versión es añadir una entrada al final.
+- **Primero el bloqueo, después la copia, y sólo entonces migrar.** Antes de escribir nada el corredor toma y suelta el bloqueo de escritura (`BEGIN IMMEDIATE` + `COMMIT`). Si otra instancia de Sincro Studio, un visor SQLite o una copia de seguridad del sistema tienen la base tomada, falla ahí con `JobStoreLockError` sin haber creado ningún archivo. El orden inverso —copiar primero— dejaba una copia entera y huérfana por cada arranque fallido, y con el sello al milisegundo ninguna se reutilizaba.
+- **Una transacción por migración.** El corredor abre `BEGIN IMMEDIATE`, aplica, escribe `user_version` y confirma. `apply` no debe abrir ni cerrar transacciones. Si falla, revierte esa migración entera —incluido el DDL, que en SQLite es transaccional— y lanza `JobStoreMigrationError` con el número, la descripción y la ruta de la copia. Si lo que falla es el `BEGIN IMMEDIATE` —el bloqueo se perdió en la rendija que el sondeo no cubre, porque `VACUUM INTO` no puede correr dentro de una transacción— sale `JobStoreLockError` y, si todavía no se había aplicado ninguna migración, **la copia se descarta**: no respalda nada y sólo dejaría al usuario sin saber en qué estado quedó su cola.
+- **Copia antes de tocar nada.** Con datos que perder (versión de origen ≥ 1) se escribe `<base>.v<origen>-<sello ISO>.backup` con `VACUUM INTO`, no copiando el archivo: en `journal_mode = WAL` los cambios recientes viven en el `-wal` y una copia byte a byte se llevaría una base a medias. `VACUUM INTO` se niega a sobrescribir, así que una copia nunca pisa a otra. Si la copia no se puede escribir, **no se migra**: `JobStoreBackupError` y la base intacta, legible por la versión anterior. Una copia que sí respaldó algo —alguna migración llegó a aplicarse— no se borra nunca.
+- **Base sin `user_version` = versión 1.** Una base anterior al versionado marca 0 pero ya tiene `queue_items`. Se adopta como versión 1 y se le escribe el número dentro de su propia transacción; recrearla desde cero sería el error que este módulo existe para impedir. Un `user_version` imposible (negativo o no entero) es cabecera dañada, no una versión: se trata como «sin versionar» y entra por esta misma puerta, que es la segura. Negarse a abrir dejaría al usuario sin una cola que casi siempre está entera.
+- **Base más nueva que el programa.** `JobStoreVersionError` y ninguna escritura. Degradar el esquema borraría trabajos; la respuesta correcta es actualizar la aplicación.
+- **Idempotencia.** Abrir dos veces no aplica nada la segunda ni genera una copia nueva.
+
+Cuatro tipos de error y nada más: `JobStoreLockError`, `JobStoreBackupError`, `JobStoreMigrationError` y `JobStoreVersionError`. Quien invoque el corredor los captura todos; ningún error crudo de SQLite escapa. Los `TypeError` del registro de migraciones quedan fuera a propósito: son errores de programación, no situaciones del usuario, y deben reventar ruidosamente.
+
+Los mensajes de estos errores nombran la copia con la ruta **ya redactada** (`C:\[USUARIO]\AppData\…`), porque son exactamente el texto que acaba en la interfaz y en el registro (invariante 8); al usuario le sigue sirviendo para encontrar el archivo. La ruta real vive en la propiedad `backupPath`, que es para actuar sobre el archivo desde el proceso principal, no para enseñarla. La causa la trae SQLite y sí lleva la ruta entera: cualquier cosa que registre el fallo pasa por `describeJobStoreFailure`, que aplica `redactDiagnosticString` al conjunto.
+
+`DesktopJobStore.migration` expone qué hizo la apertura —versión de origen y destino, migraciones aplicadas, copia y si hubo adopción— para el log estructurado por trabajo que aún falta en P1-12. Su `backupPath` también es la ruta real: redactarla antes de registrarla es obligación de quien la consuma.
 
 ## 11. Fuentes remotas y grabación
 

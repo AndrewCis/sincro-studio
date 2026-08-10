@@ -19,7 +19,7 @@ import {
   LOCAL_ENGINE_MINIMUM_FREE_MEMORY_MIB,
   LocalAsrProvider
 } from "../../../packages/providers/src/index.js";
-import { composeSubtitles, DEFAULT_SUBTITLE_CONFIG } from "../../../packages/subtitle-core/src/index.js";
+import { composeSubtitles } from "../../../packages/subtitle-core/src/index.js";
 import type {
   DesktopJobProgress,
   DesktopJobResult,
@@ -27,6 +27,7 @@ import type {
   DesktopStage,
   StartLocalJobRequest
 } from "./contracts.js";
+import { subtitleConfigForJob } from "./subtitle-config.js";
 import { runDesktopTranslation } from "./translation-job.js";
 
 export function toDesktopInspection(inspection: MediaInspection): DesktopMediaInspection {
@@ -47,7 +48,9 @@ export function toDesktopInspection(inspection: MediaInspection): DesktopMediaIn
       isDefault: track.isDefault
     })),
     sourceType: "file",
-    sourceUrl: null
+    sourceUrl: null,
+    // La fracción exacta se queda en media-core; el renderer sólo necesita el número para enseñarlo.
+    frameRate: inspection.frameRate?.fps ?? null
   };
 }
 
@@ -148,12 +151,11 @@ export async function runLocalDesktopJob(
 
   report("composing", 0.92, "Consolidando bloques y componiendo subtítulos");
   const result = mergeTranscriptionBlocks(completed);
-  const config = {
-    ...DEFAULT_SUBTITLE_CONFIG,
-    maxCharactersPerLine: request.charactersPerLine,
-    maxLines: request.maxLines,
-    mediaDurationMs: durationMs
-  };
+  // La cadencia sale de la inspección que ya se hizo arriba, no de un dato guardado: el medio es la
+  // fuente. Un trabajo encolado antes de los modos no declara `minGapMode` y se resuelve como
+  // siempre, con sus milisegundos o con los del compositor. El armado vive en `subtitleConfigForJob`
+  // para que este punto —el número que de verdad compone el archivo— esté cubierto por una prueba.
+  const config = subtitleConfigForJob(request, inspection, durationMs);
   const composition = composeSubtitles(result.words, config);
   const srtPath = request.outputFormat === "text" && !request.exportSettings.embedSubtitles
     ? null

@@ -21,8 +21,8 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Repositorio Git inicializado | ✅ | Línea base `baseline-0.0.1` creada el 1 de agosto de 2026 con la suite en verde. |
 | Lockfile y versiones Node | ✅ | pnpm lock, Node >=22, pnpm 10.12.4. |
 | TypeScript estricto | ✅ | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`. |
-| Pruebas TypeScript | ✅ | 199 tests el 2 de agosto de 2026 (1 saltada donde el sistema de archivos ignora `chmod`). |
-| Pruebas Python | ✅ | 33 tests el 2 de agosto de 2026. |
+| Pruebas TypeScript | ✅ | 266 tests el 9 de agosto de 2026 (1 saltada donde el sistema de archivos ignora `chmod`). |
+| Pruebas Python | ✅ | 73 tests el 9 de agosto de 2026. |
 | Build Electron/React de desarrollo | ✅ | `pnpm build` y `pnpm desktop:start`. |
 | CI en GitHub/otro proveedor | ⬜ | No hay workflow. |
 | Lint/format automatizado | ⬜ | No hay ESLint/Prettier/Ruff configurados. |
@@ -65,7 +65,7 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Pausa/reanudación explícita | ⬜ | Cancelar y volver a ejecutar es el sustituto actual. |
 | Umbral de VRAM previo | ✅ | 5.900 MiB libres, elevado desde 4.800 tras medir un pico real de 5.854 MiB sobre 189 minutos. El valor anterior habría dejado arrancar un trabajo condenado a fallar. |
 | Umbral de RAM previo | ✅ | 3.500 MiB libres. Añadido tras un fallo real: la ejecución murió por memoria del sistema con la VRAM a un cuarto de su capacidad. |
-| Reducción automática tras OOM | 🧪 | Traducción sí baja de modelo; ASR no reduce fragmento automáticamente. |
+| Reducción automática tras OOM | ✅ | El 9 de agosto de 2026: el ASR distingue el agotamiento de VRAM del de RAM del equipo —son fallos distintos y darles la misma respuesta produce reintentos inútiles—, y sólo sobre el primero reduce el fragmento y reintenta, con límite duro. Un OOM al **alinear** no reduce nada: la transcripción de ese tamaño ya está completa y tirarla convertiría un fallo ruidoso en uno caro. Ver P1-02 y D-027. |
 | Cuantización/offload de Cohere | ⬜ | Blueprint lo propone como fallback. |
 | Catálogo y estado de modelos | ✅ | `packages/model-core`: catálogo con tamaños medidos, propósito y licencia; estado listo/incompleto/ausente por modelo. |
 | Verificación de integridad de modelos | ✅ | Pesos ausentes, descargas a medias, tamaños que no coinciden con el manifiesto y `sha256` de cada archivo LFS al descargarlo. |
@@ -100,7 +100,8 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Elemento | Estado | Observación |
 | --- | --- | --- |
 | Español EC/ES/MX | 🧪 | Compatible; validación real sólo EC y sin referencia humana. |
-| Inglés, francés, alemán, italiano, portugués | 🧪 | Modelos compatibles, sin benchmark propio. |
+| Inglés | 🧪 | Primera medición real el 5 de agosto de 2026: 6,5 min en `en-US`, 8,35× tiempo real, pico 4.972 MiB, 0 palabras fuera de VAD, ~1 % de error de palabra en revisión manual con la puntuación como defecto dominante. Sin referencia humana ni audio difícil. Ver `TESTING_AND_VALIDATION.md`. |
+| Francés, alemán, italiano, portugués | 🧪 | Modelos compatibles, sin benchmark propio. |
 | Japonés, coreano, chino | 🧪 | Modelos compatibles; requieren CER además de WER. |
 | WER | ✅ | Cálculo existe; falta corpus de referencia. |
 | Palabras fuera de VAD | ✅ | Benchmark local. |
@@ -136,6 +137,7 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Desplazar todos los tiempos | ✅ | Con límites. |
 | Undo/redo | ✅ | Hasta 100 estados. |
 | Explicación clara de avisos | ✅ | Medida, límite y recomendación. |
+| Separación mínima profesional entre cues | ⬜ | El contrato garantiza 1 ms y el compositor lo produce con habla continua; el estándar de entrega son ~80 ms. Medido: 43 de 78 pares por debajo en la muestra real en inglés, invisibles para el QA propio. Ver P1-18. |
 | Marcar aviso como revisado | ⬜ | No hay estado editorial persistente. |
 | Edición por palabra | ➖ | No requisito inicial. |
 | Proyecto persistente/versiones | ⬜ | Se guardan copias, no una entidad proyecto editable. |
@@ -315,6 +317,13 @@ Dos fallos reales que sólo aparecieron al ejecutarlo:
 
 #### P0-04 — Validación real larga y corpus humano
 
+**Avance parcial (5 de agosto de 2026):** primera medición real en inglés — dos cortes (90 s y
+300 s) de una charla en `en-US` con audio de estudio. 8,35× tiempo real con modelos cargados,
+pico 4.972 MiB, 0 palabras fuera de VAD, ~1 % de error de palabra en revisión manual parcial con
+la puntuación como defecto dominante. Sin referencia humana: no hay WER. Detalle y límites en
+`TESTING_AND_VALIDATION.md`. La puerta sigue abierta — faltan referencia humana, audio difícil
+(acentos, varios hablantes, ruido) y las duraciones 60/90.
+
 **Motivo:** las puertas de Fase 0/3 siguen abiertas.  
 **Acciones:** muestras autorizadas 2/10/60/90 min; transcripción humana; VAD conservative/balanced/strict; tres repeticiones de 10 min; local 60/90; Azure 10/60/90 sólo con autorización; medir WER/CER, puntuación, tiempos p50/p95, silencio, CPS, VRAM, tiempo/coste.  
 **Aceptación:** reporte versionado, cero OOM en equipo objetivo, pico <7,5 GiB, reanudación demostrada y afirmaciones de marketing limitadas a datos medidos.
@@ -408,9 +417,21 @@ Tres problemas encontrados y resueltos durante el build, todos de los que explot
 
 Agregar estado `paused`, detener de forma cooperativa al próximo checkpoint, diferenciar pausa/cancelación y reanudar desde cola. Aceptación: pausar no marca fallo ni descarta el elemento y sobrevive a reinicio.
 
-#### P1-02 — Política automática de OOM para ASR
+#### P1-02 — Política automática de OOM para ASR — ✅ completado el 9 de agosto de 2026
 
-Ante OOM seguro: liberar proceso, reducir fragmento, reintentar con límite, y ofrecer cuantización/offload sólo si está validado. Aceptación: no bucle infinito, mensaje claro, checkpoint intacto y métricas del fallback.
+**Lo que había:** ante un OOM el ASR moría sin intentar nada, mientras la traducción sí bajaba de modelo. Y había evidencia real de que no todos los OOM son el mismo fallo: sobre 189 minutos el pico medido fue de 5.854 MiB, pero una ejecución murió por memoria **del equipo** con la VRAM a un cuarto de su capacidad.
+
+**Lo que hay:** el worker clasifica el agotamiento antes de reaccionar, porque la respuesta correcta no es la misma:
+
+| Código | Qué pasó | Qué se hace | Qué se conserva |
+| --- | --- | --- | --- |
+| `gpu_memory_exhausted` | Faltó VRAM al transcribir | Se reduce el fragmento y se reintenta, con límite duro | Los checkpoints de cada tamaño probado |
+| `alignment_memory_exhausted` | Faltó VRAM al alinear | **No se reduce**: la transcripción de ese tamaño ya está completa | La transcripción entera del bloque |
+| `host_memory_exhausted` | Faltó RAM del equipo | No se reintenta: reducir el fragmento no lo arregla, porque el fragmento se procesa en el acelerador | Igual que el anterior |
+
+**El hallazgo de la verificación adversarial**, y la razón de que la segunda fila exista: en la primera versión un OOM al alinear disparaba la reducción, y reducir cambia la geometría de los fragmentos, lo que invalidaba el checkpoint y **descartaba el 100 % de la transcripción de ese intento**. Eso contradice la invariante 10, que es justo lo que hace que un fallo cueste minutos y no horas. Una política de OOM que tira el trabajo hecho no es una mejora: cambia un fallo ruidoso por uno caro.
+
+Cubierto por `workers/local-asr/tests/test_worker_oom.py` y `tests/local-provider.test.ts`, con un motor falso: no hacen falta ni modelos ni GPU. Ver D-027.
 
 #### P1-03 — QA editorial completo
 
@@ -448,11 +469,17 @@ Protocolo repetible en Resolve y Premiere: pistas diálogo/música/SFX, estados 
 
 Pantalla de uso de disco por modelos/jobs/links/waveforms/grabaciones; limpiar por categoría; conservar cola/resultados; política automática configurable. Aceptación: nunca elimina un artefacto referido por un trabajo sin confirmación.
 
-#### P1-12 — Migraciones y logs
+#### P1-12 — Migraciones y logs — 🧪 migraciones hechas, logs pendientes
 
-Framework de migraciones SQLite, backup antes de migrar, log estructurado por trabajo con redacción y visor/exportación. Aceptación: upgrade desde schema v1 conserva cola y resultados.
+**Hecho el 9 de agosto de 2026: el corredor de migraciones.** La cola vivía en SQLite sin ningún framework de migraciones, así que el primer cambio de esquema en una actualización se llevaba por delante la cola y los resultados del usuario. Con gente real usando el producto, eso no se deshace ni se disculpa.
 
-Los siguientes derivan de `PRODUCT_STRATEGY.md` y definen el producto vendible.
+Ahora hay versión de esquema (`PRAGMA user_version`), migraciones aplicadas en orden y una copia de seguridad previa. Una base existente sin versión se reconoce como v1 y no se recrea; una base **más nueva** que el código se rechaza con un mensaje claro en vez de degradarla.
+
+**Los dos hallazgos de la verificación adversarial eran exactamente el fallo que el módulo existe para evitar:** `BEGIN IMMEDIATE` quedaba fuera del `try/catch`, y la copia se escribía **antes** de intentar el bloqueo de escritura. Un fallo dejaba entonces una copia huérfana y al usuario sin saber si su cola había migrado. El orden correcto es bloqueo → copia → migración, con limpieza de la copia si no se llega a migrar. Comprobado por mutación: revertir cualquiera de los dos arreglos pone en rojo la prueba que lo protege.
+
+Los mensajes de error no incorporan la ruta completa, que lleva el nombre del usuario (invariante 8).
+
+**Falta:** el log estructurado por trabajo con redacción y su visor/exportación, que es la otra mitad de este item.
 
 #### P1-13 — Reconformado a nueva versión del corte — 🧪 completo, falta validación con material del usuario
 
@@ -511,6 +538,53 @@ Añadir TTML/iTT y EBU-STL como entregables de primera clase, y ASS/SSA sin esti
 #### P1-17 — Licenciamiento, versión gratuita y gracia offline
 
 Subsistema nuevo completo: activación, límite de la versión gratuita, plan por puesto y funcionamiento sin internet durante 30 días. Debe respetar el posicionamiento: una comprobación de licencia que exija conexión permanente rompe la promesa de “todo local”. Aceptación: el límite gratuito se aplica sin marca de agua ni caducidad, la gracia offline sobrevive a reinicios y cambios de fecha razonables, un fallo de licencia nunca destruye trabajo ya hecho ni bloquea el acceso a resultados existentes, y ninguna credencial de licencia llega al renderer ni a los diagnósticos.
+
+#### P1-18 — Separación mínima profesional entre cues — ✅ completado el 9 de agosto de 2026
+
+**El hallazgo del 5 de agosto de 2026.** El compositor separaba cues consecutivos por exactamente 1 ms con habla continua: era su contrato declarado. El estándar profesional de entrega son ~2 fotogramas (80 ms a 25 fps); por debajo, el ojo percibe los dos cues como un solo bloque y las casas de subtitulado lo rechazan. Sobre la primera muestra real en inglés, **43 de los 78 pares consecutivos estaban clavados en 1 ms** —no dispersos por debajo del umbral: clavados, porque el contrato los producía por construcción— y el QA propio no los marcaba porque cumplían ese contrato.
+
+**Lo que hay:** la separación es un tercer parámetro de recomposición junto a caracteres por línea y líneas por cue, con el valor profesional por defecto. Se abre **recortando el final del cue anterior, nunca retrasando el inicio del siguiente**: el inicio está anclado al habla y moverlo desincroniza la lectura respecto a lo que se oye. Cuando el cue anterior ya está en su duración mínima no se fuerza nada; se emite el aviso `short_gap`. Expuesto en CLI, en la interfaz principal y en el estudio, en los nueve idiomas.
+
+**Medido sobre material real**, y comprobado además fuera del agente que lo implementó:
+
+```text
+separación   cues   pares   por debajo de 80 ms   mínimo    inicios movidos
+      1 ms     79      78            43            1 ms          —
+     80 ms     79      78             0           80 ms          0
+```
+
+Con `--gap 1` la salida reproduce byte a byte el SRT ya entregado, así que el cambio no rompe entregas anteriores.
+
+**La verificación adversarial encontró que el arreglo estaba a medias**, y ése es el motivo de que este item tocara tanto archivo:
+
+- `translation-core` partía cada cue traducido con `- 1` por su cuenta y no conocía el parámetro, así que **el SRT del idioma destino conservaba íntegro el defecto**. Arreglar sólo el idioma de origen y declararlo terminado habría sido entregar el mismo problema por la otra puerta.
+- El estudio no transportaba el parámetro: abrir a revisar una entrega recomponía con el valor por defecto y **guardaba tiempos distintos de los entregados, en silencio**.
+- `benchmark-core` enumeraba a mano los códigos que bloquean una entrega y no contemplaba `short_gap`, de modo que el QA propio seguía ciego justo donde el item señala el origen del problema. La lista se centralizó en `subtitle-core`.
+- El editor topaba el arrastre en `previous.endMs + 1`, es decir empujaba al usuario exactamente al estado que la nueva regla marca como defecto.
+
+**Nota de producto que sigue en pie:** cambiar el valor por defecto altera la composición de salidas existentes. Ratificar los 80 ms es decisión tuya. Ver D-029.
+
+#### P1-19 — La separación entre cues sigue la cadencia del proyecto — ✅ completado el 9 de agosto de 2026
+
+**Por qué existe.** P1-18 dejó la separación en 80 ms, que son dos fotogramas a 25 fps. A 24 fps dos fotogramas son 83,3 ms, así que entregar a 24 fps con 80 ms deja la separación **por debajo** del mínimo profesional, y una casa de subtitulado que lo verifique con herramienta lo rechaza por 3 ms. El valor correcto no es un número: depende del material.
+
+**Lo que faltaba:** el programa no capturaba la cadencia en ninguna parte. `media-core` sacaba duración, formato, pistas, códec, idioma y canales, pero no los fotogramas por segundo.
+
+**Tres modos**, de más fuerte a más débil: milisegundos a mano → cadencia forzada del proyecto → cadencia del medio. Sin cadencia legible cae a 80 ms **y lo dice en la interfaz**, en lugar de fingir que la conoce.
+
+**Tres trampas que aparecieron al construirlo**, ninguna prevista en el encargo:
+
+- **La carátula incrustada de un MP3 viaja como stream de vídeo** con `avg_frame_rate` 90000/1. Sin filtrar `attached_pic`, un archivo de sólo audio habría declarado una cadencia inventada.
+- **Se prefiere `avg_frame_rate` sobre `r_frame_rate`.** El entrelazado por campos reporta la frecuencia de campo —50 en PAL, donde se entrega a 25— y Matroska reporta 1000 según su base de tiempos. Derivar de ahí daría 40 ms o 2 ms: justo el defecto que esto arregla.
+- **Sin modo declarado, la cadencia no se consulta jamás.** Si el modo ausente significara «automático», actualizar el programa recompondría a 83 ms un trabajo entregado a 80 — el mismo fallo que D-029 corrigió en el estudio.
+
+La fracción se conserva exacta: 24000/1001 no se guarda como 24, porque la cadencia es el dato con el que un cliente verifica una entrega y redondearla es mentir sobre el material.
+
+**Lo que encontró la verificación adversarial**, y es la lección de este item: revertir la línea que aplica la separación derivada dejaba la función **entera sin efecto** y las 259 pruebas seguían en verde. Lo probado eran las funciones puras; el punto donde el número llega al archivo que se entrega no lo estaba. Cerrado extrayendo el armado de la configuración a una función pura compartida por las rutas local y Azure —invariante 4 aplicada también a la resolución— y con 10 mutaciones, todas comprobadas en rojo.
+
+También hubo que **relajar las guardas de cableado**: acusaban en falso a un comentario que sólo nombrara `minGapMs` y a una llamada partida en varias líneas. La primera chocaba de frente con la regla del proyecto de comentar explicando el porqué, y una prueba que acusa en falso acaba borrada por ruidosa, con lo que se pierde también lo que sí protegía. Comprobado después: comentario y reformateo en verde, revert real en rojo.
+
+Ver D-030.
 
 ### P2 — Expansión posterior
 

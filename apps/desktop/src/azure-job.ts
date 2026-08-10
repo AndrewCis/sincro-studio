@@ -11,8 +11,9 @@ import {
 import { inspectMedia, prepareAudioClip, selectAudioChannel, selectAudioTrack } from "../../../packages/media-core/src/index.js";
 import { AzureBatchProvider, type AzureBatchOptions } from "../../../packages/providers/src/index.js";
 import { transcriptToPlainText } from "../../../packages/provider-contracts/src/index.js";
-import { composeSubtitles, DEFAULT_SUBTITLE_CONFIG } from "../../../packages/subtitle-core/src/index.js";
+import { composeSubtitles } from "../../../packages/subtitle-core/src/index.js";
 import type { DesktopJobProgress, DesktopJobResult, DesktopStage, StartLocalJobRequest } from "./contracts.js";
+import { subtitleConfigForJob } from "./subtitle-config.js";
 import { runDesktopTranslation } from "./translation-job.js";
 
 export async function runAzureDesktopJob(
@@ -96,12 +97,9 @@ export async function runAzureDesktopJob(
 
   report("composing", 0.92, "Consolidando bloques y componiendo subtítulos con tiempos de Azure");
   const result = mergeTranscriptionBlocks(completed);
-  const config = {
-    ...DEFAULT_SUBTITLE_CONFIG,
-    maxCharactersPerLine: request.charactersPerLine,
-    maxLines: request.maxLines,
-    mediaDurationMs: durationMs
-  };
+  // Invariante 4: el compositor y sus parámetros son los mismos para Azure y para la ruta local, así
+  // que el armado del `config` es literalmente la misma función y la cadencia sale del mismo medio.
+  const config = subtitleConfigForJob(request, inspection, durationMs);
   const composition = composeSubtitles(result.words, config);
   const srtPath = request.outputFormat === "text" && !request.exportSettings.embedSubtitles
     ? null

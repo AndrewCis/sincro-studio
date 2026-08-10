@@ -34,16 +34,26 @@ function finiteNumber(value: unknown, label: string, minimum = 0): number {
   return value;
 }
 
+/**
+ * Parámetros con los que el estudio recompone y valida.
+ *
+ * `minGapMs` es obligatorio a propósito, aunque tenga un valor por defecto en el compositor: cuando
+ * no viajaba, el estudio recomponía en silencio con 80 ms y enseñaba —y exportaba— tiempos distintos
+ * de los entregados. Que el compilador obligue a pasarlo es lo que impide que vuelva a perderse por
+ * el camino en cuanto se añada otra ruta que abra el estudio.
+ */
 function studioConfig(
   charactersPerLine: number,
   maxLines: number,
-  mediaDurationMs: number
+  mediaDurationMs: number,
+  minGapMs: number
 ): SubtitleConfig {
   return {
     ...DEFAULT_SUBTITLE_CONFIG,
     maxCharactersPerLine: charactersPerLine,
     maxLines,
-    mediaDurationMs
+    mediaDurationMs,
+    minGapMs
   };
 }
 
@@ -104,7 +114,8 @@ export async function readStudioSource(
   normalizedPath: string,
   charactersPerLine: number,
   maxLines: number,
-  mediaDurationMs: number
+  mediaDurationMs: number,
+  minGapMs: number
 ): Promise<StudioSourceDocument> {
   const file = await stat(resolve(normalizedPath));
   if (!file.isFile() || file.size > MAXIMUM_NORMALIZED_BYTES) {
@@ -115,16 +126,20 @@ export async function readStudioSource(
     throw new Error("El resultado normalizado no contiene palabras válidas.");
   }
   const words = parsed.words.map((word) => validateWord(word, mediaDurationMs));
-  return recomposeStudioSource(words, charactersPerLine, maxLines, mediaDurationMs);
+  return recomposeStudioSource(words, charactersPerLine, maxLines, mediaDurationMs, minGapMs);
 }
 
 export function recomposeStudioSource(
   words: readonly WordTiming[],
   charactersPerLine: number,
   maxLines: number,
-  mediaDurationMs: number
+  mediaDurationMs: number,
+  minGapMs: number
 ): StudioSourceDocument {
-  const composition = composeSubtitles([...words], studioConfig(charactersPerLine, maxLines, mediaDurationMs));
+  const composition = composeSubtitles(
+    [...words],
+    studioConfig(charactersPerLine, maxLines, mediaDurationMs, minGapMs)
+  );
   return {
     words: [...words],
     cues: toDesktopCues(composition.cues, composition.warnings),
@@ -136,7 +151,8 @@ function validateEditedCues(
   value: unknown,
   charactersPerLine: number,
   maxLines: number,
-  mediaDurationMs: number
+  mediaDurationMs: number,
+  minGapMs: number
 ): { cues: SubtitleCue[]; warnings: SubtitleWarning[] } {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAXIMUM_CUES) {
     throw new TypeError("La lista de subtítulos editados no es válida.");
@@ -174,7 +190,7 @@ function validateEditedCues(
   }
   return {
     cues,
-    warnings: validateCues(cues, studioConfig(charactersPerLine, maxLines, mediaDurationMs))
+    warnings: validateCues(cues, studioConfig(charactersPerLine, maxLines, mediaDurationMs, minGapMs))
   };
 }
 
@@ -243,6 +259,8 @@ export async function saveEditedStudioOutputs(options: {
   charactersPerLine: number;
   maxLines: number;
   mediaDurationMs: number;
+  /** La misma con la que se compuso lo que se está revisando; ver `studioConfig`. */
+  minGapMs: number;
   formats?: readonly DesktopStudioSaveFormat[];
   words?: readonly WordTiming[];
 }): Promise<DesktopStudioSaveResult> {
@@ -250,7 +268,8 @@ export async function saveEditedStudioOutputs(options: {
     options.cues,
     options.charactersPerLine,
     options.maxLines,
-    options.mediaDurationMs
+    options.mediaDurationMs,
+    options.minGapMs
   );
   const formats = normalizedStudioFormats(options.formats);
   await mkdir(resolve(options.outputDirectory), { recursive: true });
@@ -276,7 +295,8 @@ export async function saveEditedStudioOutputs(options: {
         durationMs: options.mediaDurationMs,
         layout: {
           charactersPerLine: options.charactersPerLine,
-          maxLines: options.maxLines
+          maxLines: options.maxLines,
+          minGapMs: options.minGapMs
         },
         cues: cues.map((cue) => ({
           id: cue.id,
@@ -300,6 +320,8 @@ export async function saveEditedStudioOutputs(options: {
       formats,
       charactersPerLine: options.charactersPerLine,
       maxLines: options.maxLines,
+      // Contra qué separación se comprobaron estos avisos: sin el dato, el QA no describe el archivo.
+      minGapMs: options.minGapMs,
       cueCount: cues.length,
       warnings
     }, null, 2)}\n`, { encoding: "utf8", flag: "wx" });

@@ -27,6 +27,16 @@ export interface LocalProviderOptions {
   alignmentModel?: string;
   chunkTargetSeconds?: number;
   chunkMaximumSeconds?: number;
+  /**
+   * Suelo de la escalera de reducción ante falta de memoria del acelerador.
+   *
+   * Es parámetro del motor, no constante: por debajo de cierto tamaño el fragmento pierde el
+   * contexto que el modelo necesita para puntuar, así que reducir más cambia un fallo por una
+   * transcripción peor. Sin valor, decide el worker.
+   */
+  chunkMinimumSeconds?: number;
+  /** Reducciones permitidas antes de rendirse. Acota la política para que no pueda hacer bucle. */
+  oomMaxRetries?: number;
   /** Free accelerator memory the engine needs before starting. Tuned per model, not a constant. */
   minimumFreeMemoryMiB?: number;
   /** Deterministic override used by tests and by hosts that already detected the device. */
@@ -40,6 +50,34 @@ interface WorkerEnvelope {
   detail?: string;
   result?: TranscriptionResult;
   error?: string;
+  /**
+   * Código estable del fallo. Hoy: `gpu_memory_exhausted` (se agotó la escalera de tamaños),
+   * `alignment_memory_exhausted` (faltó VRAM al alinear, con la transcripción ya guardada) y
+   * `host_memory_exhausted` (faltó RAM del equipo).
+   */
+  code?: string;
+  /** Métricas del fallback de memoria: qué tamaños de fragmento se probaron y cuáles fallaron. */
+  metrics?: Record<string, unknown>;
+}
+
+/**
+ * Fallo del worker local con el código y las métricas que lo acompañan.
+ *
+ * Sigue siendo un `Error` corriente para quien sólo lea el mensaje. El código existe para que la
+ * aplicación pueda distinguir «se agotó la VRAM tras probar varios tamaños de fragmento» de «se
+ * agotó la RAM del equipo» sin analizar texto en español: son dos consejos distintos al usuario y
+ * sólo el primero tiene sentido reintentarlo reduciendo el fragmento.
+ */
+export class LocalWorkerError extends Error {
+  readonly code: string | null;
+  readonly workerMetrics: Record<string, unknown> | null;
+
+  constructor(message: string, code: string | null = null, metrics: Record<string, unknown> | null = null) {
+    super(message);
+    this.name = "LocalWorkerError";
+    this.code = code;
+    this.workerMetrics = metrics;
+  }
 }
 
 /**
@@ -114,6 +152,8 @@ export class LocalAsrProvider implements TranscriptionProvider {
     let buffer = "";
     let finalResult: TranscriptionResult | null = null;
     let workerError: string | null = null;
+    let workerErrorCode: string | null = null;
+    let workerErrorMetrics: Record<string, unknown> | null = null;
     let peakObserved = 0;
     let sampling = false;
     // Only backends that expose a comparable metric are sampled; elsewhere the worker's own
@@ -152,6 +192,8 @@ export class LocalAsrProvider implements TranscriptionProvider {
             finalResult = message.result;
           } else if (message.type === "error") {
             workerError = message.error ?? "El worker local falló.";
+            workerErrorCode = message.code ?? null;
+            workerErrorMetrics = message.metrics ?? null;
           }
         } catch {
           stderr += `\nSalida JSONL inválida: ${line.slice(0, 300)}`;
@@ -169,7 +211,15 @@ export class LocalAsrProvider implements TranscriptionProvider {
       transcription_model: this.#options.transcriptionModel ?? TRANSCRIPTION_MODEL_CATALOG.local.transcription,
       alignment_model: this.#options.alignmentModel ?? TRANSCRIPTION_MODEL_CATALOG.local.alignment,
       chunk_target_seconds: this.#options.chunkTargetSeconds ?? 90,
-      chunk_maximum_seconds: this.#options.chunkMaximumSeconds ?? 120
+      chunk_maximum_seconds: this.#options.chunkMaximumSeconds ?? 120,
+      // Se envían sólo si el llamador los fijó: el worker conoce sus propios valores de fábrica y
+      // duplicarlos aquí crearía dos fuentes de verdad para el mismo parámetro del motor.
+      ...(this.#options.chunkMinimumSeconds === undefined
+        ? {}
+        : { chunk_minimum_seconds: this.#options.chunkMinimumSeconds }),
+      ...(this.#options.oomMaxRetries === undefined
+        ? {}
+        : { oom_max_retries: this.#options.oomMaxRetries })
     })}\n`);
 
     const exitCode = await new Promise<number>((resolvePromise, reject) => {
@@ -181,7 +231,11 @@ export class LocalAsrProvider implements TranscriptionProvider {
     });
     if (request.signal?.aborted) throw request.signal.reason ?? new Error("Operación cancelada.");
     if (exitCode !== 0 || workerError || !finalResult) {
-      throw new Error(workerError ?? localWorkerExitMessage(exitCode, stderr));
+      throw new LocalWorkerError(
+        workerError ?? localWorkerExitMessage(exitCode, stderr),
+        workerErrorCode,
+        workerErrorMetrics
+      );
     }
     const result = finalResult as TranscriptionResult;
     result.metrics.elapsedMs = performance.now() - started;

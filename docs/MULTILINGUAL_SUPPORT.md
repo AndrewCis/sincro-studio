@@ -7,7 +7,7 @@ El pipeline Cohere + VAD + Qwen acepta nueve idiomas que ambos modelos comparten
 | Idioma | Códigos de interfaz | Cohere ASR | Qwen Forced Aligner | Validación propia |
 | --- | --- | --- | --- | --- |
 | Español | `es-EC`, `es-ES`, `es-MX` | Sí | Sí | Sí, 10 min en español ecuatoriano |
-| Inglés | `en-US` | Sí | Sí | Pendiente |
+| Inglés | `en-US` | Sí | Sí | Parcial: 6,5 min reales el 5 de agosto de 2026, sin referencia humana |
 | Francés | `fr-FR` | Sí | Sí | Pendiente |
 | Alemán | `de-DE` | Sí | Sí | Pendiente |
 | Italiano | `it-IT` | Sí | Sí | Pendiente |
@@ -33,7 +33,11 @@ Las fuentes técnicas instaladas junto a los modelos son:
 
 ## Qué falta medir
 
-Solo el español ha pasado un benchmark real del proyecto. Para llamar a otro idioma “validado” se necesita un audio con transcripción humana y estas métricas:
+Solo el español ha pasado un benchmark real completo del proyecto. El inglés tiene una primera
+medición corta sin referencia humana —6,5 minutos, 8,35× tiempo real, ~1 % de error de palabra en
+revisión manual, con la puntuación como defecto dominante; ver `TESTING_AND_VALIDATION.md`—, que
+no alcanza para llamarlo validado. Para eso se necesita un audio con transcripción humana y estas
+métricas:
 
 1. WER para idiomas segmentados por palabras; CER para chino, japonés y coreano.
 2. Precisión de puntuación y mayúsculas.
@@ -41,7 +45,7 @@ Solo el español ha pasado un benchmark real del proyecto. Para llamar a otro id
 4. Palabras fuera de los intervalos VAD y cues solapados.
 5. Tiempo, pico de VRAM y factor de tiempo real.
 
-La prueba mínima recomendada es primero 2 minutos y luego 10 minutos por idioma. Hasta completar esa matriz, la descripción correcta es “compatible por los modelos, validado en español”.
+La prueba mínima recomendada es primero 2 minutos y luego 10 minutos por idioma. Hasta completar esa matriz, la descripción correcta es “compatible por los modelos, validado en español, con una primera medición en inglés”.
 
 ## Traducción de subtítulos
 

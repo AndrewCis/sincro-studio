@@ -40,7 +40,10 @@ import { QUEUE_UI_COPY } from "./queue-i18n.js";
 import {
   createExportQueueItem,
   exportQueueCounts,
+  manualMinGapPatch,
+  minGapRequestFields,
   replaceExportQueueItemRequest,
+  resolveRequestMinGapMs,
   runSequentialExportQueue,
   type ExportQueueItem
 } from "./queue.js";
@@ -56,6 +59,14 @@ import {
   type LocalTranslationProfile,
   type TranslationLanguage
 } from "../../../packages/translation-core/src/index.js";
+import {
+  COMMON_FRAME_RATES,
+  DEFAULT_SUBTITLE_CONFIG,
+  FRAME_RATE_RANGE,
+  MIN_GAP_RANGE_MS,
+  resolveMinGap,
+  type MinGapMode
+} from "../../../packages/subtitle-core/src/index.js";
 
 type ViewState = "empty" | "inspecting" | "ready" | "running" | "complete" | "error";
 type ThemeMode = "light" | "dark";
@@ -95,7 +106,9 @@ const mockInspection: DesktopMediaInspection = {
   formatName: "mov,mp4,m4a,3gp,3g2,mj2",
   audioTracks: [{ audioOrdinal: 0, codec: "aac", channels: 2, channelLayout: "stereo", sampleRate: 48_000, language: "es", title: "Programa", isDefault: true }],
   sourceType: "file",
-  sourceUrl: null
+  sourceUrl: null,
+  // 23,976 en la muestra de la vista previa web justamente porque es la cadencia que rompe los 80 ms.
+  frameRate: 24_000 / 1_001
 };
 
 const EMPTY_AZURE_FORM: AzureSettingsInput = {
@@ -126,6 +139,48 @@ function formatGigabytes(bytes: number): string {
 
 function errorMessage(error: unknown): string {
   return friendlyErrorMessage(error);
+}
+
+/**
+ * Deja la separación entre cues dentro del rango que acepta el compositor.
+ *
+ * Recibe el texto del campo, no un número, porque un `<input type="number">` vacío entrega la cadena
+ * vacía y `Number("")` es 0: con la conversión hecha fuera, borrar el campo apagaba la regla
+ * profesional —0 ms es la salida anterior a P1-18— sin ninguna señal que lo distinguiera de una
+ * elección deliberada. Vacío vuelve al valor por defecto; el resto se recorta al rango para que el
+ * proceso principal no rechace el trabajo entero por un valor pegado a mano.
+ */
+function clampMinGap(value: string): number {
+  if (value.trim().length === 0) return DEFAULT_SUBTITLE_CONFIG.minGapMs;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return DEFAULT_SUBTITLE_CONFIG.minGapMs;
+  return Math.max(MIN_GAP_RANGE_MS.minimum, Math.min(MIN_GAP_RANGE_MS.maximum, Math.round(parsed)));
+}
+
+/**
+ * Deja la cadencia forzada dentro del rango aceptable, igual que `clampMinGap` con los milisegundos.
+ *
+ * Campo vacío devuelve null y eso significa «no hay cadencia forzada»: en ese estado el modo de
+ * cadencia de proyecto se degrada a la del medio en vez de inventar un número.
+ */
+function clampFrameRate(value: string): number | null {
+  if (value.trim().length === 0) return null;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return null;
+  return Math.max(FRAME_RATE_RANGE.minimum, Math.min(FRAME_RATE_RANGE.maximum, parsed));
+}
+
+/**
+ * Cadencia con los decimales que hacen falta y ni uno más: 23,976 y no 23,976023976; 25 y no 25,000.
+ * Se formatea con el idioma de la interfaz porque media Europa escribe la coma decimal.
+ */
+function formatFrameRate(fps: number, language: UiLanguage): string {
+  return new Intl.NumberFormat(language, { maximumFractionDigits: 3 }).format(fps);
+}
+
+/** Rellena `{ms}` y `{fps}` de las frases de i18n, que cada idioma ordena a su manera. */
+function fillMinGapSentence(template: string, minGapMs: number, fps: number, language: UiLanguage): string {
+  return template.replace("{ms}", String(minGapMs)).replace("{fps}", formatFrameRate(fps, language));
 }
 
 function formatRecordingElapsed(milliseconds: number): string {
@@ -163,6 +218,14 @@ export function App() {
   const [durationSeconds, setDurationSeconds] = useState(1);
   const [charactersPerLine, setCharactersPerLine] = useState(42);
   const [maxLines, setMaxLines] = useState(2);
+  // Separación entre cues: vive junto a caracteres/líneas porque es el tercer parámetro que sólo
+  // recompone datos normalizados (invariante 5). Cambiarlo nunca vuelve a transcribir.
+  const [minGapMs, setMinGapMs] = useState(DEFAULT_SUBTITLE_CONFIG.minGapMs);
+  // Automático es el valor por defecto de un proyecto nuevo. Que el contrato trate la ausencia del
+  // campo como «manual» es otra cosa y está explicado en `resolveMinGap`: un trabajo viejo no puede
+  // cambiar de separación por haber actualizado el programa.
+  const [minGapMode, setMinGapMode] = useState<MinGapMode>("automatic");
+  const [projectFrameRate, setProjectFrameRate] = useState<number | null>(null);
   const [translationTarget, setTranslationTarget] = useState<TranslationLanguage | null>(() => {
     const saved = localStorage.getItem("sincro.translationTarget");
     return TRANSLATION_LANGUAGES.some((language) => language.code === saved)
@@ -271,6 +334,21 @@ export function App() {
   const subtitlePreview = useMemo(
     () => buildSubtitlePreview(previewText, charactersPerLine, maxLines),
     [charactersPerLine, maxLines, previewText]
+  );
+  /**
+   * Separación que se va a usar de verdad, con el mismo resolutor que el proceso principal.
+   *
+   * Sin archivo elegido todavía no hay cadencia, así que en automático el resultado sale como
+   * «no se sabe» y la interfaz lo dice. Es correcto: es literalmente lo que pasa.
+   */
+  const resolvedMinGap = useMemo(
+    () => resolveMinGap({
+      mode: minGapMode,
+      projectFrameRate,
+      minGapMs,
+      mediaFrameRate: inspection?.frameRate ?? null
+    }),
+    [inspection, minGapMode, minGapMs, projectFrameRate]
   );
   const activeQueueItem = queue.find((item) => item.status === "running") ?? null;
   const processingProvider = activeQueueItem?.request.provider ?? provider;
@@ -478,6 +556,9 @@ export function App() {
       durationSeconds: selectedDurationSeconds,
       charactersPerLine,
       maxLines,
+      // Los tres viajan juntos: el modo decide, los milisegundos siguen siendo la verdad de bajo
+      // nivel y el proceso principal vuelve a resolver con la cadencia del medio que él inspecciona.
+      ...minGapRequestFields({ minGapMs, minGapMode, projectFrameRate }),
       outputFormat,
       translationTarget,
       translationProfile,
@@ -798,7 +879,14 @@ export function App() {
         startSeconds: target.request.startSeconds ?? 0,
         durationSeconds: target.result.durationSeconds,
         charactersPerLine: target.request.charactersPerLine,
-        maxLines: target.request.maxLines
+        maxLines: target.request.maxLines,
+        // La del trabajo, no la del compositor: revisar tiene que enseñar los tiempos entregados.
+        // Se vuelve a resolver con los mismos datos que usó el trabajo —su modo, su cadencia forzada
+        // y la cadencia del medio que quedó guardada en la inspección—, porque si el trabajo se
+        // compuso en automático a 83 ms, abrir el estudio con los 80 ms del campo manual movería los
+        // OUT que se entregaron. Un trabajo anterior a P1-18 no trae nada y cae en el valor
+        // por defecto, que es con el que se compuso.
+        minGapMs: resolveRequestMinGapMs(target.request, target.inspection)
       });
       setStudioDocument(document);
     } catch (caught) {
@@ -819,13 +907,15 @@ export function App() {
 
   async function recomposeStudio(
     charactersPerLine: number,
-    lines: number
+    lines: number,
+    minGapMs: number
   ): Promise<Pick<DesktopStudioDocument, "cues" | "warningCount">> {
     if (!window.sincro || !studioDocument) throw new Error("La sesión de revisión ya no está disponible.");
     return window.sincro.recomposeStudio({
       sessionId: studioDocument.sessionId,
       charactersPerLine,
-      maxLines: lines
+      maxLines: lines,
+      minGapMs
     });
   }
 
@@ -850,7 +940,8 @@ export function App() {
     trackOrdinal: number,
     cues: DesktopStudioCue[],
     charactersPerLine: number,
-    lines: number
+    lines: number,
+    minGapMs: number
   ): Promise<DesktopConformResult> {
     if (!window.sincro || !studioDocument) throw new Error("La sesión de revisión ya no está disponible.");
     const result = await window.sincro.conformStudio({
@@ -859,7 +950,8 @@ export function App() {
       trackOrdinal,
       cues,
       charactersPerLine,
-      maxLines: lines
+      maxLines: lines,
+      minGapMs
     });
     setStudioDocument({
       ...studioDocument,
@@ -870,6 +962,7 @@ export function App() {
       trackOrdinal,
       charactersPerLine,
       maxLines: lines,
+      minGapMs,
       cues: result.cues,
       warningCount: result.warningCount
     });
@@ -882,6 +975,7 @@ export function App() {
     cues: DesktopStudioCue[],
     charactersPerLine: number,
     lines: number,
+    minGapMs: number,
     formats: DesktopStudioSaveFormat[]
   ): Promise<DesktopStudioSaveResult> {
     if (!window.sincro || !studioDocument) throw new Error("La sesión de revisión ya no está disponible.");
@@ -890,6 +984,7 @@ export function App() {
       cues,
       charactersPerLine,
       maxLines: lines,
+      minGapMs,
       formats
     });
   }
@@ -1214,6 +1309,9 @@ export function App() {
     && queueEditorItem?.inspection.sourceType === "file"
   );
   const queueEditorUsesSubtitleLayout = queueEditorExportSrt || queueEditorEmbed;
+  // La separación que aplicará esa fila, resuelta con su propio modo y con la cadencia que quedó
+  // guardada al inspeccionar. Una fila anterior a los modos cae en sus milisegundos de siempre.
+  const queueEditorMinGapMs = resolveRequestMinGapMs(queueEditor?.request, queueEditorItem?.inspection);
   const queueEditorHasDeliverable = queueEditorExportSrt || queueEditorExportText || queueEditorEmbed;
   const queueEditorCanSave = Boolean(
     queueEditorItem
@@ -1383,6 +1481,37 @@ export function App() {
                   <div className="presets">{[1, 20, 32, 37, 42, 48, 60, 80].map((value) => <button type="button" className={charactersPerLine === value ? "active" : ""} onClick={() => setCharactersPerLine(value)} disabled={isBusy} key={value}>{value}</button>)}</div>
                 </div>
                 <div className="line-control"><span>{copy.maxLinesPerCue}</span><div>{[1, 2, 3, 4].map((value) => <button type="button" className={maxLines === value ? "active" : ""} onClick={() => setMaxLines(value)} disabled={isBusy} key={value}>{value} {value === 1 ? copy.line : copy.lines}</button>)}</div></div>
+                <div className="line-control gap-mode-control">
+                  <span>{copy.minGapModeLabel}</span>
+                  <div>{([
+                    ["automatic", copy.minGapModeAutomatic],
+                    ["project-frame-rate", copy.minGapModeProjectFrameRate],
+                    ["manual", copy.minGapModeManual]
+                  ] as const).map(([value, label]) => <button type="button" className={minGapMode === value ? "active" : ""} onClick={() => setMinGapMode(value)} disabled={isBusy} key={value}>{label}</button>)}</div>
+                </div>
+                {minGapMode === "project-frame-rate" && <div className="character-control">
+                  <div className="control-heading"><label htmlFor="project-fps">{copy.projectFrameRateLabel}</label><input id="project-fps" aria-label={copy.exactProjectFrameRateAria} type="number" step="0.001" min={FRAME_RATE_RANGE.minimum} max={FRAME_RATE_RANGE.maximum} value={projectFrameRate === null ? "" : projectFrameRate} onChange={(event) => setProjectFrameRate(clampFrameRate(event.target.value))} disabled={isBusy}/></div>
+                  <div className="presets">{COMMON_FRAME_RATES.map((value) => <button type="button" className={projectFrameRate === value ? "active" : ""} onClick={() => setProjectFrameRate(value)} disabled={isBusy} key={value}>{formatFrameRate(value, uiLanguage)} {copy.framesPerSecondShort}</button>)}</div>
+                </div>}
+                <div className="character-control">
+                  {/* Los milisegundos siguen visibles en los tres modos porque son la verdad de bajo
+                      nivel y el usuario tiene derecho a ver el número exacto que se va a entregar.
+                      Sólo se editan en el modo manual: dejarlos editables en automático crearía un
+                      control que parece hacer algo y no hace nada. */}
+                  <div className="control-heading"><label htmlFor="min-gap">{copy.minGapBetweenCues}</label><input aria-label={copy.exactMinGapAria} type="number" min={MIN_GAP_RANGE_MS.minimum} max={MIN_GAP_RANGE_MS.maximum} value={resolvedMinGap.minGapMs} onChange={(event) => setMinGapMs(clampMinGap(event.target.value))} disabled={isBusy || minGapMode !== "manual"}/></div>
+                  <input id="min-gap" type="range" min={MIN_GAP_RANGE_MS.minimum} max={MIN_GAP_RANGE_MS.maximum} value={resolvedMinGap.minGapMs} onChange={(event) => setMinGapMs(clampMinGap(event.target.value))} disabled={isBusy || minGapMode !== "manual"}/>
+                  {/* 1 ms es la salida anterior a P1-18; 80 ms el estándar de entrega; 200 ms el aire que piden algunos clientes. */}
+                  {minGapMode === "manual" && <div className="presets">{[1, 40, 80, 120, 200].map((value) => <button type="button" className={minGapMs === value ? "active" : ""} onClick={() => setMinGapMs(value)} disabled={isBusy} key={value}>{value} {copy.millisecondsShort}</button>)}</div>}
+                </div>
+                {/* Decir de dónde salió el número, o admitir que no se sabe. Fingir que se conoce la
+                    cadencia es peor que reconocerlo: el usuario entregaría sin saber que va corto. */}
+                {resolvedMinGap.source === "media-frame-rate" && resolvedMinGap.frameRate !== null
+                  && <p className="character-help">{fillMinGapSentence(copy.minGapFromMedia, resolvedMinGap.minGapMs, resolvedMinGap.frameRate, uiLanguage)}</p>}
+                {resolvedMinGap.source === "project-frame-rate" && resolvedMinGap.frameRate !== null
+                  && <p className="character-help">{fillMinGapSentence(copy.minGapFromProject, resolvedMinGap.minGapMs, resolvedMinGap.frameRate, uiLanguage)}</p>}
+                {resolvedMinGap.source === "default" && minGapMode !== "manual"
+                  && <p className="character-help frame-rate-unknown">{copy.frameRateUnknownWarning}</p>}
+                <p className="character-help">{copy.minGapHelp}</p>
                 <p className="character-help">{copy.longWordHelp}</p></>}
                 {!usesSubtitleLayout && <div className="text-output-note"><Icon name="file"/><span><strong>{sourceCopy.textOption}</strong><small>{sourceCopy.textHelp}</small></span></div>}
               </div>
@@ -1512,6 +1641,12 @@ export function App() {
             <legend>{sourceCopy.subtitleSettings}</legend>
             <label><span>{copy.charactersPerLine}</span><div><input type="range" min="1" max="80" value={queueEditor.request.charactersPerLine} onChange={(event) => updateQueueEditorRequest({ charactersPerLine: Number(event.target.value) })}/><input className="queue-editor-number" type="number" min="1" max="80" value={queueEditor.request.charactersPerLine} onChange={(event) => updateQueueEditorRequest({ charactersPerLine: Math.max(1, Math.min(80, Number(event.target.value) || 1)) })}/></div></label>
             <div className="queue-editor-lines"><span>{copy.maxLinesPerCue}</span><div>{[1, 2, 3, 4].map((value) => <button type="button" className={queueEditor.request.maxLines === value ? "active" : ""} onClick={() => updateQueueEditorRequest({ maxLines: value })} key={value}>{value}</button>)}</div></div>
+            {/* Un elemento encolado antes de P1-18 no trae separación: se muestra la que se aplicará.
+                Se enseña la separación ya resuelta —con el modo y la cadencia guardadas en la propia
+                fila— para que el número del editor sea el que va a salir. Tocar el control pasa la
+                fila a manual a propósito: quien mueve los milisegundos está pidiendo esos
+                milisegundos, y dejarlo en automático haría un control que no hace nada. */}
+            <label><span>{copy.minGapBetweenCues} ({copy.millisecondsShort})</span><div><input type="range" min={MIN_GAP_RANGE_MS.minimum} max={MIN_GAP_RANGE_MS.maximum} value={queueEditorMinGapMs} onChange={(event) => updateQueueEditorRequest(manualMinGapPatch(clampMinGap(event.target.value)))}/><input className="queue-editor-number" aria-label={copy.exactMinGapAria} type="number" min={MIN_GAP_RANGE_MS.minimum} max={MIN_GAP_RANGE_MS.maximum} value={queueEditorMinGapMs} onChange={(event) => updateQueueEditorRequest(manualMinGapPatch(clampMinGap(event.target.value)))}/></div></label>
           </fieldset>}
 
           <fieldset className="queue-editor-section">

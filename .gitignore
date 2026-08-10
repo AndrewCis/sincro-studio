@@ -18,3 +18,5 @@ dist-installer/
 artifacts/kakao-*
 # El SBOM se regenera con `pnpm legal`; los avisos sí se versionan porque se distribuyen.
 dist-legal/
+# Worktrees temporales de los agentes: nunca se versionan.
+.claude/worktrees/
