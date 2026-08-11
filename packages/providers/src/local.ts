@@ -54,6 +54,9 @@ interface WorkerEnvelope {
    * Código estable del fallo. Hoy: `gpu_memory_exhausted` (se agotó la escalera de tamaños),
    * `alignment_memory_exhausted` (faltó VRAM al alinear, con la transcripción ya guardada) y
    * `host_memory_exhausted` (faltó RAM del equipo).
+   *
+   * En un mensaje de tipo `progress` el código no es un fallo sino un aviso que merece registro:
+   * `gpu_memory_retry` y `alignment_memory_retry`, los dos reintentos de la política de memoria.
    */
   code?: string;
   /** Métricas del fallback de memoria: qué tamaños de fragmento se probaron y cuáles fallaron. */
@@ -187,6 +190,8 @@ export class LocalAsrProvider implements TranscriptionProvider {
               fraction: message.fraction ?? null
             };
             if (message.detail) progress.detail = message.detail;
+            // Un aviso con código deja rastro en el registro del trabajo; el progreso a secas no.
+            if (message.code) progress.code = message.code;
             request.onProgress?.(progress);
           } else if (message.type === "result" && message.result) {
             finalResult = message.result;

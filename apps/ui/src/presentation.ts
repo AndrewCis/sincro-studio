@@ -35,6 +35,23 @@ export function stageIndex(stage: DesktopStage): number {
   return Math.max(0, STAGE_IDS.indexOf(stage));
 }
 
+/**
+ * Marca de tiempo del registro por trabajo, en la hora local de quien mira.
+ *
+ * El archivo guarda UTC porque un registro que viaja por correo tiene que ser comparable entre
+ * husos; la pantalla enseña la hora del usuario porque «a las 15:42» es lo que él recuerda de
+ * cuándo se le cayó el trabajo. Una fecha ilegible se devuelve tal cual en vez de convertirse en
+ * «Invalid Date»: un registro escrito por una versión futura debe seguir mirándose.
+ */
+export function formatJobLogTime(value: string, language: string, withSeconds = false): string {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toLocaleString(language, {
+    dateStyle: "short",
+    timeStyle: withSeconds ? "medium" : "short"
+  });
+}
+
 export function outputFormatForDeliverables(exportSrt: boolean, exportText: boolean): OutputFormat {
   if (exportSrt && exportText) return "both";
   return exportText ? "text" : "srt";

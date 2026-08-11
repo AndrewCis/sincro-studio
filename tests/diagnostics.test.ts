@@ -48,3 +48,56 @@ test("la redacción conserva URLs útiles pero elimina su query y fragmento", ()
   const redacted = redactDiagnosticString("Falló https://speech.test/path?sig=secret#detail");
   assert.equal(redacted, "Falló https://speech.test/path");
 });
+
+test("el nombre del usuario se tapa en las cuatro formas de ruta, no sólo en la de Windows", () => {
+  // Las cuatro llegan de verdad: Windows con barra invertida, la misma ruta con barras normales
+  // —que es como la devuelven Node, FFmpeg y yt-dlp—, una unidad de red y, cuando llegue MAC-2,
+  // macOS. El patrón anterior sólo reconocía la primera y las otras tres salían intactas.
+  const casos: ReadonlyArray<readonly [string, string]> = [
+    ["C:\\Users\\juani\\Videos\\clip.mp4", "C:\\Users\\[USUARIO]\\Videos\\clip.mp4"],
+    ["C:/Users/rocio/Videos/clip.mp4", "C:/Users/[USUARIO]/Videos/clip.mp4"],
+    ["\\\\NAS\\Users\\rocio\\clip.mp4", "\\\\NAS\\Users\\[USUARIO]\\clip.mp4"],
+    ["/Users/rocio/Movies/clip.mov", "/Users/[USUARIO]/Movies/clip.mov"],
+    // Un perfil con espacio es de lo más normal en Windows, y con el patrón anterior —que cortaba
+    // en el primer espacio— el apellido salía intacto en mitad de la ruta redactada.
+    ["C:\\Users\\Juan Cisneros\\Videos\\clip.mp4", "C:\\Users\\[USUARIO]\\Videos\\clip.mp4"],
+    // Node entrecomilla la ruta en sus ENOENT, y la comilla cierra el nombre igual que un separador.
+    [
+      "ENOENT: no such file or directory, mkdir 'C:\\Users\\Juan Cisneros\\AppData'",
+      "ENOENT: no such file or directory, mkdir 'C:\\Users\\[USUARIO]\\AppData'"
+    ],
+    // Red de seguridad: la misma ruta dentro de una cadena JSON ya serializada lleva las barras
+    // dobladas. Se redacta sobre el valor, pero un texto que llegue ya escapado tampoco se escapa.
+    ["C:\\\\Users\\\\juani\\\\clip.mp4", "C:\\\\Users\\\\[USUARIO]\\\\clip.mp4"]
+  ];
+  for (const [crudo, esperado] of casos) {
+    assert.equal(redactDiagnosticString(crudo), esperado, `no se redactó «${crudo}»`);
+  }
+});
+
+test("la redacción de rutas tapa el nombre y no se come el resto del mensaje", () => {
+  // La otra mitad del problema: pasarse. Un patrón que se tragara «hasta el siguiente separador»
+  // dejaría estos mensajes sin la parte que explica el fallo, que es justo para lo que se leen.
+  const casos: ReadonlyArray<readonly [string, string]> = [
+    [
+      "No se pudo abrir C:\\Users\\juani porque el disco está lleno",
+      "No se pudo abrir C:\\Users\\[USUARIO] porque el disco está lleno"
+    ],
+    [
+      "No se pudo copiar C:\\Users\\juani a D:\\Backups\\clip.mp4",
+      "No se pudo copiar C:\\Users\\[USUARIO] a D:\\Backups\\clip.mp4"
+    ],
+    ["cp /Users/rocio /Volumes/Disco/copia.mov", "cp /Users/[USUARIO] /Volumes/Disco/copia.mov"],
+    // Dos rutas en la misma línea: las dos pierden el nombre y ninguna pierde nada más.
+    [
+      "\"C:\\Users\\Juan Cisneros\\Videos\\a.mp4\" y C:\\Users\\ana\\b.mp4",
+      "\"C:\\Users\\[USUARIO]\\Videos\\a.mp4\" y C:\\Users\\[USUARIO]\\b.mp4"
+    ],
+    // Y «Users» suelto no es una ruta: sin separador delante no hay nada que tapar.
+    ["el grupo Users no existe", "el grupo Users no existe"],
+    ["C:\\Users\\", "C:\\Users\\"]
+  ];
+  for (const [crudo, esperado] of casos) {
+    assert.equal(redactDiagnosticString(crudo), esperado, `se redactó de más «${crudo}»`);
+  }
+});

@@ -125,20 +125,47 @@ usuario:
 | Ubicación | Contenido | Se borra |
 | --- | --- | --- |
 | `sincro-studio.sqlite` | Cola de trabajos | Al vaciarla desde la interfaz |
-| `jobs/` | Checkpoints reanudables | Manualmente |
-| `artifacts/` | Transcripciones normalizadas por trabajo | Manualmente |
-| `recordings/` | Grabaciones de micrófono | Al cancelar; las finalizadas quedan |
-| `link-cache/` | Descargas temporales de enlaces | Al cerrar la aplicación |
-| `studio-cache/` | Formas de onda y PCM temporal del reconformado | El PCM siempre; las formas de onda quedan |
+| `jobs/` | Checkpoints reanudables | Configuración → Disco, con confirmación |
+| `artifacts/` | Transcripciones normalizadas por trabajo | Configuración → Disco, con confirmación |
+| `recordings/` | Grabaciones de micrófono | Al cancelar; las finalizadas, desde Configuración → Disco |
+| `link-cache/` | Descargas temporales de enlaces | Al cerrar la aplicación, y por política de caducidad |
+| `studio-cache/` | Formas de onda y PCM temporal del reconformado | El PCM siempre; las formas de onda, por política de caducidad |
+| `logs/` | Registro estructurado por trabajo, ya redactado | Anillo de 50 trabajos; 1 MiB como máximo cada uno |
 | `azure-settings.bin` | Configuración de Azure no secreta | Manualmente |
+| `retention.json` | Política de caducidad automática | Manualmente |
 | `nle-bridge.json` | Punto de conexión y token del puente | Al cerrar |
 
 **Desinstalar no borra nada de esto**, y es deliberado: `deleteAppDataOnUninstall: false`, para que
 reinstalar no se lleve por delante subtítulos, cola ni modelos descargados.
 
-**Pendiente (P1-11):** no hay caducidad automática de checkpoints, artefactos ni formas de onda. Hoy
-la retención es indefinida y la limpieza es manual. Antes de cobrar por el producto conviene que
-esto sea una opción visible y no un detalle enterrado.
+**Hecho el 10 de agosto de 2026 (P1-11).** Configuración → Disco enseña el uso por categoría —incluida
+la caché de modelos, que se sigue gestionando en su propia pestaña— y permite limpiar por categoría.
+Nada se borra sin un plan previo que dice cuántos elementos y cuántos bytes, y sin confirmación
+explícita. La regla que no se negocia: **un checkpoint o una transcripción de un trabajo que sigue en
+la cola no se ofrece nunca como espacio recuperable**; se marca aparte y sólo entra si el usuario
+activa a propósito la casilla que lo incluye. Cuando un trabajo sin terminar no se puede situar en
+disco, ninguna carpeta de checkpoints se declara sobrante y la pantalla lo dice.
+
+La cola no es la única fuente de verdad de lo que está en uso, y para un trabajo en marcha no sirve:
+la interfaz y el puente NLE arrancan trabajos sin escribir fila, y una fila sin terminar tiene
+prohibido guardar el resultado del que sale su carpeta de artefactos. El proceso principal apunta las
+rutas de cada trabajo vivo mientras dura y **eso no se ofrece ni con la casilla**: borrarlo no pierde
+trabajo pasado, mata el trabajo en curso. Entran también la grabación abierta y las descargas de la
+sesión. El borrado vuelve a preguntar qué está en uso justo antes de tocar el disco, porque entre el
+plan y la confirmación puede haber arrancado un trabajo. Ver D-033.
+
+La caducidad automática existe y **viene apagada**. Encendida, caduca por edad y por categoría, con
+valores de fábrica sólo para lo regenerable —descargas de enlaces y formas de onda—; los checkpoints,
+las transcripciones y las grabaciones vienen en «nunca» y sólo caducan si el usuario les pone una
+edad él mismo. La política automática no puede tocar nada que la cola use, con casilla o sin ella:
+no hay nadie delante para confirmarlo.
+
+La pantalla no enseña ninguna ruta absoluta, sólo categorías y tamaños: `%APPDATA%` lleva el nombre
+del usuario (invariante 8) y el contrato de IPC no tiene campo donde meterla.
+
+El registro por trabajo llegó con techo propio —1 MiB por trabajo y un anillo de 50 trabajos— porque
+un log que crece sin límite es peor que no tenerlo. No depende de la política de caducidad: se poda
+solo. Ver D-031.
 
 **Consentimiento.** Azure exige que el usuario introduzca sus propias credenciales, así que subir
 audio es un acto explícito suyo. Descargar de un enlace también. Ninguna de las dos ocurre por
@@ -164,10 +191,11 @@ omisión ni sin que se vea.
    cada instalación, lo que para un producto de pago es un problema de conversión además de uno de
    confianza.
 2. **Notarización en macOS.** No aplica hasta MAC-2.
-3. **Retención automática** (P1-11).
+3. ~~**Retención automática** (P1-11).~~ Hecho el 10 de agosto de 2026; ver §6.
 4. **Proxy propio para las descargas de enlaces**, si el riesgo residual de §4 llega a importar.
 5. **Resolver `realpath`** antes de comparar contra rutas aprobadas.
 
-Nada de lo anterior bloquea una beta cerrada. Los puntos 1 y 3 sí conviene cerrarlos antes de
-cobrar: el primero por confianza en la instalación, el segundo porque prometer «todo local» y
-acumular material indefinidamente sin decirlo es una contradicción que el cliente descubre solo.
+Nada de lo anterior bloquea una beta cerrada. El punto 1 sí conviene cerrarlo antes de cobrar, por
+confianza en la instalación. El 3 lo era por el mismo motivo —prometer «todo local» y acumular
+material indefinidamente sin decirlo es una contradicción que el cliente descubre solo— y ya no
+queda pendiente.

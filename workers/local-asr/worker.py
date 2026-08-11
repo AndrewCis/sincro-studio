@@ -73,10 +73,20 @@ def emit(payload: dict[str, Any]) -> None:
     PROTOCOL_OUT.flush()
 
 
-def progress(stage: str, fraction: float | None, detail: str = "") -> None:
+def progress(stage: str, fraction: float | None, detail: str = "", code: str = "") -> None:
+    """
+    Una línea de progreso. `code` es opcional y sólo lo llevan los avisos que merecen registro.
+
+    Por qué un código y no confiar en el texto: el registro estructurado por trabajo (P1-12) tiene
+    que poder decir «aquí hubo un reintento por falta de memoria» meses después, y buscar una frase
+    en español dentro de `detail` ata esa capacidad a un texto que existe para leerse. Cambiar una
+    palabra del aviso dejaría el registro mudo sin que ninguna prueba se pusiera en rojo.
+    """
     payload: dict[str, Any] = {"type": "progress", "stage": stage, "fraction": fraction}
     if detail:
         payload["detail"] = detail
+    if code:
+        payload["code"] = code
     emit(payload)
 
 
@@ -449,6 +459,7 @@ def align_with_retries(
                 None,
                 "Sin memoria en el acelerador al alinear; se reintenta sin volver a transcribir "
                 f"({advanced} de {len(chunks)} fragmentos ya alineados).",
+                "alignment_memory_retry",
             )
     # Inalcanzable: la última vuelta devuelve o relanza. Está para que un cambio futuro que rompa
     # esa propiedad falle de forma ruidosa en vez de devolver `None`.
@@ -644,6 +655,7 @@ def transcribe(request: dict[str, Any]) -> dict[str, Any]:
                 None,
                 f"Sin memoria en el acelerador con fragmentos de {longest_seconds} s; "
                 f"se reintenta con {following} s. Lo ya transcrito se conserva.",
+                "gpu_memory_retry",
             )
             continue
         # A partir de aquí la transcripción de este tamaño está completa y guardada. Un OOM del

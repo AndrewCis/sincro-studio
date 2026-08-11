@@ -35,10 +35,16 @@ import type {
   DesktopComputeCapabilities,
   DesktopConformRequest,
   DesktopConformResult,
+  DesktopJobLogDocument,
+  DesktopJobLogSummary,
   DesktopModelProgress,
   DesktopModelsSnapshot,
   DesktopJobProgress,
   DesktopJobResult,
+  DesktopRetentionPolicy,
+  DesktopStage,
+  DesktopStoragePlan,
+  DesktopStorageUsage,
   DesktopStudioCue,
   DesktopStudioOpenRequest,
   DesktopStudioRecomposeRequest,
@@ -48,12 +54,40 @@ import type {
 import { conformStudioSession } from "./conform-job.js";
 import { createDiagnosticReport, validateDiagnosticRequest } from "./diagnostics.js";
 import { finalizeDesktopExport } from "./export-job.js";
+import {
+  JobLog,
+  formatJobLogForExport,
+  isJobLogId,
+  listJobLogs,
+  readJobLog
+} from "./job-log.js";
 import { inspectForDesktop, runLocalDesktopJob } from "./local-job.js";
 import { createPreviewMediaResponse } from "./media-preview.js";
 import { DesktopJobStore } from "./job-store.js";
 import { NleBridge, type NleBridgeJobRequest } from "./nle-bridge.js";
 import { AudioRecordingStore } from "./recording-store.js";
 import { RemoteMediaService } from "./remote-media.js";
+import {
+  activeWorkOf,
+  ActiveWorkRegistry,
+  buildQueueReferences,
+  executeStorageCleanupPlan,
+  isCleanableCategory,
+  jobCheckpointName,
+  mergeActiveWork,
+  normalizeRetentionPolicy,
+  planAutomaticRetention,
+  planStorageCleanup,
+  readRetentionPolicy,
+  scanStorage,
+  storagePlanPayload,
+  storageUsagePayload,
+  writeRetentionPolicy,
+  type ActiveWork,
+  type QueueReferences,
+  type StorageLiveGuard,
+  type StorageScan
+} from "./retention.js";
 import {
   createWaveformDataUrl,
   readStudioSource,
@@ -70,6 +104,15 @@ protocol.registerSchemesAsPrivileged([{
 }]);
 
 const controllers = new Map<string, AbortController>();
+/**
+ * Qué carpetas está usando el trabajo que corre ahora mismo (P1-11).
+ *
+ * La cola de SQLite no sirve para esto y no es un descuido suyo: la interfaz llama a `startLocalJob`
+ * sin escribir ninguna fila, el puente NLE tampoco escribe ninguna, y aunque la hubiera, una fila
+ * que no está `completed` tiene prohibido llevar resultado, que es de donde sale la carpeta de
+ * `artifacts/`. Quien sabe qué está vivo es este proceso, así que es este proceso el que lo apunta.
+ */
+const activeWork = new ActiveWorkRegistry();
 const approvedOutputs = new Set<string>();
 const approvedMedia = new Set<string>();
 const approvedStudioArtifacts = new Map<string, { outputDirectory: string; sourcePath: string }>();
@@ -128,6 +171,14 @@ const jobStore = new DesktopJobStore(join(app.getPath("userData"), "sincro-studi
   artifactRoot: join(app.getPath("userData"), "artifacts"),
   fallbackOutputRoot
 });
+/**
+ * Dónde vive el registro estructurado de cada trabajo (P1-12).
+ *
+ * Junto a la cola y no dentro de `artifacts\<jobId>`: los artefactos de un trabajo se pueden
+ * limpiar, mover o quedarse en la carpeta del usuario, y el registro tiene que seguir estando
+ * justo cuando el trabajo salió mal y no dejó artefactos.
+ */
+const jobLogRoot = join(app.getPath("userData"), "logs");
 let nleBridge: NleBridge | null = null;
 
 function approveJobOutputs(result: DesktopJobResult, sourcePath?: string): void {
@@ -211,6 +262,66 @@ async function modelsSnapshot(): Promise<DesktopModelsSnapshot> {
 }
 
 /**
+ * Mantenimiento de disco (P1-11).
+ *
+ * El recorrido no se cachea: entre dos aperturas de la pantalla el usuario puede haber terminado un
+ * trabajo o vaciado la cola, y enseñar cifras viejas justo antes de un borrado es la peor manera de
+ * equivocarse. El coste se acota en `scanStorage`, que cede el turno mientras mide.
+ */
+const retentionPolicyPath = join(app.getPath("userData"), "retention.json");
+
+async function queueReferences(): Promise<QueueReferences> {
+  // `listQueue` y no `loadQueue`: leer para medir no puede devolver a pendiente el trabajo en curso.
+  return buildQueueReferences(jobStore.listQueue(), async (path) => {
+    const info = await stat(path).catch(() => null);
+    return info ? { sizeBytes: info.size, modifiedMs: info.mtimeMs } : null;
+  });
+}
+
+/**
+ * Lo que hay vivo ahora mismo, mirando donde de verdad se sabe.
+ *
+ * Además del trabajo en curso van la grabación que se está escribiendo y las descargas de enlace de
+ * esta sesión: ninguna de las dos tiene fila en la cola hasta que el usuario decide usarlas, y
+ * borrarlas mientras el micrófono graba o justo antes de encolar el video descargado es
+ * exactamente la misma pérdida.
+ */
+function activeWorkNow(): ActiveWork {
+  return mergeActiveWork(
+    activeWork.snapshot(),
+    activeWorkOf([...recordingStore.activePaths(), ...remoteMedia.activePaths()])
+  );
+}
+
+async function storageLiveGuard(): Promise<StorageLiveGuard> {
+  return { active: activeWorkNow(), queue: await queueReferences() };
+}
+
+async function storageScan(): Promise<{ scan: StorageScan; references: QueueReferences }> {
+  const references = await queueReferences();
+  return { scan: await scanStorage(app.getPath("userData"), references, activeWorkNow()), references };
+}
+
+/**
+ * Barrido automático al arrancar.
+ *
+ * Sólo corre si el usuario encendió la política a propósito, nunca toca lo que la cola usa y se
+ * lanza sin bloquear el arranque: medir el disco no puede retrasar la ventana.
+ */
+async function runAutomaticRetention(): Promise<void> {
+  const policy = await readRetentionPolicy(retentionPolicyPath);
+  if (!policy.enabled) return;
+  const { scan } = await storageScan();
+  const plan = planAutomaticRetention(scan, policy, Date.now());
+  if (plan.items.length === 0) return;
+  const result = await executeStorageCleanupPlan(app.getPath("userData"), plan, {
+    confirmed: true,
+    live: storageLiveGuard
+  });
+  console.log(`[retención] Caducadas ${result.removedItems} entradas (${result.freedBytes} bytes).`);
+}
+
+/**
  * Impide arrancar un trabajo local que no puede terminar.
  *
  * Se comprueba en main y no sólo en la interfaz: un trabajo puede iniciarse desde la cola o desde
@@ -282,19 +393,19 @@ async function finalizeRecordedMedia(partialPath: string): Promise<string> {
   return outputPath;
 }
 
+/**
+ * Carpeta reanudable del trabajo.
+ *
+ * La huella la calcula `retention.ts`, que es también quien decide si un checkpoint sobra. Tenerla
+ * escrita dos veces sería tener dos verdades: la limpieza dejaría de reconocer como referido el
+ * checkpoint de un trabajo vivo en cuanto una de las dos copias cambiara.
+ */
 async function resumableWorkDirectory(request: ReturnType<typeof validateStartLocalJobRequest>): Promise<string> {
   const sourceStat = await stat(request.sourcePath);
-  const sourceIdentity = request.sourceUrl ?? resolve(request.sourcePath).toLocaleLowerCase("en-US");
-  const fingerprint = createHash("sha256").update(JSON.stringify({
-    sourceIdentity,
+  const fingerprint = jobCheckpointName(request, {
     sizeBytes: sourceStat.size,
-    modifiedMs: request.sourceUrl ? null : Math.round(sourceStat.mtimeMs),
-    provider: request.provider,
-    trackOrdinal: request.trackOrdinal,
-    channelIndex: request.channelIndex,
-    locale: request.locale,
-    startSeconds: request.startSeconds ?? 0
-  })).digest("hex");
+    modifiedMs: sourceStat.mtimeMs
+  });
   return join(app.getPath("userData"), "jobs", fingerprint);
 }
 
@@ -307,25 +418,99 @@ async function executeDesktopJob(
   const jobId = randomUUID();
   const controller = new AbortController();
   controllers.set(jobId, controller);
+  // El permiso se abre antes de saber las rutas y a propósito: resolver la carpeta reanudable pide
+  // un `stat` del medio, y en ese hueco el checkpoint que este trabajo va a reanudar ya está en
+  // disco. Un permiso sin rutas declara la duda, y con la duda la retención no ofrece nada.
+  const lease = activeWork.begin(jobId);
   const folder = `${sanitizeBaseName(basename(request.sourcePath))}-${timestamp()}`;
   const fallbackExportDirectory = join(fallbackOutputRoot, folder);
+  const log = new JobLog(jobLogRoot, jobId);
+  const startedAt = performance.now();
+  // Cada cambio de etapa deja una línea; el progreso dentro de una etapa, ninguna. Envolver aquí
+  // el `onProgress` cubre de una vez las dos rutas de trabajo y la exportación, sin que ninguna
+  // tenga que acordarse de registrar sus propias transiciones.
+  let loggedStage: DesktopStage | null = null;
+  const observedProgress = (progress: DesktopJobProgress): void => {
+    if (progress.stage !== loggedStage) {
+      loggedStage = progress.stage;
+      log.record({
+        stage: progress.stage,
+        event: "stage_changed",
+        detail: progress.detail,
+        data: { elapsedMs: Math.round(progress.elapsedMs) }
+      });
+    }
+    onProgress(progress);
+  };
+  log.record({
+    stage: "starting",
+    event: "job_started",
+    // El nombre del archivo sí, la ruta no: es lo que permite reconocer el trabajo en el visor sin
+    // publicar la carpeta del usuario (invariante 8, que además la redacción vuelve a aplicar).
+    detail: basename(request.sourcePath),
+    data: {
+      provider: request.provider,
+      sourceName: basename(request.sourcePath),
+      sourceType: request.sourceUrl ? "url" : "file",
+      locale: request.locale,
+      durationSeconds: request.durationSeconds,
+      trackOrdinal: request.trackOrdinal,
+      channelIndex: request.channelIndex,
+      outputFormat: request.outputFormat,
+      translationTarget: request.translationTarget
+    }
+  });
   try {
     const workDirectory = await resumableWorkDirectory(request);
     const artifactDirectory = join(app.getPath("userData"), "artifacts", jobId);
+    // Las tres que el trabajo necesita para seguir vivo: los checkpoints reanudables —donde Azure
+    // deja además el `azure-checkpoint.json` que identifica un trabajo remoto ya pagado—, los
+    // artefactos de esta ejecución y el medio de origen, que con un enlace o una grabación vive
+    // dentro de las mismas carpetas que esta pantalla ofrece limpiar.
+    lease.use(workDirectory, artifactDirectory, request.sourcePath);
     const artifacts = request.provider === "azure"
-      ? await runAzureDesktopJob(jobId, request, artifactDirectory, workDirectory, await azureRuntime.batchOptions(), onProgress, controller.signal)
-      : await runLocalDesktopJob(jobId, request, artifactDirectory, workDirectory, onProgress, controller.signal);
+      ? await runAzureDesktopJob(jobId, request, artifactDirectory, workDirectory, await azureRuntime.batchOptions(), observedProgress, controller.signal, log)
+      : await runLocalDesktopJob(jobId, request, artifactDirectory, workDirectory, observedProgress, controller.signal, log);
     const result = await finalizeDesktopExport({
       request,
       result: artifacts,
       fallbackExportDirectory,
-      onProgress,
+      onProgress: observedProgress,
       signal: controller.signal
     });
     approveJobOutputs(result, request.sourcePath);
+    log.record({
+      stage: "complete",
+      event: "job_finished",
+      data: {
+        elapsedMs: Math.round(performance.now() - startedAt),
+        cueCount: result.cueCount,
+        wordCount: result.wordCount,
+        warningCount: result.warningCount,
+        peakVramMiB: result.peakVramMiB,
+        estimatedCostUsd: result.estimatedCostUsd
+      }
+    });
     return result;
+  } catch (error: unknown) {
+    // La cancelación no es un fallo y se distingue: en un reporte de soporte, «el usuario paró» y
+    // «se murió solo» llevan a sitios distintos y confundirlos cuesta la primera hora.
+    log.record({
+      stage: "failed",
+      event: controller.signal.aborted ? "job_canceled" : "job_failed",
+      detail: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+      data: {
+        elapsedMs: Math.round(performance.now() - startedAt),
+        ...(error instanceof Error && error.cause instanceof Error ? { cause: error.cause.message } : {})
+      }
+    });
+    throw error;
   } finally {
+    // Termine bien, falle o lo cancelen: el permiso se suelta en el mismo sitio que el controlador.
+    // Uno que no se suelta deja esas carpetas marcadas como «en uso» hasta que se cierre la
+    // aplicación, y el usuario no tendría manera de limpiarlas.
     controllers.delete(jobId);
+    lease.release();
   }
 }
 
@@ -828,6 +1013,36 @@ function registerIpc(): void {
     return modelsSnapshot();
   });
 
+  ipcMain.handle("storage:usage", async (): Promise<DesktopStorageUsage> => {
+    const { scan, references } = await storageScan();
+    return storageUsagePayload(scan, references, Date.now());
+  });
+
+  ipcMain.handle("storage:plan", async (_event, category: unknown, includeReferenced: unknown): Promise<DesktopStoragePlan> => {
+    if (!isCleanableCategory(category)) throw new Error("Esa categoría no se puede limpiar desde aquí.");
+    const { scan } = await storageScan();
+    return storagePlanPayload(category, planStorageCleanup(scan, category, {
+      includeReferenced: includeReferenced === true
+    }));
+  });
+
+  ipcMain.handle("storage:apply", async (_event, category: unknown, includeReferenced: unknown): Promise<DesktopStorageUsage> => {
+    if (!isCleanableCategory(category)) throw new Error("Esa categoría no se puede limpiar desde aquí.");
+    // El plan se recalcula contra la cola de ahora mismo, no contra la de cuando se enseñó: entre
+    // una cosa y la otra el usuario pudo encolar un trabajo que use justo lo que iba a borrarse.
+    const before = await storageScan();
+    const plan = planStorageCleanup(before.scan, category, { includeReferenced: includeReferenced === true });
+    await executeStorageCleanupPlan(app.getPath("userData"), plan, { confirmed: true, live: storageLiveGuard });
+    const after = await storageScan();
+    return storageUsagePayload(after.scan, after.references, Date.now());
+  });
+
+  ipcMain.handle("storage:policy:get", async (): Promise<DesktopRetentionPolicy> =>
+    readRetentionPolicy(retentionPolicyPath));
+
+  ipcMain.handle("storage:policy:save", async (_event, value: unknown): Promise<DesktopRetentionPolicy> =>
+    writeRetentionPolicy(retentionPolicyPath, normalizeRetentionPolicy(value)));
+
   ipcMain.handle("compute:capabilities", async (): Promise<DesktopComputeCapabilities> => {
     const capabilities = await detectComputeCapabilities();
     return {
@@ -858,6 +1073,31 @@ function registerIpc(): void {
       capabilities === null ? null : { ...capabilities, memory: { ...capabilities.memory } }
     );
     await writeFile(selection.filePath, `${JSON.stringify(report, null, 2)}\n`, { encoding: "utf8", flag: "w" });
+    approvedOutputs.add(resolve(selection.filePath));
+    return { path: selection.filePath };
+  });
+  ipcMain.handle("job-log:list", (): DesktopJobLogSummary[] => listJobLogs(jobLogRoot));
+  ipcMain.handle("job-log:read", (_event, value: unknown): DesktopJobLogDocument => {
+    // El identificador viene del renderer: sin esta comprobación, `..\\..\\` convertiría el visor
+    // del registro en un lector de archivos arbitrarios del equipo.
+    if (!isJobLogId(value)) throw new TypeError("El identificador del registro no es válido.");
+    return readJobLog(jobLogRoot, value);
+  });
+  ipcMain.handle("job-log:export", async (event, value: unknown) => {
+    if (!isJobLogId(value)) throw new TypeError("El identificador del registro no es válido.");
+    const document = readJobLog(jobLogRoot, value);
+    if (document.entryCount === 0) throw new Error("Ese trabajo no tiene registro guardado.");
+    const target = BrowserWindow.fromWebContents(event.sender);
+    const options: Electron.SaveDialogOptions = {
+      title: "Exportar registro del trabajo",
+      defaultPath: join(app.getPath("documents"), `Sincro Studio registro ${timestamp()}.jsonl`),
+      filters: [{ name: "Registro JSONL", extensions: ["jsonl"] }]
+    };
+    const selection = target
+      ? await dialog.showSaveDialog(target, options)
+      : await dialog.showSaveDialog(options);
+    if (selection.canceled || !selection.filePath) return null;
+    await writeFile(selection.filePath, formatJobLogForExport(document), { encoding: "utf8", flag: "w" });
     approvedOutputs.add(resolve(selection.filePath));
     return { path: selection.filePath };
   });
@@ -1022,6 +1262,10 @@ void app.whenReady().then(async () => {
     console.error("[nle] No se pudo iniciar el puente local:", error);
   });
   createWindow();
+  // Después de la ventana y sin esperarlo: la política es opcional y no puede retrasar el arranque.
+  void runAutomaticRetention().catch((error: unknown) => {
+    console.error("[retención] No se pudo aplicar la política automática:", error);
+  });
   app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 

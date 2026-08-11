@@ -21,7 +21,7 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Repositorio Git inicializado | ✅ | Línea base `baseline-0.0.1` creada el 1 de agosto de 2026 con la suite en verde. |
 | Lockfile y versiones Node | ✅ | pnpm lock, Node >=22, pnpm 10.12.4. |
 | TypeScript estricto | ✅ | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`. |
-| Pruebas TypeScript | ✅ | 266 tests el 9 de agosto de 2026 (1 saltada donde el sistema de archivos ignora `chmod`). |
+| Pruebas TypeScript | ✅ | 316 tests el 10 de agosto de 2026 (1 saltada donde el sistema de archivos ignora `chmod`). |
 | Pruebas Python | ✅ | 73 tests el 9 de agosto de 2026. |
 | Build Electron/React de desarrollo | ✅ | `pnpm build` y `pnpm desktop:start`. |
 | CI en GitHub/otro proveedor | ⬜ | No hay workflow. |
@@ -465,21 +465,36 @@ Con cuenta autorizada: comprobar precio/locale, más de una hora, reinicio, limp
 
 Protocolo repetible en Resolve y Premiere: pistas diálogo/música/SFX, estados previos, playhead normal/drop-frame, error del bridge, import al bin/Media Pool y ownership de ventana. Instalar UXP Developer Tool sólo con autorización.
 
-#### P1-11 — Caché, retención y mantenimiento
+#### P1-11 — Caché, retención y mantenimiento — ✅ completado el 10 de agosto de 2026
 
-Pantalla de uso de disco por modelos/jobs/links/waveforms/grabaciones; limpiar por categoría; conservar cola/resultados; política automática configurable. Aceptación: nunca elimina un artefacto referido por un trabajo sin confirmación.
+**Por qué existía la deuda.** El producto se vende como «todo local» y acumulaba checkpoints, artefactos, grabaciones y formas de onda **indefinidamente**, sin decirlo ni ofrecer forma de limpiarlo. La auditoría de seguridad lo dejó anotado como lo que hay que cerrar antes de cobrar: es una contradicción que el cliente descubre solo, con el disco lleno.
 
-#### P1-12 — Migraciones y logs — 🧪 migraciones hechas, logs pendientes
+**Lo que hay:** Configuración → Disco con uso por categoría, limpieza con plan previo —cuántos elementos y cuántos bytes— y confirmación explícita, más una política de caducidad automática **apagada de fábrica**. La caché de modelos no se reimplementa: se suma al total y su botón lleva a su propia pestaña.
 
-**Hecho el 9 de agosto de 2026: el corredor de migraciones.** La cola vivía en SQLite sin ningún framework de migraciones, así que el primer cambio de esquema en una actualización se llevaba por delante la cola y los resultados del usuario. Con gente real usando el producto, eso no se deshace ni se disculpa.
+**El criterio innegociable, y cómo se hace cumplir:** un checkpoint o una transcripción de un trabajo que sigue en la cola no se ofrece nunca como espacio recuperable. Se marca aparte y sólo entra si el usuario activa a propósito la casilla que lo incluye.
 
-Ahora hay versión de esquema (`PRAGMA user_version`), migraciones aplicadas en orden y una copia de seguridad previa. Una base existente sin versión se reconoce como v1 y no se recrea; una base **más nueva** que el código se rechaza con un mensaje claro en vez de degradarla.
+**La verificación adversarial lo devolvió INCORRECTO con dos bloqueantes**, los dos demostrados ejecutando sondas y los dos pérdida de datos. El fallo de fondo era uno solo visto desde dos sitios: **la cola de SQLite no es la fuente de verdad de lo que está en uso.**
 
-**Los dos hallazgos de la verificación adversarial eran exactamente el fallo que el módulo existe para evitar:** `BEGIN IMMEDIATE` quedaba fuera del `try/catch`, y la copia se escribía **antes** de intentar el bloqueo de escritura. Un fallo dejaba entonces una copia huérfana y al usuario sin saber si su cola había migrado. El orden correcto es bloqueo → copia → migración, con limpieza de la copia si no se llega a migrar. Comprobado por mutación: revertir cualquiera de los dos arreglos pone en rojo la prueba que lo protege.
+- `runJob` y el puente NLE llaman a `startLocalJob` directamente, **sin escribir fila**. Para esos trabajos la cola está vacía, así que ni siquiera se disparaba la regla «la duda protege», y el `jobs/<huella>` con horas de checkpoints se declaraba sobrante. Con Azure se perdía además el checkpoint que identifica un trabajo remoto ya pagado.
+- `job-store.ts` prohíbe que una fila no completada lleve resultado, así que los artefactos de un trabajo **en curso** no podían marcarse como referidos jamás. Limpiar durante una transcripción la mataba con `ENOENT`.
 
-Los mensajes de error no incorporan la ruta completa, que lleva el nombre del usuario (invariante 8).
+Ahora el proceso principal apunta en memoria las rutas de cada trabajo vivo, con un permiso que se abre junto al `AbortController` y se suelta en el **mismo** `finally`, de modo que termine, falle o lo cancelen se suelta igual. Un permiso abierto sin rutas todavía declaradas protege todo. Entran también la grabación abierta y las descargas de la sesión, que tampoco tienen fila hasta que se encolan. Lo marcado en uso **no se ofrece ni con la casilla**: borrarlo no pierde trabajo pasado, mata el trabajo en marcha.
 
-**Falta:** el log estructurado por trabajo con redacción y su visor/exportación, que es la otra mitad de este item.
+El autor encontró además por su cuenta que **la segunda comprobación del ejecutor era tautológica**: revalidaba una bandera congelada al medir el disco, así que jamás podía detectar un cambio del mundo. Ahora relee de verdad justo antes de tocar el primer archivo.
+
+Ver D-032 y D-033.
+
+#### P1-12 — Migraciones y logs — ✅ completado el 10 de agosto de 2026
+
+**Las migraciones, el 9 de agosto.** Versión de esquema, migraciones en orden y copia previa; el orden es bloqueo → copia → migración, y si no se llega a migrar la copia se descarta en vez de quedar huérfana. Los dos hallazgos de su verificación eran exactamente el fallo que el módulo existe para evitar.
+
+**El registro por trabajo, el 10 de agosto.** Cuando un trabajo de una hora fallaba no quedaba rastro de qué pasó: el informe de diagnóstico retrata el estado actual, no la historia. Ahora cada trabajo escribe líneas JSON con sus etapas, checkpoints, reintentos de la política de memoria y el fallo final, con visor y exportación. Nace con techo propio —1 MiB por trabajo, anillo de 50— porque un log que crece sin límite es peor que no tenerlo.
+
+**Y destapó un fallo que venía de P0-07 y afectaba también al informe de diagnóstico:** `WINDOWS_USER_PATTERN` cortaba en el primer espacio, de modo que un perfil con nombre y apellido dejaba escapar el apellido, y no reconocía ni las barras normales, ni las rutas UNC, ni la forma POSIX que llegará con macOS. Las pruebas de P0-07 pasaban porque sólo cubrían el caso fácil. Corregido en el código compartido, así que mejora las dos salidas.
+
+La verificación encontró además que la prueba de rotación no medía lo que decía: reventar la rotación dejaba las 14 pruebas en verde.
+
+Ver D-031.
 
 #### P1-13 — Reconformado a nueva versión del corte — 🧪 completo, falta validación con material del usuario
 

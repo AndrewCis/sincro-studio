@@ -278,6 +278,41 @@ export interface DesktopDiagnosticResult {
   path: string;
 }
 
+/**
+ * Una línea del registro estructurado de un trabajo (P1-12).
+ *
+ * Llega al renderer ya redactada porque se escribió redactada: el visor no puede enseñar nada que
+ * no esté también en el archivo del disco, y así no hay dos versiones del mismo registro.
+ */
+export interface DesktopJobLogEntry {
+  seq: number;
+  ts: string;
+  stage: string;
+  event: string;
+  detail?: string;
+  data?: Record<string, unknown>;
+}
+
+export interface DesktopJobLogSummary {
+  jobId: string;
+  startedAt: string;
+  updatedAt: string;
+  /** Nombre del medio sin su ruta. Sirve para reconocer el trabajo en la lista. */
+  sourceName: string;
+  provider: string;
+  outcome: "running" | "completed" | "failed" | "canceled";
+  entryCount: number;
+  sizeBytes: number;
+}
+
+export interface DesktopJobLogDocument extends DesktopJobLogSummary {
+  entries: DesktopJobLogEntry[];
+  /** Líneas que no se pudieron interpretar, típicamente una última escrita a medias. */
+  unreadableLines: number;
+  /** `true` cuando el registro alcanzó su tope y perdió la historia más antigua. */
+  rotated: boolean;
+}
+
 export interface RemoteMediaProgress {
   stage: "validating" | "downloading" | "inspecting";
   fraction: number | null;
@@ -379,6 +414,58 @@ export interface DesktopCleanupPlan {
   detail: string;
 }
 
+export type DesktopStorageCategory =
+  | "jobs"
+  | "artifacts"
+  | "recordings"
+  | "link-cache"
+  | "studio-cache"
+  | "queue";
+
+/**
+ * Uso de una categoría de disco.
+ *
+ * Sin una sola ruta: las de `%APPDATA%` llevan el nombre del usuario y no pueden cruzar al renderer
+ * (invariante 8). La interfaz enseña la categoría y los tamaños, que es lo que hace falta para
+ * decidir, y traduce el nombre a los nueve idiomas por su cuenta.
+ */
+export interface DesktopStorageCategoryUsage {
+  category: DesktopStorageCategory;
+  bytes: number;
+  entries: number;
+  /** Entradas que un trabajo de la cola necesita; nunca entran en una limpieza sin pedirlo. */
+  referencedEntries: number;
+  referencedBytes: number;
+  oldestModifiedMs: number | null;
+  /** Cierto cuando el recorrido se detuvo en su tope: los bytes son un mínimo. */
+  partial: boolean;
+  cleanable: boolean;
+}
+
+export interface DesktopStorageUsage {
+  categories: DesktopStorageCategoryUsage[];
+  totalBytes: number;
+  /** Trabajos sin terminar cuya carpeta reanudable no se pudo situar; se dice, no se calla. */
+  unresolvedQueueJobs: number;
+  measuredAtMs: number;
+}
+
+/** Lo que se eliminaría en una categoría, antes de confirmar. */
+export interface DesktopStoragePlan {
+  category: DesktopStorageCategory;
+  items: number;
+  freedBytes: number;
+  keptReferencedItems: number;
+  keptReferencedBytes: number;
+  includesReferenced: boolean;
+}
+
+export interface DesktopRetentionPolicy {
+  enabled: boolean;
+  /** Días de vida por categoría; cero significa que no caduca nunca. */
+  days: Record<Exclude<DesktopStorageCategory, "queue">, number>;
+}
+
 export interface SincroDesktopApi {
   getComputeCapabilities(): Promise<DesktopComputeCapabilities>;
   getModels(): Promise<DesktopModelsSnapshot>;
@@ -387,6 +474,11 @@ export interface SincroDesktopApi {
   planModelCleanup(id: string, action: "repair" | "remove"): Promise<DesktopCleanupPlan>;
   applyModelCleanup(id: string, action: "repair" | "remove"): Promise<DesktopModelsSnapshot>;
   onModelProgress(listener: (progress: DesktopModelProgress) => void): () => void;
+  getStorageUsage(): Promise<DesktopStorageUsage>;
+  planStorageCleanup(category: DesktopStorageCategory, includeReferenced: boolean): Promise<DesktopStoragePlan>;
+  applyStorageCleanup(category: DesktopStorageCategory, includeReferenced: boolean): Promise<DesktopStorageUsage>;
+  getRetentionPolicy(): Promise<DesktopRetentionPolicy>;
+  saveRetentionPolicy(policy: DesktopRetentionPolicy): Promise<DesktopRetentionPolicy>;
   pickMedia(): Promise<string | null>;
   pickMediaFiles(): Promise<string[]>;
   getPathForFile(file: File): string;
@@ -404,6 +496,9 @@ export interface SincroDesktopApi {
   conformStudio(request: DesktopConformRequest): Promise<DesktopConformResult>;
   onConformProgress(listener: (progress: DesktopConformProgress) => void): () => void;
   exportDiagnostics(request: DesktopDiagnosticRequest): Promise<DesktopDiagnosticResult | null>;
+  listJobLogs(): Promise<DesktopJobLogSummary[]>;
+  readJobLog(jobId: string): Promise<DesktopJobLogDocument>;
+  exportJobLog(jobId: string): Promise<DesktopDiagnosticResult | null>;
   setWindowFullscreen(enabled: boolean): Promise<boolean>;
   startLocalJob(request: StartLocalJobRequest): Promise<DesktopJobResult>;
   getAzureSettings(): Promise<AzureSettingsPublic>;

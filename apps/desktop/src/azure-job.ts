@@ -13,6 +13,7 @@ import { AzureBatchProvider, type AzureBatchOptions } from "../../../packages/pr
 import { transcriptToPlainText } from "../../../packages/provider-contracts/src/index.js";
 import { composeSubtitles } from "../../../packages/subtitle-core/src/index.js";
 import type { DesktopJobProgress, DesktopJobResult, DesktopStage, StartLocalJobRequest } from "./contracts.js";
+import { NULL_JOB_LOG, type JobLogSink } from "./job-log.js";
 import { subtitleConfigForJob } from "./subtitle-config.js";
 import { runDesktopTranslation } from "./translation-job.js";
 
@@ -23,7 +24,8 @@ export async function runAzureDesktopJob(
   workDirectory: string,
   options: AzureBatchOptions,
   onProgress: (progress: DesktopJobProgress) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  log: JobLogSink = NULL_JOB_LOG
 ): Promise<DesktopJobResult> {
   const started = performance.now();
   const report = (stage: DesktopStage, fraction: number, detail: string) => onProgress({
@@ -50,18 +52,37 @@ export async function runAzureDesktopJob(
   const provider = new AzureBatchProvider(options);
   const completed: CompletedTranscriptionBlock[] = [];
   const preparedBlocks: unknown[] = [];
+  log.record({
+    stage: "preparing",
+    event: "blocks_planned",
+    detail: `${blocks.length} bloque(s) de hasta ${Math.round(blocks[0]!.durationMs / 1_000)} s`,
+    data: { blockCount: blocks.length, durationMs, provider: "azure", locale: request.locale }
+  });
   for (const block of blocks) {
     const blockNumber = block.index + 1;
     const blockLabel = `Bloque ${blockNumber}/${blocks.length}`;
+    const blockStarted = performance.now();
     const blockDirectory = join(workDirectory, "azure", `block-${String(block.index).padStart(4, "0")}`);
     const checkpointPath = join(blockDirectory, "block.complete.json");
     const cached = await readCompletedBlock(checkpointPath, block, "azure", request.locale);
     if (cached) {
       completed.push({ block, result: cached });
       report("transcribing", 0.06 + 0.84 * blockNumber / blocks.length, `${blockLabel} recuperado; no se vuelve a cobrar`);
+      // En Azure un bloque recuperado además significa dinero que no se volvió a gastar.
+      log.record({
+        stage: "transcribing",
+        event: "block_restored",
+        detail: `${blockLabel} recuperado de su checkpoint; no se vuelve a cobrar`,
+        data: { blockIndex: block.index, startMs: block.startMs, words: cached.words.length }
+      });
       continue;
     }
 
+    log.record({
+      stage: "preparing",
+      event: "block_started",
+      data: { blockIndex: block.index, startMs: block.startMs, durationMs: block.durationMs }
+    });
     report("preparing", 0.06 + 0.84 * (block.index + 0.02) / blocks.length, `${blockLabel} · extrayendo audio`);
     const prepared = await prepareAudioClip({
       inputPath: inspection.path,
@@ -75,24 +96,53 @@ export async function runAzureDesktopJob(
     report("preparing", 0.06 + 0.84 * (block.index + 0.12) / blocks.length, `${blockLabel} · PCM mono a 16 kHz verificado`);
 
     await mkdir(join(blockDirectory, "provider"), { recursive: true });
-    const blockResult = await provider.transcribe({
-      audioPath: prepared.path,
-      durationMs: prepared.verification.durationMs,
-      locale: request.locale,
-      artifactDirectory: join(blockDirectory, "provider"),
-      ...(signal ? { signal } : {}),
-      onProgress: (event) => {
-        const withinBlock = event.stage === "upload" ? 0.25 : event.stage === "complete" ? 1 : 0.45;
-        const stage: DesktopStage = event.stage === "upload" ? "preparing" : "transcribing";
-        report(
-          stage,
-          0.06 + 0.84 * (block.index + withinBlock) / blocks.length,
-          `${blockLabel} · ${event.detail ? `Azure: ${event.detail}` : event.stage === "upload" ? "audio temporal enviado a Azure" : "Azure está procesando la transcripción"}`
-        );
+    let blockResult;
+    try {
+      blockResult = await provider.transcribe({
+        audioPath: prepared.path,
+        durationMs: prepared.verification.durationMs,
+        locale: request.locale,
+        artifactDirectory: join(blockDirectory, "provider"),
+        ...(signal ? { signal } : {}),
+        onProgress: (event) => {
+          const withinBlock = event.stage === "upload" ? 0.25 : event.stage === "complete" ? 1 : 0.45;
+          const stage: DesktopStage = event.stage === "upload" ? "preparing" : "transcribing";
+          report(
+            stage,
+            0.06 + 0.84 * (block.index + withinBlock) / blocks.length,
+            `${blockLabel} · ${event.detail ? `Azure: ${event.detail}` : event.stage === "upload" ? "audio temporal enviado a Azure" : "Azure está procesando la transcripción"}`
+          );
+        }
+      });
+    } catch (error: unknown) {
+      // El mensaje de Azure puede traer la URL del contenedor con su SAS dentro. Se registra
+      // igualmente porque sin él no hay diagnóstico posible, y es la redacción del escritor —no
+      // quien llama— la que garantiza que la firma no llegue al archivo (invariante 8).
+      log.record({
+        stage: "transcribing",
+        event: "block_failed",
+        detail: `${blockLabel} · ${error instanceof Error ? error.message : String(error)}`,
+        data: { blockIndex: block.index }
+      });
+      throw error;
+    }
+    await writeCompletedBlock(checkpointPath, block, blockResult);
+    log.record({
+      stage: "transcribing",
+      event: "checkpoint_written",
+      detail: `${blockLabel} guardado; un reintento ya no lo vuelve a cobrar`,
+      data: { blockIndex: block.index, words: blockResult.words.length }
+    });
+    completed.push({ block, result: blockResult });
+    log.record({
+      stage: "transcribing",
+      event: "block_completed",
+      data: {
+        blockIndex: block.index,
+        elapsedMs: Math.round(performance.now() - blockStarted),
+        estimatedCostUsd: blockResult.metrics.estimatedCostUsd
       }
     });
-    await writeCompletedBlock(checkpointPath, block, blockResult);
-    completed.push({ block, result: blockResult });
   }
 
   report("composing", 0.92, "Consolidando bloques y componiendo subtítulos con tiempos de Azure");

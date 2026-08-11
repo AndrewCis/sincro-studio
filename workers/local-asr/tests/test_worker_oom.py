@@ -326,6 +326,40 @@ class OomPolicyTests(unittest.TestCase):
         self.assertEqual(len(engine.transcription_loads), 1)
         self.assertEqual(result["metadata"]["chunkTargetSeconds"], 90)
 
+    def codes(self) -> list[str]:
+        return [
+            item["code"]
+            for item in self.emitted()
+            if item["type"] == "progress" and item.get("code")
+        ]
+
+    def test_reducing_the_chunk_is_announced_with_a_stable_code(self) -> None:
+        # El aviso al usuario es texto en espanol que existe para leerse; el registro estructurado
+        # por trabajo (P1-12) necesita reconocer el reintento meses despues, y buscar una frase
+        # dentro de ese texto ata esa capacidad a una redaccion que cualquiera puede mejorar.
+        # Con codigo, cambiar el aviso no deja el registro mudo.
+        def oom(stage: str, index: int, seconds: float) -> BaseException | None:
+            return cuda_out_of_memory() if stage == "transcription" and seconds > 90 else None
+
+        self.run_worker(FakeEngine(oom))
+
+        self.assertEqual(self.codes(), ["gpu_memory_retry"])
+        # Y solo el aviso lo lleva: si lo llevara cada linea de progreso, el registro se llenaria
+        # de codigos y enterraria justo el evento que se viene a buscar.
+        self.assertLess(len(self.codes()), len(self.details()))
+
+    def test_the_alignment_retry_is_announced_with_its_own_code(self) -> None:
+        # Codigo propio y no el mismo: reducir el fragmento y reintentar la alineacion son dos
+        # decisiones distintas de la politica, y en un registro tienen que poder distinguirse.
+        engine = FakeEngine(
+            lambda stage, index, seconds: cuda_out_of_memory()
+            if stage == "alignment" and index >= len(engine.alignment_loads)
+            else None
+        )
+        self.run_worker(engine)
+
+        self.assertEqual(self.codes(), ["alignment_memory_retry", "alignment_memory_retry"])
+
     def test_host_memory_while_aligning_is_still_terminal(self) -> None:
         # Quedarse sin RAM del equipo no se arregla reintentando el alineador tal cual, asi que el
         # consejo tiene que seguir siendo el del host y no el de la GPU.

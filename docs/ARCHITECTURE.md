@@ -44,6 +44,7 @@ apps/
     export-job.ts                  plan y finalización no destructiva
     job-store.ts                   cola SQLite
     job-store-migrations.ts        registro de migraciones, copia previa y versionado
+    retention.ts                   uso de disco por categoría, planes de limpieza y caducidad
     azure-*.ts                     configuración, sesión y runtime Azure
     remote-media.ts                URL segura + yt-dlp
     recording-store.ts             grabación por fragmentos
@@ -57,6 +58,7 @@ apps/
     *-i18n.ts                      textos por subsistema
     studio-timeline.ts             matemática pura de scrub/zoom/edición
     studio-warnings.ts             explicaciones de QA
+    storage.ts                     orden, etiquetas y marcadores de la pantalla de disco
     styles.css                     temas y layout
 
 packages/
@@ -425,9 +427,48 @@ Contrato:
 
 Cuatro tipos de error y nada más: `JobStoreLockError`, `JobStoreBackupError`, `JobStoreMigrationError` y `JobStoreVersionError`. Quien invoque el corredor los captura todos; ningún error crudo de SQLite escapa. Los `TypeError` del registro de migraciones quedan fuera a propósito: son errores de programación, no situaciones del usuario, y deben reventar ruidosamente.
 
-Los mensajes de estos errores nombran la copia con la ruta **ya redactada** (`C:\[USUARIO]\AppData\…`), porque son exactamente el texto que acaba en la interfaz y en el registro (invariante 8); al usuario le sigue sirviendo para encontrar el archivo. La ruta real vive en la propiedad `backupPath`, que es para actuar sobre el archivo desde el proceso principal, no para enseñarla. La causa la trae SQLite y sí lleva la ruta entera: cualquier cosa que registre el fallo pasa por `describeJobStoreFailure`, que aplica `redactDiagnosticString` al conjunto.
+Los mensajes de estos errores nombran la copia con la ruta **ya redactada** (`C:\Users\[USUARIO]\AppData\…`), porque son exactamente el texto que acaba en la interfaz y en el registro (invariante 8); al usuario le sigue sirviendo para encontrar el archivo. La ruta real vive en la propiedad `backupPath`, que es para actuar sobre el archivo desde el proceso principal, no para enseñarla. La causa la trae SQLite y sí lleva la ruta entera: cualquier cosa que registre el fallo pasa por `describeJobStoreFailure`, que aplica `redactDiagnosticString` al conjunto.
 
-`DesktopJobStore.migration` expone qué hizo la apertura —versión de origen y destino, migraciones aplicadas, copia y si hubo adopción— para el log estructurado por trabajo que aún falta en P1-12. Su `backupPath` también es la ruta real: redactarla antes de registrarla es obligación de quien la consuma.
+`DesktopJobStore.migration` expone qué hizo la apertura —versión de origen y destino, migraciones aplicadas, copia y si hubo adopción—. Su `backupPath` también es la ruta real: redactarla antes de registrarla es obligación de quien la consuma.
+
+### 10.2 Registro estructurado por trabajo
+
+`apps/desktop/src/job-log.ts`. Un archivo de líneas JSON por trabajo en `%APPDATA%\Sincro Studio\logs\<jobId>\job.jsonl`, con el segmento anterior en `job.1.jsonl`. Existe porque el informe de diagnóstico retrata el estado del equipo *ahora* y no la historia del trabajo: sin ella, cada fallo reportado empieza por «prueba otra vez y cuéntame», que es pedirle al usuario que vuelva a gastar una hora de GPU para reproducir algo que ya ocurrió.
+
+Contrato:
+
+- **Una línea JSON completa por evento.** Campos `seq`, `ts` (ISO en UTC), `stage`, `event` y, opcionales, `detail` y `data`. `JSON.stringify` escapa los saltos de línea dentro de las cadenas, así que ninguna entrada puede partirse en dos por su contenido.
+- **`seq` es consecutivo, también en la costura entre segmentos.** El correlativo se asigna al escribir y no al preparar la entrada: cuando una entrada llena el segmento, la marca `log_rotated` se lleva el número anterior y la entrada que la provocó el siguiente, así que leer historia y vivo seguidos da una serie sin huecos ni cruces. Un salto en `seq` significa lo que dice: líneas perdidas.
+- **Se redacta al escribir, no al leer.** Todo pasa por `redactEntry`, que aplica `redactDiagnosticString` y `redactDiagnosticData` de `diagnostics.ts` (invariante 8). El archivo del disco es lo que alguien puede abrir con el Bloc de notas o adjuntar sin pasar por la aplicación, así que la redacción tiene que haber ocurrido antes de escribirlo. **La redacción actúa sobre el valor, nunca sobre el JSON ya serializado**: dentro de una cadena JSON las barras invertidas van dobladas y `C:\Users\…` queda escrito `C:\\Users\\…`. El patrón de rutas tolera hoy esa forma doblada, pero como red de seguridad y no como vía principal: redactar el texto ya serializado seguiría siendo apostar a que ninguna otra regla dependa del escapado.
+- **`readJobLog` y `formatJobLogForExport` vuelven a redactar.** Son las dos puertas por las que el registro sale hacia el renderer y hacia un correo; quien mira una puerta no debería tener que auditar todas las rutas de escritura para saber qué la cruza.
+- **Tope por rotación, no por truncado.** `JOB_LOG_SEGMENT_MAX_BYTES` = 512 KiB por segmento y dos segmentos, o sea 1 MiB por trabajo. Al llegar al tope el segmento vivo pasa a ser historia y empieza uno nuevo con un evento `log_rotated`. Dejar de escribir al llenarse tiraría el final, que es donde está el fallo. Una línea suelta se recorta a `JOB_LOG_MAX_LINE_BYTES` (8 KiB) con marca visible, porque una línea mayor que el segmento haría que rotar no liberase nada.
+- **Anillo de `JOB_LOG_MAX_JOBS` trabajos** (50), podado al abrir un registro nuevo. Sin tope la carpeta crece para siempre; con un tope pequeño, el usuario abre el visor a reportar un fallo de ayer y ya no está. Podar sólo necesita ordenar por antigüedad, así que lee la primera línea del segmento más antiguo y no el registro entero: corre en el arranque de cada trabajo, y leer cincuenta registros completos ahí sería medio segundo de proceso principal bloqueado en el peor caso. El visor sí los lee enteros, porque su resumen necesita el desenlace, pero eso ocurre cuando alguien lo abre a propósito.
+- **Nunca puede tumbar el trabajo.** Todas las escrituras van en `try/catch` y tras cinco fallos seguidos el registro se apaga solo en vez de gastar tiempo del trabajo contra un disco lleno. El registro es observación (invariantes 9 y 10: no toca el acelerador ni los checkpoints).
+- **Escritura síncrona.** Un registro que existe para sobrevivir a una muerte del proceso no puede tener eventos esperando en una cola en memoria cuando llega esa muerte. Un lector tolerante cubre el único daño posible, la última línea escrita a medias: `parseJobLogLines` interpreta cada línea por separado, cuenta las ilegibles y sigue.
+- **El identificador se valida antes de componer una ruta** (`isJobLogId`). Llega del renderer, y sin eso `..\..\` convertiría el visor en un lector de archivos arbitrarios.
+
+Quién emite qué: `main.ts` abre el registro y anota `job_started`, `stage_changed` (sólo transiciones, nunca el progreso dentro de una etapa), `job_finished`, `job_failed` y `job_canceled`; `local-job.ts` y `azure-job.ts` anotan `blocks_planned`, `block_started`, `block_restored`, `checkpoint_written`, `block_completed` y `block_failed`; sólo la ruta local añade `memory_retry` y `memory_policy_failed` con el `code` y las `metrics` de la política de memoria (P1-02).
+
+Para que un reintento se pueda reconocer sin analizar texto en español, `ProviderProgress` lleva un `code` opcional y el worker local lo emite en sus dos avisos de reintento: `gpu_memory_retry` y `alignment_memory_retry`. Buscar una frase dentro de `detail` ataría el registro a un texto que existe para leerse, y cambiar una palabra del aviso lo dejaría mudo sin que nada fallara.
+
+Canales IPC: `job-log:list`, `job-log:read` y `job-log:export`. El visor vive en Configuración → General y enseña el nombre del evento **sin traducir**: es el vocabulario del archivo, y quien busque `checkpoint_written` en un registro exportado tiene que encontrar lo que vio en pantalla.
+
+### 10.2 Uso de disco, limpieza y retención
+
+`apps/desktop/src/retention.ts` mide lo acumulado bajo `%APPDATA%\Sincro Studio` y prepara la limpieza; `main.ts` sólo expone los cuatro canales (`storage:usage`, `storage:plan`, `storage:apply`, `storage:policy:*`) y ejecuta.
+
+Seis categorías: `jobs`, `artifacts`, `recordings`, `link-cache`, `studio-cache` y `queue`. La última se mide para que la suma cuadre pero **no se limpia desde aquí**: la cola se vacía desde la cola, que es donde el usuario ve qué está descartando. La caché de modelos de Hugging Face no entra: tiene su propio gestor en `model-core` y la interfaz sólo suma sus bytes y remite a la pestaña Modelos.
+
+Contrato:
+
+- **Plan y confirmación, nunca borrado directo.** `planStorageCleanup` es pura y dice qué se eliminaría y cuánto libera; `executeStorageCleanupPlan` exige `confirmed` y vuelve a comprobar el plan entero antes de tocar el primer archivo. Es el mismo patrón que `model-core/cleanup.ts` (D-014).
+- **Lo que la cola usa no es basura.** `buildQueueReferences` traduce las filas de SQLite a entradas de disco: la carpeta de `artifacts/` sale del `result`, el medio de una grabación o una descarga sale de la `inspection`, y la carpeta de `jobs/` se recalcula con `jobCheckpointName`, **la misma función que nombra el checkpoint al crearlo**. Las entradas referidas se apartan en `keptReferenced` y sólo entran si quien llama lo pide; el borrado lo vuelve a comprobar y descarta el plan entero si alguna se coló.
+- **La cola no es la única fuente de verdad, y para un trabajo en marcha ni siquiera sirve** (D-033). La interfaz llama a `startLocalJob` sin escribir fila, el puente NLE tampoco escribe ninguna, y una fila que no está `completed` tiene **prohibido** llevar `result`, que es de donde sale la carpeta de `artifacts/`. Quien sabe qué está vivo es el proceso principal: `ActiveWorkRegistry` (en `retention.ts`, para poder probarlo sin Electron) apunta las rutas que cada trabajo usa y `main.ts` abre el permiso junto al `AbortController` y lo suelta en el mismo `finally`, termine, falle o lo cancelen. `activeWorkNow()` suma además la grabación abierta (`AudioRecordingStore.activePaths`) y las descargas de esta sesión (`RemoteMediaService.activePaths`), que tampoco tienen fila hasta que el usuario las encola. Lo marcado `inUse` **no se ofrece ni con la casilla**: no es trabajo pasado que el usuario pueda elegir tirar, es la carpeta que el trabajo de ahora tiene abierta, y borrarla lo mata con un ENOENT.
+- **La duda protege.** Si un trabajo sin terminar no se puede situar —su medio se movió, o era un enlace cuya descarga ya se limpió—, `jobDirectoriesComplete` es falso y **ninguna** carpeta de `jobs/` se declara sobrante. La interfaz lo dice con un número en vez de callarlo. El registro de trabajos vivos aplica el mismo criterio con `ActiveWork.complete`: entre «este trabajo arrancó» y «estas son sus carpetas» hay un `stat` del medio, y mientras el permiso esté abierto sin rutas ninguna entrada se declara sobrante.
+- **El ejecutor relee en vez de creerle al plan.** Las banderas `referenced` e `inUse` que trae un plan se congelaron al medir, así que volver a mirarlas sólo atrapa un plan manipulado. `executeStorageCleanupPlan` exige un `live()` —sin valor por omisión— que se invoca después de la confirmación y antes de tocar el disco, y rechaza el plan entero si algo pasó a estar en uso o encolado en ese hueco.
+- **La política automática no confirma nada, así que no toca nada de la cola.** Apagada de fábrica. Encendida, caduca por edad y por categoría; `link-cache` y `studio-cache` traen días porque son derivados regenerables, y `jobs`, `artifacts` y `recordings` vienen en cero porque son trabajo del usuario. Vive en `%APPDATA%\Sincro Studio\retention.json` y se aplica una vez al arrancar, después de crear la ventana y sin bloquearla.
+- **Ni una ruta cruza el IPC** (invariante 8). `storageUsagePayload` y `storagePlanPayload` construyen lo que ve el renderer: categoría, bytes, recuentos y edades. La interfaz traduce el nombre de la categoría a los nueve idiomas por su cuenta.
+- **Medir no puede congelar la ventana.** `scanStorage` recorre carpeta a carpeta con `fs/promises`, cede el turno cada 256 archivos y se detiene en un tope de entradas por categoría, que declara con `partial` en vez de dar un total falso. Leer la cola usa `listQueue`, que no tiene el efecto de `loadQueue` de devolver a pendiente lo que está en curso.
 
 ## 11. Fuentes remotas y grabación
 

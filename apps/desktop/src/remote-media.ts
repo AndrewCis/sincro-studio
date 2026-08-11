@@ -218,6 +218,17 @@ export class RemoteMediaService {
     }
   }
 
+  /**
+   * Carpetas de `link-cache/` que esta sesión creó y todavía no ha soltado.
+   *
+   * Una descarga recién hecha no tiene fila en la cola hasta que el usuario la encola, así que para
+   * el mantenimiento de disco (P1-11) sería una carpeta suelta y caducable. Se sueltan en `dispose`,
+   * al cerrar: mientras la aplicación esté abierta, ese video sigue estando a un clic de usarse.
+   */
+  activePaths(): string[] {
+    return [...this.#ownedDirectories];
+  }
+
   async dispose(): Promise<void> {
     await Promise.all([...this.#ownedDirectories].map((directory) => this.#removeOwnedDirectory(directory)));
   }

@@ -17,7 +17,8 @@ import {
 import { restoreSegmentPunctuation, transcriptToPlainText } from "../../../packages/provider-contracts/src/index.js";
 import {
   LOCAL_ENGINE_MINIMUM_FREE_MEMORY_MIB,
-  LocalAsrProvider
+  LocalAsrProvider,
+  LocalWorkerError
 } from "../../../packages/providers/src/index.js";
 import { composeSubtitles } from "../../../packages/subtitle-core/src/index.js";
 import type {
@@ -27,6 +28,7 @@ import type {
   DesktopStage,
   StartLocalJobRequest
 } from "./contracts.js";
+import { NULL_JOB_LOG, type JobLogSink } from "./job-log.js";
 import { subtitleConfigForJob } from "./subtitle-config.js";
 import { runDesktopTranslation } from "./translation-job.js";
 
@@ -70,7 +72,8 @@ export async function runLocalDesktopJob(
   outputDirectory: string,
   workDirectory: string,
   onProgress: (progress: DesktopJobProgress) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  log: JobLogSink = NULL_JOB_LOG
 ): Promise<DesktopJobResult> {
   const started = performance.now();
   const report = (stage: DesktopStage, fraction: number, detail: string) => onProgress({
@@ -104,18 +107,38 @@ export async function runLocalDesktopJob(
   });
   const completed: CompletedTranscriptionBlock[] = [];
   const preparedBlocks: unknown[] = [];
+  log.record({
+    stage: "preparing",
+    event: "blocks_planned",
+    detail: `${blocks.length} bloque(s) de hasta ${Math.round(blocks[0]!.durationMs / 1_000)} s`,
+    data: { blockCount: blocks.length, durationMs, provider: "local", locale: request.locale }
+  });
   for (const block of blocks) {
     const blockNumber = block.index + 1;
     const blockLabel = `Bloque ${blockNumber}/${blocks.length}`;
+    const blockStarted = performance.now();
     const blockDirectory = join(workDirectory, "local", `block-${String(block.index).padStart(4, "0")}`);
     const checkpointPath = join(blockDirectory, "block.complete.json");
     const cached = await readCompletedBlock(checkpointPath, block, "local", request.locale);
     if (cached) {
       completed.push({ block, result: cached });
       report("transcribing", 0.06 + 0.84 * blockNumber / blocks.length, `${blockLabel} recuperado; no se vuelve a transcribir`);
+      // Un bloque recuperado es la invariante 10 funcionando: queda registrado porque, ante un
+      // fallo reportado, saber cuánto se reaprovechó explica el tiempo que el usuario vio.
+      log.record({
+        stage: "transcribing",
+        event: "block_restored",
+        detail: `${blockLabel} recuperado de su checkpoint`,
+        data: { blockIndex: block.index, startMs: block.startMs, words: cached.words.length }
+      });
       continue;
     }
 
+    log.record({
+      stage: "preparing",
+      event: "block_started",
+      data: { blockIndex: block.index, startMs: block.startMs, durationMs: block.durationMs }
+    });
     report("preparing", 0.06 + 0.84 * (block.index + 0.02) / blocks.length, `${blockLabel} · extrayendo audio`);
     const prepared = await prepareAudioClip({
       inputPath: inspection.path,
@@ -128,25 +151,69 @@ export async function runLocalDesktopJob(
     preparedBlocks.push({ block, prepared });
     report("preparing", 0.06 + 0.84 * (block.index + 0.12) / blocks.length, `${blockLabel} · PCM mono a 16 kHz verificado`);
 
-    const rawResult = await provider.transcribe({
-      audioPath: prepared.path,
-      durationMs: prepared.verification.durationMs,
-      locale: request.locale,
-      artifactDirectory: join(blockDirectory, "provider"),
-      ...(signal ? { signal } : {}),
-      onProgress: (event) => {
-        const mapped = mapProviderStage(event.stage);
-        const withinBlock = mapped.start + mapped.span * (event.fraction ?? 0);
-        report(
-          mapped.stage,
-          0.06 + 0.84 * (block.index + withinBlock) / blocks.length,
-          `${blockLabel} · ${event.detail ?? event.stage}`
-        );
-      }
-    });
+    let rawResult;
+    try {
+      rawResult = await provider.transcribe({
+        audioPath: prepared.path,
+        durationMs: prepared.verification.durationMs,
+        locale: request.locale,
+        artifactDirectory: join(blockDirectory, "provider"),
+        ...(signal ? { signal } : {}),
+        onProgress: (event) => {
+          const mapped = mapProviderStage(event.stage);
+          const withinBlock = mapped.start + mapped.span * (event.fraction ?? 0);
+          report(
+            mapped.stage,
+            0.06 + 0.84 * (block.index + withinBlock) / blocks.length,
+            `${blockLabel} · ${event.detail ?? event.stage}`
+          );
+          // Sólo los avisos con código llegan al registro. El progreso corriente son miles de
+          // líneas que dirían «va por el 43 %» y enterrarían justo lo que se viene a buscar.
+          if (event.code) {
+            log.record({
+              stage: mapped.stage,
+              event: "memory_retry",
+              detail: `${blockLabel} · ${event.detail ?? event.code}`,
+              data: { code: event.code, blockIndex: block.index }
+            });
+          }
+        }
+      });
+    } catch (error: unknown) {
+      // El código y las métricas de la política de memoria (P1-02) son lo único que distingue
+      // «se agotó la escalera de fragmentos» de «se quedó sin RAM el equipo», y son el dato que
+      // convierte un reporte de fallo en un diagnóstico sin pedirle al usuario que repita la hora.
+      log.record({
+        stage: "transcribing",
+        event: error instanceof LocalWorkerError ? "memory_policy_failed" : "block_failed",
+        detail: `${blockLabel} · ${error instanceof Error ? error.message : String(error)}`,
+        data: {
+          blockIndex: block.index,
+          ...(error instanceof LocalWorkerError
+            ? { code: error.code, metrics: error.workerMetrics }
+            : {})
+        }
+      });
+      throw error;
+    }
     const blockResult = restoreSegmentPunctuation(rawResult);
     await writeCompletedBlock(checkpointPath, block, blockResult);
+    log.record({
+      stage: "transcribing",
+      event: "checkpoint_written",
+      detail: `${blockLabel} guardado; un reintento ya no lo repite`,
+      data: { blockIndex: block.index, words: blockResult.words.length }
+    });
     completed.push({ block, result: blockResult });
+    log.record({
+      stage: "transcribing",
+      event: "block_completed",
+      data: {
+        blockIndex: block.index,
+        elapsedMs: Math.round(performance.now() - blockStarted),
+        peakVramMiB: blockResult.metrics.peakVramMiB
+      }
+    });
   }
 
   report("composing", 0.92, "Consolidando bloques y componiendo subtítulos");

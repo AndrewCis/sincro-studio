@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { AzureDeviceCodePrompt, AzureSettingsInput, DesktopConformProgress, DesktopJobProgress, DesktopModelProgress, RemoteMediaProgress, SincroDesktopApi, StartLocalJobRequest } from "./contracts.js";
+import type { AzureDeviceCodePrompt, AzureSettingsInput, DesktopConformProgress, DesktopJobProgress, DesktopModelProgress, DesktopRetentionPolicy, DesktopStorageCategory, RemoteMediaProgress, SincroDesktopApi, StartLocalJobRequest } from "./contracts.js";
 
 const api: SincroDesktopApi = {
   getComputeCapabilities: () => ipcRenderer.invoke("compute:capabilities"),
@@ -13,6 +13,13 @@ const api: SincroDesktopApi = {
     ipcRenderer.on("models:progress", handler);
     return () => ipcRenderer.removeListener("models:progress", handler);
   },
+  getStorageUsage: () => ipcRenderer.invoke("storage:usage"),
+  planStorageCleanup: (category: DesktopStorageCategory, includeReferenced: boolean) =>
+    ipcRenderer.invoke("storage:plan", category, includeReferenced),
+  applyStorageCleanup: (category: DesktopStorageCategory, includeReferenced: boolean) =>
+    ipcRenderer.invoke("storage:apply", category, includeReferenced),
+  getRetentionPolicy: () => ipcRenderer.invoke("storage:policy:get"),
+  saveRetentionPolicy: (policy: DesktopRetentionPolicy) => ipcRenderer.invoke("storage:policy:save", policy),
   pickMedia: () => ipcRenderer.invoke("dialog:pick-media") as Promise<string | null>,
   pickMediaFiles: () => ipcRenderer.invoke("dialog:pick-media-files") as Promise<string[]>,
   getPathForFile: (file) => webUtils.getPathForFile(file),
@@ -34,6 +41,9 @@ const api: SincroDesktopApi = {
     return () => ipcRenderer.removeListener("studio:conform-progress", handler);
   },
   exportDiagnostics: (request) => ipcRenderer.invoke("diagnostics:export", request),
+  listJobLogs: () => ipcRenderer.invoke("job-log:list"),
+  readJobLog: (jobId: string) => ipcRenderer.invoke("job-log:read", jobId),
+  exportJobLog: (jobId: string) => ipcRenderer.invoke("job-log:export", jobId),
   setWindowFullscreen: (enabled) => ipcRenderer.invoke("window:fullscreen:set", enabled) as Promise<boolean>,
   startLocalJob: (request: StartLocalJobRequest) => ipcRenderer.invoke("job:start", request),
   getAzureSettings: () => ipcRenderer.invoke("azure:settings:get"),

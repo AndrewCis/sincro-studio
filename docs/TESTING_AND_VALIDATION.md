@@ -1,12 +1,12 @@
 # Pruebas y validación
 
-Última ejecución completa: **9 de agosto de 2026**.
+Última ejecución completa: **10 de agosto de 2026**.
 
 ## Resultado de la suite
 
 ```text
 pnpm check         PASS
-pnpm test          PASS — 265/266 TypeScript (1 saltada)
+pnpm test          PASS — 315/316 TypeScript (1 saltada)
 pnpm test:python   PASS — 73/73 Python
 pnpm build         PASS
 ```
@@ -21,6 +21,8 @@ Estas pruebas no equivalen a ejecutar Cohere/Qwen/Hy-MT2 completos ni a consumir
 | --- | --- | --- |
 | `fixture-ffmpeg.ts` | ayudante, no suite: separa el FFmpeg que **fabrica** los medios de prueba del que se **prueba** | Infraestructura |
 | `conform-core.test.ts` | huellas, regiones conservadas, reordenamientos, cues huérfanos, lectura de SRT y supervivencia a una recodificación en AAC | Unitaria pura + audio real cortado con FFmpeg |
+| `retention.test.ts` | uso por categoría, plan y confirmación, y sobre todo que nada en uso se ofrezca: trabajo vivo sin fila en la cola, artefactos de un trabajo en curso, grabación abierta y descargas de la sesión | Carpetas de datos falsas en `tmpdir()` con edades controladas |
+| `job-log.test.ts` | redacción al escribir, rotación con techo, y que un log truncado a mitad siga siendo legible | Unitaria sobre archivos temporales |
 | `job-store-migrations.test.ts` | versión de esquema, copia previa, orden bloqueo→copia→migración, rechazo de una base más nueva e idempotencia | Bases SQLite temporales reales, no dobles |
 | `translation-core.test.ts` | que la traducción abra la separación recortando el OUT y avise cuando no puede | Unitaria pura |
 | `conform-job.test.ts` | el recorrido de escritorio: traslado de cues y palabras, limpieza de los PCM intermedios y coherencia al recomponer después de reconformar | Audio real cortado con FFmpeg |

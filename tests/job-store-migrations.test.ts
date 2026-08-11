@@ -624,10 +624,11 @@ test("los mensajes de estos errores no publican el nombre del usuario", () => {
     new JobStoreLockError(1, ruta, new Error("database is locked"))
   ];
   for (const error of errores) {
-    // Mismo criterio que diagnostics.ts: la carpeta del usuario se sustituye, el resto de
-    // la ruta se conserva porque sin ella el usuario no encuentra su copia.
+    // Mismo criterio que diagnostics.ts: se sustituye el nombre del usuario y el resto de
+    // la ruta se conserva —incluido el `Users` que le da forma— porque sin ella el usuario
+    // no encuentra su copia.
     assert.doesNotMatch(error.message, /juanito/u, `${error.name} publica el nombre del usuario`);
-    assert.match(error.message, /C:\\\[USUARIO\]\\AppData\\Roaming\\Sincro Studio\\/u, error.name);
+    assert.match(error.message, /C:\\Users\\\[USUARIO\]\\AppData\\Roaming\\Sincro Studio\\/u, error.name);
     // La ruta real sigue disponible para el proceso principal, que sí puede actuar sobre
     // el archivo. Lo que no puede es enseñarla.
     assert.equal(error.backupPath, ruta);

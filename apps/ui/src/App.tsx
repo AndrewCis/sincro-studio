@@ -5,12 +5,18 @@ import type {
   AzureSettingsPublic,
   DesktopCleanupPlan,
   DesktopComputeCapabilities,
+  DesktopJobLogDocument,
+  DesktopJobLogSummary,
   DesktopJobProgress,
   DesktopModelsSnapshot,
   DesktopJobResult,
   DesktopConformResult,
   DesktopMediaInspection,
   DesktopQueueItemRecord,
+  DesktopRetentionPolicy,
+  DesktopStorageCategory,
+  DesktopStoragePlan,
+  DesktopStorageUsage,
   DesktopStudioCue,
   DesktopStudioDocument,
   DesktopStudioSaveFormat,
@@ -23,6 +29,16 @@ import { AZURE_UI_COPY } from "./azure-i18n.js";
 import { AUDIO_CHANNEL_UI_COPY } from "./audio-channel-i18n.js";
 import { EXPORT_UI_COPY } from "./export-i18n.js";
 import { MODELS_UI_COPY } from "./models-i18n.js";
+import { STORAGE_UI_COPY } from "./storage-i18n.js";
+import {
+  fillStorageSentence,
+  PROTECTED_RETENTION_CATEGORIES,
+  RETENTION_CATEGORY_ORDER,
+  STORAGE_CATEGORY_ORDER,
+  storageCategoryHint,
+  storageCategoryLabel,
+  withRetentionDays
+} from "./storage.js";
 import { DIAGNOSTICS_UI_COPY } from "./diagnostics-i18n.js";
 import {
   isUiLanguage,
@@ -34,8 +50,9 @@ import {
   type UiLanguage
 } from "./i18n.js";
 import { Icon } from "./icons.js";
+import { JOB_LOG_UI_COPY } from "./job-log-i18n.js";
 import { friendlyErrorMessage } from "./errors.js";
-import { buildSubtitlePreview, channelPositionLabel, formatBytes, formatDuration, outputFormatForDeliverables, STAGE_IDS, transcriptionModelLabel } from "./presentation.js";
+import { buildSubtitlePreview, channelPositionLabel, formatBytes, formatDuration, formatJobLogTime, outputFormatForDeliverables, STAGE_IDS, transcriptionModelLabel } from "./presentation.js";
 import { QUEUE_UI_COPY } from "./queue-i18n.js";
 import {
   createExportQueueItem,
@@ -251,12 +268,23 @@ export function App() {
     return saved === "files" || saved === "all" || saved === "custom" ? saved : "subtitles";
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<"general" | "azure" | "export" | "models">("general");
+  const [settingsTab, setSettingsTab] = useState<"general" | "azure" | "export" | "models" | "storage">("general");
   const [models, setModels] = useState<DesktopModelsSnapshot | null>(null);
   const [modelProgress, setModelProgress] = useState<Record<string, number>>({});
   const [modelBusy, setModelBusy] = useState<string | null>(null);
   const [modelError, setModelError] = useState("");
   const [pendingCleanup, setPendingCleanup] = useState<{ id: string; action: "repair" | "remove"; plan: DesktopCleanupPlan } | null>(null);
+  const [storageUsage, setStorageUsage] = useState<DesktopStorageUsage | null>(null);
+  const [storageMeasuring, setStorageMeasuring] = useState(false);
+  const [storageBusy, setStorageBusy] = useState<DesktopStorageCategory | null>(null);
+  const [storageError, setStorageError] = useState("");
+  const [pendingStorage, setPendingStorage] = useState<{
+    category: DesktopStorageCategory;
+    includeReferenced: boolean;
+    plan: DesktopStoragePlan;
+  } | null>(null);
+  const [retentionPolicy, setRetentionPolicy] = useState<DesktopRetentionPolicy | null>(null);
+  const [retentionMessage, setRetentionMessage] = useState("");
   const [azureSettings, setAzureSettings] = useState<AzureSettingsPublic | null>(null);
   const [computeCapabilities, setComputeCapabilities] = useState<DesktopComputeCapabilities | null>(null);
   const [azureForm, setAzureForm] = useState<AzureSettingsInput>(EMPTY_AZURE_FORM);
@@ -264,6 +292,11 @@ export function App() {
   const [azureMessage, setAzureMessage] = useState("");
   const [diagnosticBusy, setDiagnosticBusy] = useState(false);
   const [diagnosticMessage, setDiagnosticMessage] = useState("");
+  const [jobLogs, setJobLogs] = useState<DesktopJobLogSummary[] | null>(null);
+  const [jobLogOpen, setJobLogOpen] = useState(false);
+  const [jobLogDocument, setJobLogDocument] = useState<DesktopJobLogDocument | null>(null);
+  const [jobLogBusy, setJobLogBusy] = useState(false);
+  const [jobLogMessage, setJobLogMessage] = useState("");
   const [azureDeviceCode, setAzureDeviceCode] = useState<AzureDeviceCodePrompt | null>(null);
   const [previewText, setPreviewText] = useState(() => UI_COPY[uiLanguage].previewText);
   const [previewTextEdited, setPreviewTextEdited] = useState(false);
@@ -306,7 +339,12 @@ export function App() {
   const audioChannelCopy = AUDIO_CHANNEL_UI_COPY[uiLanguage];
   const exportCopy = EXPORT_UI_COPY[uiLanguage];
   const modelsCopy = MODELS_UI_COPY[uiLanguage];
+  const storageCopy = STORAGE_UI_COPY[uiLanguage];
+  // La caché de modelos ya tiene su propio gestor: aquí sólo se suma para que el total del disco no
+  // mienta por omisión, y el botón lleva a la pestaña donde se limpia de verdad.
+  const modelCacheBytes = (models?.models ?? []).reduce((total, model) => total + model.presentBytes, 0);
   const diagnosticsCopy = DIAGNOSTICS_UI_COPY[uiLanguage];
+  const jobLogCopy = JOB_LOG_UI_COPY[uiLanguage];
   const queueCopy = QUEUE_UI_COPY[uiLanguage];
   const recordingCopy = RECORDING_UI_COPY[uiLanguage];
   const sourceCopy = SOURCE_UI_COPY[uiLanguage];
@@ -477,6 +515,62 @@ export function App() {
     });
     // El plan se enseña antes de tocar nada: es la misma promesa que hace el motor de limpieza.
     if (plan) setPendingCleanup({ id, action, plan });
+  }
+
+  /**
+   * Mide el disco a petición y no al abrir Configuración.
+   *
+   * Recorrer `artifacts/` de un usuario con meses de trabajo puede tardar, así que la medición vive
+   * detrás de su propia pestaña, avisa mientras corre y nunca bloquea el resto de la interfaz.
+   */
+  const refreshStorage = useCallback(async () => {
+    if (!window.sincro) return;
+    setStorageMeasuring(true);
+    setStorageError("");
+    try {
+      setStorageUsage(await window.sincro.getStorageUsage());
+    } catch (caught) {
+      setStorageError(errorMessage(caught));
+    } finally {
+      setStorageMeasuring(false);
+    }
+  }, []);
+
+  const refreshRetentionPolicy = useCallback(async () => {
+    const policy = await window.sincro?.getRetentionPolicy().catch(() => null);
+    if (policy) setRetentionPolicy(policy);
+  }, []);
+
+  async function requestStorageCleanup(category: DesktopStorageCategory, includeReferenced: boolean): Promise<void> {
+    setStorageError("");
+    const plan = await window.sincro?.planStorageCleanup(category, includeReferenced).catch((caught: unknown) => {
+      setStorageError(errorMessage(caught));
+      return null;
+    });
+    // Igual que con los modelos: primero el plan, y sólo después de confirmarlo se borra algo.
+    if (plan) setPendingStorage({ category, includeReferenced, plan });
+  }
+
+  async function applyStorageCleanup(category: DesktopStorageCategory, includeReferenced: boolean): Promise<void> {
+    setStorageBusy(category);
+    setStorageError("");
+    try {
+      setStorageUsage(await window.sincro!.applyStorageCleanup(category, includeReferenced));
+    } catch (caught) {
+      setStorageError(errorMessage(caught));
+    } finally {
+      setStorageBusy(null);
+    }
+  }
+
+  async function saveRetentionPolicy(policy: DesktopRetentionPolicy): Promise<void> {
+    setRetentionMessage("");
+    try {
+      setRetentionPolicy(await window.sincro!.saveRetentionPolicy(policy));
+      setRetentionMessage(storageCopy.policySaved);
+    } catch (caught) {
+      setStorageError(errorMessage(caught));
+    }
   }
 
   useEffect(() => {
@@ -1190,6 +1284,58 @@ export function App() {
     setSettingsOpen(true);
   }
 
+  /**
+   * Abre el visor y carga la lista de registros.
+   *
+   * Se pide al abrir y no al arrancar la aplicación: la lista lee cada archivo del disco para
+   * resumirlo, y hacerlo en cada arranque gastaría trabajo para algo que casi nunca se mira.
+   */
+  async function openJobLogs(): Promise<void> {
+    if (!window.sincro) return;
+    setJobLogOpen(true);
+    setJobLogMessage("");
+    setJobLogDocument(null);
+    setJobLogBusy(true);
+    try {
+      const available = await window.sincro.listJobLogs();
+      setJobLogs(available);
+      // Con un solo registro no hay nada que elegir: se abre directamente el que hay.
+      if (available.length === 1) await showJobLog(available[0]!.jobId);
+    } catch (caught) {
+      setJobLogs([]);
+      setJobLogMessage(errorMessage(caught));
+    } finally {
+      setJobLogBusy(false);
+    }
+  }
+
+  async function showJobLog(jobId: string): Promise<void> {
+    if (!window.sincro) return;
+    setJobLogBusy(true);
+    setJobLogMessage("");
+    try {
+      setJobLogDocument(await window.sincro.readJobLog(jobId));
+    } catch (caught) {
+      setJobLogMessage(errorMessage(caught));
+    } finally {
+      setJobLogBusy(false);
+    }
+  }
+
+  async function exportJobLog(jobId: string): Promise<void> {
+    if (!window.sincro) return;
+    setJobLogBusy(true);
+    setJobLogMessage("");
+    try {
+      const exported = await window.sincro.exportJobLog(jobId);
+      setJobLogMessage(exported ? jobLogCopy.exported : jobLogCopy.canceled);
+    } catch (caught) {
+      setJobLogMessage(errorMessage(caught));
+    } finally {
+      setJobLogBusy(false);
+    }
+  }
+
   async function exportDiagnostics(): Promise<void> {
     if (!window.sincro) return;
     setDiagnosticBusy(true);
@@ -1663,7 +1809,7 @@ export function App() {
     {settingsOpen && <div className="modal-backdrop" role="presentation" onMouseDown={() => setSettingsOpen(false)}>
       <section className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" onMouseDown={(event) => event.stopPropagation()}>
         <header><div><span className="eyebrow">{copy.preferences}</span><h2 id="settings-title">{copy.settings}</h2></div><button type="button" aria-label={copy.closeSettings} onClick={() => setSettingsOpen(false)}><Icon name="x"/></button></header>
-        <div className="settings-tabs" role="tablist"><button className={settingsTab === "general" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "general"} onClick={() => setSettingsTab("general")}>{azureCopy.generalTab}</button><button className={settingsTab === "export" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "export"} onClick={() => setSettingsTab("export")}>{exportCopy.exportTab}</button><button className={settingsTab === "models" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "models"} onClick={() => { setSettingsTab("models"); void refreshModels(); }}>{modelsCopy.modelsTab} <i className={models && models.missingRequired === 0 ? "connected" : ""}/></button><button className={settingsTab === "azure" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "azure"} onClick={() => setSettingsTab("azure")}>Azure Speech <i className={azureReady ? "connected" : ""}/></button></div>
+        <div className="settings-tabs" role="tablist"><button className={settingsTab === "general" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "general"} onClick={() => setSettingsTab("general")}>{azureCopy.generalTab}</button><button className={settingsTab === "export" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "export"} onClick={() => setSettingsTab("export")}>{exportCopy.exportTab}</button><button className={settingsTab === "models" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "models"} onClick={() => { setSettingsTab("models"); void refreshModels(); }}>{modelsCopy.modelsTab} <i className={models && models.missingRequired === 0 ? "connected" : ""}/></button><button className={settingsTab === "storage" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "storage"} onClick={() => { setSettingsTab("storage"); void refreshStorage(); void refreshRetentionPolicy(); }}>{storageCopy.storageTab}</button><button className={settingsTab === "azure" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "azure"} onClick={() => setSettingsTab("azure")}>Azure Speech <i className={azureReady ? "connected" : ""}/></button></div>
         <div className="settings-modal-scroll">
           {settingsTab === "general" && <>
             <label className="settings-field" htmlFor="interface-language"><span>{LANGUAGE_FIELD_LABEL[uiLanguage]}</span><select id="interface-language" value={uiLanguage} onChange={(event) => setUiLanguage(event.target.value as UiLanguage)}>{UI_LANGUAGE_OPTIONS.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select><small>{copy.interfaceLanguageHint}</small></label>
@@ -1681,6 +1827,11 @@ export function App() {
               <span className="diagnostics-icon"><Icon name="file"/></span>
               <span><strong>{diagnosticsCopy.title}</strong><small>{diagnosticsCopy.description}</small>{diagnosticMessage && <em>{diagnosticMessage}</em>}</span>
               <button className="secondary-button" type="button" onClick={() => { void exportDiagnostics(); }} disabled={diagnosticBusy || !desktopAvailable}>{diagnosticBusy ? diagnosticsCopy.exporting : diagnosticsCopy.exportButton}</button>
+            </div>
+            <div className="diagnostics-setting">
+              <span className="diagnostics-icon"><Icon name="clock"/></span>
+              <span><strong>{jobLogCopy.title}</strong><small>{jobLogCopy.description}</small></span>
+              <button className="secondary-button" type="button" onClick={() => { void openJobLogs(); }} disabled={!desktopAvailable}>{jobLogCopy.openButton}</button>
             </div>
           </>}
           {settingsTab === "export" && <div className="export-settings">
@@ -1771,6 +1922,93 @@ export function App() {
               </div>
             </div>}
           </div>}
+          {settingsTab === "storage" && <div className="storage-settings">
+            <div className="export-settings-intro"><span className="engine-icon local"><Icon name="folder"/></span><div><strong>{storageCopy.title}</strong><p>{storageCopy.intro}</p></div></div>
+            <div className="storage-summary">
+              <span>{storageCopy.total}: <strong>{formatBytes((storageUsage?.totalBytes ?? 0) + modelCacheBytes)}</strong></span>
+              <button className="secondary-button" type="button" onClick={() => { void refreshStorage(); }} disabled={storageMeasuring || !desktopAvailable}>{storageMeasuring ? storageCopy.measuring : storageCopy.refresh}</button>
+            </div>
+            {storageError && <p className="models-alert">{storageError}</p>}
+            {storageUsage && storageUsage.unresolvedQueueJobs > 0 && <p className="storage-note">{fillStorageSentence(storageCopy.unresolved, { n: storageUsage.unresolvedQueueJobs })}</p>}
+            <ul className="storage-list">
+              {STORAGE_CATEGORY_ORDER.map((category) => {
+                const usage = storageUsage?.categories.find((entry) => entry.category === category);
+                const bytes = usage?.bytes ?? 0;
+                const busy = storageBusy === category;
+                return (
+                  <li key={category} className="storage-card">
+                    <div className="storage-head">
+                      <strong>{storageCategoryLabel(storageCopy, category)}</strong>
+                      <span className="storage-size">{bytes === 0 ? storageCopy.empty : formatBytes(bytes)}</span>
+                    </div>
+                    <small className="storage-hint">{storageCategoryHint(storageCopy, category)}</small>
+                    <div className="storage-meta">
+                      {usage && usage.entries > 0 && <span>{fillStorageSentence(storageCopy.entries, { n: usage.entries })}</span>}
+                      {usage && usage.referencedEntries > 0 && usage.cleanable && <span className="storage-referenced" title={storageCopy.inUseExplained}>{fillStorageSentence(storageCopy.inUse, { n: usage.referencedEntries })}</span>}
+                      {usage?.partial && <span className="storage-referenced">{storageCopy.partial}</span>}
+                    </div>
+                    <div className="model-actions">
+                      {usage?.cleanable
+                        ? <button className="secondary-button danger" type="button" disabled={busy || bytes === 0 || !desktopAvailable} onClick={() => { void requestStorageCleanup(category, false); }}>{busy ? storageCopy.cleaning : storageCopy.clean}</button>
+                        : <span className="storage-locked">{storageCopy.notCleanable}</span>}
+                    </div>
+                  </li>
+                );
+              })}
+              <li className="storage-card">
+                <div className="storage-head">
+                  <strong>{storageCopy.categoryModels}</strong>
+                  <span className="storage-size">{modelCacheBytes === 0 ? storageCopy.empty : formatBytes(modelCacheBytes)}</span>
+                </div>
+                <small className="storage-hint">{storageCopy.categoryModelsHint}</small>
+                <div className="model-actions">
+                  <button className="secondary-button" type="button" onClick={() => { setSettingsTab("models"); void refreshModels(); }}>{storageCopy.managedElsewhere}</button>
+                </div>
+              </li>
+            </ul>
+            <small className="models-footnote">{storageCopy.nothingDeletedYet}</small>
+            {pendingStorage && <div className="model-confirm">
+              <p><strong>{storageCopy.confirmTitle}</strong> {storageCategoryLabel(storageCopy, pendingStorage.category)}</p>
+              <p>{pendingStorage.plan.items === 0
+                ? storageCopy.confirmNothing
+                : fillStorageSentence(storageCopy.confirmFrees, { n: pendingStorage.plan.items, size: formatBytes(pendingStorage.plan.freedBytes) })}</p>
+              {pendingStorage.plan.keptReferencedItems > 0 && <p className="storage-note">{fillStorageSentence(storageCopy.confirmKeeps, { n: pendingStorage.plan.keptReferencedItems, size: formatBytes(pendingStorage.plan.keptReferencedBytes) })}</p>}
+              {(pendingStorage.plan.keptReferencedItems > 0 || pendingStorage.includeReferenced) && <label className="storage-include">
+                <input type="checkbox" checked={pendingStorage.includeReferenced} onChange={(event) => { void requestStorageCleanup(pendingStorage.category, event.target.checked); }}/>
+                <span><strong>{storageCopy.includeReferenced}</strong><small>{storageCopy.includeReferencedWarning}</small></span>
+              </label>}
+              <div className="model-actions">
+                <button className="secondary-button" type="button" onClick={() => setPendingStorage(null)}>{storageCopy.cancel}</button>
+                <button className="primary-button danger" type="button" disabled={pendingStorage.plan.items === 0} onClick={() => {
+                  const { category, includeReferenced } = pendingStorage;
+                  setPendingStorage(null);
+                  void applyStorageCleanup(category, includeReferenced);
+                }}>{storageCopy.confirm}</button>
+              </div>
+            </div>}
+            {retentionPolicy && <fieldset className="retention-policy">
+              <legend>{storageCopy.policyTitle}</legend>
+              <p className="storage-hint">{storageCopy.policyHint}</p>
+              <label className={`retention-toggle ${retentionPolicy.enabled ? "active" : ""}`}>
+                <input type="checkbox" checked={retentionPolicy.enabled} onChange={(event) => { setRetentionMessage(""); setRetentionPolicy({ ...retentionPolicy, enabled: event.target.checked }); }}/>
+                <span><strong>{storageCopy.policyEnabled}</strong><small>{retentionPolicy.enabled ? storageCopy.policyProtected : storageCopy.policyDisabledNote}</small></span>
+              </label>
+              <div className="retention-days">
+                {RETENTION_CATEGORY_ORDER.map((category) => {
+                  const days = retentionPolicy.days[category];
+                  return <label key={category} className={PROTECTED_RETENTION_CATEGORIES.includes(category) ? "protected" : ""}>
+                    <span>{storageCategoryLabel(storageCopy, category)}</span>
+                    <input type="number" min="0" max="365" step="1" value={days} disabled={!retentionPolicy.enabled} onChange={(event) => { setRetentionMessage(""); setRetentionPolicy(withRetentionDays(retentionPolicy, category, Number(event.target.value))); }}/>
+                    <small>{days === 0 ? storageCopy.policyNever : storageCopy.policyDays}</small>
+                  </label>;
+                })}
+              </div>
+              <div className="model-actions">
+                {retentionMessage && <span className="retention-saved">{retentionMessage}</span>}
+                <button className="primary-button" type="button" disabled={!desktopAvailable} onClick={() => { void saveRetentionPolicy(retentionPolicy); }}>{storageCopy.save}</button>
+              </div>
+            </fieldset>}
+          </div>}
           {settingsTab === "azure" && <div className="azure-settings">
             <div className="azure-settings-intro"><span className="engine-icon azure"><Icon name="spark"/></span><div><strong>Azure Speech Batch</strong><p>{azureCopy.azureDescription}</p></div><span className={`azure-connection-state ${azureReady ? "connected" : ""}`}>{azureReady ? azureCopy.azureReady : azureCopy.azureNeedsSetup}</span></div>
             <fieldset className="auth-mode"><legend>{azureCopy.authMethod}</legend><button type="button" className={azureForm.authMode === "api-key" ? "active" : ""} onClick={() => setAzureForm((value) => ({ ...value, authMode: "api-key" }))} disabled={azureBusy}>{azureCopy.apiKeyMode}</button><button type="button" className={azureForm.authMode === "entra" ? "active" : ""} onClick={() => setAzureForm((value) => ({ ...value, authMode: "entra" }))} disabled={azureBusy}>{azureCopy.accountMode}</button></fieldset>
@@ -1787,6 +2025,54 @@ export function App() {
           </div>}
         </div>
         <footer>{settingsTab === "azure" ? <><button className="secondary-button danger" type="button" onClick={disconnectAzure} disabled={azureBusy || !azureSettings?.configured}>{azureCopy.disconnectAzure}</button><button className="primary-button" type="button" onClick={saveAndConnectAzure} disabled={azureBusy || !desktopAvailable}>{azureBusy ? (azureForm.authMode === "api-key" ? azureCopy.testingConnection : azureCopy.connectingAccount) : (azureForm.authMode === "api-key" ? azureCopy.saveAndTest : azureCopy.saveAndConnect)}</button></> : <button className="primary-button" type="button" onClick={() => setSettingsOpen(false)}>{copy.saveSettings}</button>}</footer>
+      </section>
+    </div>}
+    {jobLogOpen && <div className="modal-backdrop" role="presentation" onMouseDown={() => setJobLogOpen(false)}>
+      <section className="job-log-modal" role="dialog" aria-modal="true" aria-labelledby="job-log-title" onMouseDown={(event) => event.stopPropagation()}>
+        <header>
+          <div><span className="eyebrow">{copy.preferences}</span><h2 id="job-log-title">{jobLogCopy.title}</h2></div>
+          <button type="button" aria-label={jobLogCopy.close} onClick={() => setJobLogOpen(false)}><Icon name="x"/></button>
+        </header>
+        <div className="job-log-body">
+          <nav className="job-log-list" aria-label={jobLogCopy.title}>
+            {jobLogs !== null && jobLogs.length === 0 && <p className="job-log-empty">{jobLogCopy.empty}</p>}
+            {(jobLogs ?? []).map((summary) => <button
+              type="button"
+              key={summary.jobId}
+              className={`job-log-entry ${summary.outcome} ${jobLogDocument?.jobId === summary.jobId ? "active" : ""}`}
+              onClick={() => { void showJobLog(summary.jobId); }}
+            >
+              <strong>{summary.sourceName || summary.jobId.slice(0, 8)}</strong>
+              <small>{formatJobLogTime(summary.startedAt, uiLanguage)} · {summary.provider === "azure" ? "Azure Speech" : copy.thisComputer}</small>
+              <em>{jobLogCopy.outcome[summary.outcome]} · {summary.entryCount} {jobLogCopy.entries}</em>
+            </button>)}
+          </nav>
+          <div className="job-log-detail">
+            {jobLogBusy && <p className="job-log-empty">{jobLogCopy.loading}</p>}
+            {jobLogMessage && <div className="job-log-message"><Icon name="warning"/><span>{jobLogMessage}</span></div>}
+            {jobLogDocument && <>
+              {jobLogDocument.rotated && <div className="job-log-message"><Icon name="warning"/><span>{jobLogCopy.rotatedWarning}</span></div>}
+              {jobLogDocument.unreadableLines > 0 && <div className="job-log-message"><Icon name="warning"/><span>{jobLogCopy.unreadableWarning}</span></div>}
+              <ol className="job-log-lines">
+                {jobLogDocument.entries.map((entry) => <li key={entry.seq}>
+                  <time>{formatJobLogTime(entry.ts, uiLanguage, true)}</time>
+                  <code>{entry.event}</code>
+                  <span>{entry.detail ?? ""}</span>
+                  {entry.data && <small>{JSON.stringify(entry.data)}</small>}
+                </li>)}
+              </ol>
+            </>}
+          </div>
+        </div>
+        <footer>
+          <small className="job-log-privacy"><Icon name="lock"/> {jobLogCopy.redactionNote}</small>
+          <button
+            className="primary-button"
+            type="button"
+            disabled={!jobLogDocument || jobLogBusy}
+            onClick={() => { if (jobLogDocument) void exportJobLog(jobLogDocument.jobId); }}
+          >{jobLogBusy ? jobLogCopy.exporting : jobLogCopy.exportButton}</button>
+        </footer>
       </section>
     </div>}
   </div>;

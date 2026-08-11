@@ -252,6 +252,47 @@ test("cuando la reducción sale adelante, el resultado conserva las métricas de
   }
 });
 
+test("el código de un reintento de memoria llega intacto al que escucha el progreso", async () => {
+  // Sin esto, el registro por trabajo (P1-12) tendría que reconocer un reintento buscando una frase
+  // en español dentro de `detail`, que es texto para leer y no contrato: cambiar una palabra del
+  // aviso dejaría el registro mudo sin que ninguna prueba se pusiera roja.
+  const directory = await mkdtemp(join(tmpdir(), "sincro-local-codigo-"));
+  try {
+    await fakeWorker(directory, "worker-reintento.mjs", `
+      process.stdout.write(JSON.stringify({type:"progress",stage:"transcription",fraction:0.2,
+        detail:"Transcribiendo el fragmento 2 de 7."}) + "\\n");
+      process.stdout.write(JSON.stringify({type:"progress",stage:"transcription",fraction:null,
+        detail:"Sin memoria en el acelerador con fragmentos de 120 s; se reintenta con 60 s.",
+        code:"gpu_memory_retry"}) + "\\n");
+      process.stdout.write(JSON.stringify({type:"progress",stage:"alignment",fraction:null,
+        detail:"Sin memoria al alinear; se reintenta sin volver a transcribir.",
+        code:"alignment_memory_retry"}) + "\\n");
+      process.stdout.write(JSON.stringify({type:"result",result:{
+        provider:"local",language:request.locale,text:"hola",words:[{text:"hola",startMs:0,endMs:500}],segments:[],
+        metrics:{elapsedMs:1,peakVramMiB:1,estimatedCostUsd:0,stages:[]},metadata:{}
+      }}) + "\\n");
+    `);
+    const codigos: Array<string | undefined> = [];
+    const provider = new LocalAsrProvider({
+      pythonPath: process.execPath,
+      workerPath: join(directory, "worker-reintento.mjs"),
+      computeCapabilities: null
+    });
+    await provider.transcribe({
+      audioPath: join(directory, "audio.wav"),
+      durationMs: 1_000,
+      locale: "es-EC",
+      artifactDirectory: directory,
+      onProgress: (event) => codigos.push(event.code)
+    });
+    // El progreso corriente no lleva código: el registro sólo anota lo que merece anotarse, y no
+    // miles de líneas de «va por el 20 %» que enterrarían justo lo que se viene a buscar.
+    assert.deepEqual(codigos, [undefined, "gpu_memory_retry", "alignment_memory_retry"]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("los parámetros de la política sólo viajan al worker cuando el motor los fija", async () => {
   const directory = await mkdtemp(join(tmpdir(), "sincro-local-parametros-"));
   try {

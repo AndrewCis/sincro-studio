@@ -434,6 +434,35 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .diagnostics-setting small { margin-top: 3px; color: #7c837d; font-size: 8px; line-height: 1.4; }
 .diagnostics-setting em { margin-top: 5px; color: var(--green); font-size: 8px; font-style: normal; }
 .diagnostics-setting button { min-height: 34px; white-space: nowrap; }
+/* Visor del registro por trabajo (P1-12). Dos columnas: qué trabajo y qué le pasó. */
+.job-log-modal { width: min(1020px, 100%); max-height: min(820px, calc(100vh - 48px)); overflow: hidden; display: flex; flex-direction: column; border: 1px solid #d7d4cc; border-radius: 15px; background: #fffefa; box-shadow: 0 28px 90px rgba(21,25,22,.28); }
+.job-log-modal header { display: flex; justify-content: space-between; align-items: flex-start; padding: 22px 23px 16px; border-bottom: 1px solid #e7e4dd; }
+.job-log-modal h2 { margin: 5px 0 0; font-family: Georgia, serif; font-size: 27px; font-weight: 500; }
+.job-log-modal header button { width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid #dedbd3; border-radius: 8px; color: #687067; background: #f7f5ef; }
+.job-log-modal header button svg { width: 15px; }
+.job-log-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 270px) minmax(0, 1fr); }
+.job-log-list { overflow-y: auto; min-height: 0; padding: 10px; border-right: 1px solid #e7e4dd; background: #faf9f5; }
+.job-log-entry { width: 100%; display: block; padding: 9px 11px; margin-bottom: 5px; border: 1px solid transparent; border-radius: 8px; background: transparent; text-align: left; }
+.job-log-entry:hover { background: #f2f0e8; }
+.job-log-entry.active { border-color: #b9cfc0; background: #eef4ef; }
+.job-log-entry strong { display: block; color: var(--ink); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job-log-entry small { display: block; margin-top: 3px; color: #888e87; font-size: 8px; }
+.job-log-entry em { display: block; margin-top: 3px; color: #6d756e; font-size: 8px; font-style: normal; font-weight: 700; }
+.job-log-entry.failed em { color: #9a5347; }
+.job-log-entry.completed em { color: var(--green); }
+.job-log-detail { overflow-y: auto; min-height: 0; padding: 14px 18px; }
+.job-log-empty { padding: 18px 4px; color: #888e87; font-size: 9px; }
+.job-log-message { display: flex; gap: 9px; align-items: center; margin-bottom: 10px; padding: 9px 11px; border-radius: 8px; color: #8a6a33; background: #f7efdf; font-size: 9px; }
+.job-log-message svg { width: 15px; flex: none; }
+.job-log-lines { margin: 0; padding: 0; list-style: none; }
+.job-log-lines li { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 9px; align-items: baseline; padding: 6px 2px; border-bottom: 1px solid #f0eee7; font-size: 9px; }
+.job-log-lines time { color: #949b94; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.job-log-lines code { color: var(--green); font-family: "Cascadia Mono", Consolas, monospace; font-size: 8px; white-space: nowrap; }
+.job-log-lines span { color: var(--ink); overflow-wrap: anywhere; }
+.job-log-lines small { grid-column: 3; margin-top: 2px; color: #949b94; font-family: "Cascadia Mono", Consolas, monospace; font-size: 8px; overflow-wrap: anywhere; }
+.job-log-modal footer { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 15px 23px 20px; border-top: 1px solid #ece9e2; }
+.job-log-privacy { display: flex; gap: 7px; align-items: center; color: #888e87; font-size: 8px; line-height: 1.4; }
+.job-log-privacy svg { width: 13px; flex: none; }
 .settings-modal footer { display: flex; justify-content: space-between; gap: 12px; padding: 15px 23px 20px; border-top: 1px solid #ece9e2; }
 .settings-modal footer .primary-button { margin-left: auto; }
 .secondary-button.danger { color: #8a4e43; border-color: #dfc5bf; }
@@ -1207,6 +1236,22 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 :root[data-theme="dark"] .diagnostics-setting { border-color: #3d463f; background: #202621; }
 :root[data-theme="dark"] .diagnostics-icon { background: #29382e; }
 :root[data-theme="dark"] .diagnostics-setting small { color: #9da7a0; }
+:root[data-theme="dark"] .job-log-modal { color: var(--ink); border-color: #414941; background: #1b201c; box-shadow: 0 28px 90px rgba(0,0,0,.5); }
+:root[data-theme="dark"] .job-log-modal header,
+:root[data-theme="dark"] .job-log-modal footer { border-color: #343c35; }
+:root[data-theme="dark"] .job-log-modal header button { color: #d6ddd7; border-color: #3b443d; background: #202621; }
+:root[data-theme="dark"] .job-log-list { border-color: #343c35; background: #171c18; }
+:root[data-theme="dark"] .job-log-entry:hover { background: #212722; }
+:root[data-theme="dark"] .job-log-entry.active { border-color: #3f5a49; background: #222d25; }
+:root[data-theme="dark"] .job-log-entry small,
+:root[data-theme="dark"] .job-log-entry em,
+:root[data-theme="dark"] .job-log-empty,
+:root[data-theme="dark"] .job-log-lines time,
+:root[data-theme="dark"] .job-log-lines small,
+:root[data-theme="dark"] .job-log-privacy { color: #9da7a0; }
+:root[data-theme="dark"] .job-log-entry.failed em { color: #e4a89d; }
+:root[data-theme="dark"] .job-log-lines li { border-color: #2a312b; }
+:root[data-theme="dark"] .job-log-message { color: #e0bd82; background: #3b3020; }
 :root[data-theme="dark"] .recording-output-modal { border-color: #414941; background: #1b201c; box-shadow: 0 28px 90px rgba(0,0,0,.5); }
 :root[data-theme="dark"] .recording-output-modal > header,
 :root[data-theme="dark"] .recording-output-modal > footer { border-color: #343c35; }
@@ -1308,3 +1353,34 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .models-footnote { color: var(--muted); }
 .model-confirm { border: 1px solid var(--cocoa); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .model-confirm p { margin: 0; }
+
+/* Mantenimiento de disco (P1-11) */
+.storage-settings { display: flex; flex-direction: column; gap: 12px; }
+.storage-summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; font-size: 0.85rem; color: var(--muted); }
+.storage-note { margin: 0; font-size: 0.82rem; color: var(--cocoa); }
+.storage-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.storage-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+.storage-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.storage-head strong { flex: 1 1 auto; }
+.storage-size { font-variant-numeric: tabular-nums; font-size: 0.85rem; }
+.storage-hint { color: var(--muted); font-size: 0.78rem; }
+.storage-meta { display: flex; gap: 12px; flex-wrap: wrap; font-size: 0.78rem; color: var(--muted); }
+.storage-referenced { color: var(--cocoa); }
+.storage-locked { font-size: 0.78rem; color: var(--muted); }
+.storage-include { display: flex; align-items: flex-start; gap: 8px; }
+.storage-include span { display: flex; flex-direction: column; gap: 2px; }
+.storage-include small { color: var(--muted); }
+.retention-policy { border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.retention-policy legend { padding: 0 6px; font-size: 0.8rem; font-weight: 720; }
+.retention-toggle { display: flex; align-items: flex-start; gap: 8px; }
+.retention-toggle span { display: flex; flex-direction: column; gap: 2px; }
+.retention-toggle small { color: var(--muted); }
+.retention-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.retention-days label { display: flex; flex-direction: column; gap: 3px; font-size: 0.78rem; color: var(--muted); }
+.retention-days label.protected span { color: var(--cocoa); }
+.retention-days input { min-height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; }
+.retention-days input:disabled { opacity: .55; }
+.retention-saved { align-self: center; margin-right: auto; font-size: 0.8rem; color: var(--green); }
+:root[data-theme="dark"] .storage-card,
+:root[data-theme="dark"] .retention-policy { border-color: #3d463f; background: #202621; }
+:root[data-theme="dark"] .retention-days input { border-color: #414941; }

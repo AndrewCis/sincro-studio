@@ -285,9 +285,7 @@ export class DesktopJobStore {
     return item;
   }
 
-  loadQueue(): DesktopQueueItemRecord[] {
-    this.#database.prepare("UPDATE queue_items SET status = 'pending', error = '', updated_at = ? WHERE status = 'running'")
-      .run(new Date().toISOString());
+  #readItems(): DesktopQueueItemRecord[] {
     const rows = this.#database.prepare(`
       SELECT id, inspection_json, request_json, status, result_json, error
       FROM queue_items
@@ -309,6 +307,24 @@ export class DesktopJobStore {
       }
     }
     return items;
+  }
+
+  loadQueue(): DesktopQueueItemRecord[] {
+    this.#database.prepare("UPDATE queue_items SET status = 'pending', error = '', updated_at = ? WHERE status = 'running'")
+      .run(new Date().toISOString());
+    return this.#readItems();
+  }
+
+  /**
+   * Lee la cola sin tocarla.
+   *
+   * `loadQueue` devuelve a pendiente lo que estaba en curso, que es lo correcto al arrancar pero un
+   * efecto secundario inaceptable para quien sólo quiere saber qué artefactos están en uso: el
+   * mantenimiento de disco (P1-11) consulta la cola cada vez que se abre su pantalla, y con
+   * `loadQueue` cancelaría de hecho el trabajo que se está ejecutando en ese momento.
+   */
+  listQueue(): DesktopQueueItemRecord[] {
+    return this.#readItems();
   }
 
   saveQueue(value: unknown): void {

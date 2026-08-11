@@ -72,6 +72,16 @@ export interface ProviderProgress {
   stage: string;
   fraction: number | null;
   detail?: string;
+  /**
+   * Código estable de un aviso que merece quedar registrado, hoy sólo los reintentos de la
+   * política de memoria: `gpu_memory_retry` y `alignment_memory_retry`.
+   *
+   * Existe porque el registro por trabajo tiene que distinguir un reintento de una línea de
+   * progreso cualquiera, y hacerlo buscando frases dentro de `detail` sería atarse a un texto en
+   * español que existe para leerse, no para analizarse: cambiar una palabra del aviso dejaría el
+   * registro mudo sin que nada fallara.
+   */
+  code?: string;
 }
 
 export interface TranscriptionProvider {

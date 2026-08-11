@@ -242,7 +242,7 @@ Límites actuales:
 Límites actuales:
 
 - Guardar la cola reemplaza su tabla completa dentro de una transacción; no hay historial de operaciones.
-- Hay corredor de migraciones con versión de esquema y copia previa desde el 9 de agosto de 2026: el orden es bloqueo de escritura, copia, migración, y si no se llega a migrar la copia se descarta en vez de quedar huérfana. Falta el log estructurado por trabajo (P1-12).
+- Hay corredor de migraciones con versión de esquema y copia previa desde el 9 de agosto de 2026: el orden es bloqueo de escritura, copia, migración, y si no se llega a migrar la copia se descarta en vez de quedar huérfana. El log estructurado por trabajo existe desde el 10 de agosto de 2026, redactado al escribir y con techo propio.
 - No hay prioridad, programación por horario, concurrencia CPU separada ni agrupaciones/proyectos.
 
 ### 4.9 Interfaz de escritorio

@@ -104,6 +104,17 @@ export class AudioRecordingStore {
     await unlink(session.path).catch(() => undefined);
   }
 
+  /**
+   * Archivos que hay abiertos ahora mismo.
+   *
+   * Una grabación en marcha vive en `recordings/` y no tiene fila en la cola hasta que el usuario
+   * decide transcribirla, así que el mantenimiento de disco (P1-11) la vería como un archivo suelto
+   * y la ofrecería como basura mientras el micrófono sigue escribiendo dentro.
+   */
+  activePaths(): string[] {
+    return [...this.#sessions.values()].map((session) => session.path);
+  }
+
   async cancelOwner(ownerId: number): Promise<void> {
     const ownedIds = [...this.#sessions]
       .filter(([, session]) => session.ownerId === ownerId)

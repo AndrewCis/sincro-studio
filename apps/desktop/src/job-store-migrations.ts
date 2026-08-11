@@ -88,7 +88,7 @@ export interface MigrateJobStoreOptions {
 
 /**
  * Ruta lista para incrustar en el mensaje de un error. Mismo criterio que
- * `diagnostics.ts`: `C:\Users\juan\AppData\...` se convierte en `C:\[USUARIO]\AppData\...`.
+ * `diagnostics.ts`: `C:\Users\juan\AppData\...` se convierte en `C:\Users\[USUARIO]\AppData\...`.
  *
  * Por qué así y no la ruta cruda: el mensaje de estas excepciones es exactamente lo que
  * acaba en la interfaz y en el registro, y la invariante 8 prohíbe publicar ahí el nombre

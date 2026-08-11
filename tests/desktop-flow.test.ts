@@ -9,7 +9,7 @@ import { toDesktopInspection } from "../apps/desktop/src/local-job.js";
 import { AudioRecordingStore } from "../apps/desktop/src/recording-store.js";
 import { validateStartLocalJobRequest } from "../apps/desktop/src/validation.js";
 import { isUiLanguage, LANGUAGE_FIELD_LABEL, stageLabel, UI_COPY, UI_LANGUAGE_OPTIONS } from "../apps/ui/src/i18n.js";
-import { buildSubtitlePreview, channelPositionLabel, formatBytes, formatDuration, outputFormatForDeliverables, stageIndex, transcriptionModelLabel } from "../apps/ui/src/presentation.js";
+import { buildSubtitlePreview, channelPositionLabel, formatBytes, formatDuration, formatJobLogTime, outputFormatForDeliverables, stageIndex, transcriptionModelLabel } from "../apps/ui/src/presentation.js";
 import {
   createExportQueueItem,
   exportQueueCounts,
@@ -630,6 +630,18 @@ test("presenta duración, tamaño y etapas de forma determinista", () => {
   assert.equal(channelPositionLabel(0, 2, "stereo"), "L");
   assert.equal(channelPositionLabel(1, 2, "stereo"), "R");
   assert.equal(channelPositionLabel(4, 6, "5.1(side)"), "SL");
+});
+
+test("la marca de tiempo del registro se enseña legible y una ilegible no se convierte en basura", () => {
+  // El archivo guarda UTC para que un registro que viaja por correo sea comparable entre husos; la
+  // pantalla enseña la hora local porque «a las 15:42» es lo que el usuario recuerda del fallo.
+  const enPantalla = formatJobLogTime("2026-08-10T15:42:07.000Z", "es");
+  assert.notEqual(enPantalla, "2026-08-10T15:42:07.000Z");
+  assert.match(enPantalla, /\d/u);
+  // Con segundos, que es lo que distingue dos eventos del mismo minuto en un trabajo con reintentos.
+  assert.notEqual(formatJobLogTime("2026-08-10T15:42:07.000Z", "es", true), enPantalla);
+  // Un registro escrito por una versión futura debe seguir mirándose, no enseñar «Invalid Date».
+  assert.equal(formatJobLogTime("no es una fecha", "es"), "no es una fecha");
 });
 
 test("la vista previa usa el compositor real para caracteres y líneas", () => {

@@ -22,6 +22,7 @@ Azure Speech permanece como proveedor opcional. Solo se habilita después de con
 - Estudio de revisión sincronizado con reproductor, forma de onda de la pista elegida, edición de texto/tiempos, dividir/unir, búsqueda y reemplazo, desplazamiento global y deshacer/rehacer.
 - Recomposición local desde las palabras normalizadas sin cargar modelos ni volver a usar Azure; el editor guarda copias nuevas en SRT, TXT, WebVTT y JSON temporizado.
 - Informe de diagnóstico exportable desde Configuración con versiones, sistema y estado operativo; credenciales, tokens, queries de URL y nombres de usuario se redactan antes de escribirlo.
+- Uso de disco por categoría en `Configuración > Disco`, con limpieza por categoría previo plan y confirmación, y caducidad automática opcional apagada de fábrica. Lo que un trabajo de la cola todavía necesita —su checkpoint reanudable o su transcripción— se marca aparte y nunca se borra sin pedirlo expresamente; lo que un trabajo en marcha está usando en ese momento, junto con la grabación abierta y las descargas de la sesión, no se ofrece de ninguna manera.
 - Progreso real por etapas, cancelación, métricas y acceso a la carpeta del SRT.
 - Azure Speech Batch configurable mediante clave de API o cuenta Microsoft, con secretos cifrados, prueba de conexión, carga temporal, recuperación del trabajo remoto, limpieza y coste estimado.
 - Puntuación de Cohere transferida a las palabras temporizadas de Qwen.
