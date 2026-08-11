@@ -369,3 +369,18 @@ P1-14 no lo introdujo, pero lo volvió grave: el perfil **publica** «42 caracte
 **Detalles que costaron:** se usa `Script=` y no `Script_Extensions=`, porque con las extensiones U+00B7 —el punto medio que separa los nombres de los perfiles de fábrica— cuenta como han y le quitaría la exención a una línea latina sin espacios. Y no se decide por «tiene puntuación», porque el guion, la barra y el punto son justo lo que lleva dentro una URL.
 
 **Alcance:** el cambio toca `validateCues` en toda la aplicación, y eso es correcto porque la comprobación estaba mal. Comprobado que no cambia ningún veredicto sobre el material del repositorio: el punto ciego muerde en **SRT importados y cues editados a mano**, no en lo que compone Sincro, porque el compositor une los tokens CJK con espacios. Que eso último sea tipografía incorrecta es otro problema, anotado en el backlog.
+
+
+## D-037 — Un plugin de NLE escribe su propio registro, y nunca simula datos
+
+**Estado:** vigente; implementado el 11 de agosto de 2026 al arreglar el plugin de DaVinci Resolve.
+
+**Decisión:** un plugin de Workflow Integration escribe un registro propio en `%APPDATA%\Sincro Studio\logs\resolve-plugin.log`, redactado al escribir, y **el panel jamás inventa datos**: sin puente lo dice y se desactiva.
+
+**Motivo, y es de los que sólo se ven midiendo:** Resolve lanza el plugin como una aplicación Electron aparte y **no muestra su salida en ninguna parte**. Comprobado sobre este equipo: los `ResolveDebug*.txt` sólo llevan el registro de Resolve, y `davinci_resolve.log` únicamente anota «Unloaded plugin». Un `console.error` dentro del plugin no lo lee nadie nunca. El plugin era ciego, y por eso «no funciona» era todo el diagnóstico disponible.
+
+**El defecto que eso escondía.** `renderer.js` llevaba un `mockContext` de diseño —un proyecto «Kakao», cuatro pistas inventadas— y una `transcribe()` que, sin puente, simulaba una barra de progreso con `setInterval` y devolvía `C:\Sincro Studio\Timeline.srt` **como si hubiera transcrito**. Cuando el preload no cargaba, el panel enseñaba un proyecto que no existe y fingía trabajar. Un panel que aparenta funcionar es peor que uno que falla: el fallo se diagnostica, la apariencia no.
+
+**Y por eso también se quitó el enganche de ventana.** `attach-to-resolve.ps1` hacía `SetWindowLongPtr(GWLP_HWNDPARENT)` para que el panel fuera propiedad de la ventana de Resolve —quedarse encima, minimizarse con él—, **entre procesos distintos**, que Windows no soporta y que adjunta las colas de entrada de los dos hilos. Se ejecutaba además con un `spawnSync` de PowerShell que compila C# con `Add-Type` en mitad de la creación de la ventana. Los ejemplos oficiales de Blackmagic no hacen nada parecido. Es un adorno que podía costar el plugin entero, y se cambia por una ventana normal.
+
+**Consecuencia:** el módulo nativo se carga dentro de un `try`, para que un fallo suyo abra el panel y lo explique en vez de matar el proceso antes de que exista una ventana; cada manejador IPC pasa por `log.guard`; y el archivo de descubrimiento del puente se valida por `pid` vivo, porque un cierre forzado lo dejaba apuntando a un puerto muerto y el usuario recibía «TypeError: fetch failed».

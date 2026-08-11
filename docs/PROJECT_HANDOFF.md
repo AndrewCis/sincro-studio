@@ -353,10 +353,11 @@ Arquitectura:
 
 DaVinci Resolve Studio:
 
-- plugin Workflow Integration instalable con script;
-- panel compacto y oscuro;
-- ventana propiedad de Resolve: queda sobre Resolve, se minimiza con él y no queda sobre otras aplicaciones;
-- probado y cubierto de forma automatizada/estática; requiere la aplicación de escritorio abierta;
+- plugin Workflow Integration instalable con script; **requiere DaVinci Resolve Studio**, no la versión gratuita;
+- panel compacto y oscuro, en una ventana normal de Electron;
+- escribe su propio registro en `%APPDATA%\Sincro Studio\logs\resolve-plugin.log`, redactado, porque Resolve no muestra la salida del plugin en ninguna parte (ver D-037);
+- sin la aplicación de escritorio abierta el panel lo dice y se desactiva: **nunca simula datos ni transcripciones**;
+- ejercido de verdad por `tests/resolve-plugin-harness.test.ts`, que arranca el plugin con Electron sustituyendo sólo el módulo nativo de Resolve;
 - importa al Media Pool.
 
 Premiere Pro:

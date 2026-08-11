@@ -5,7 +5,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $sourceRoot = Join-Path $RepositoryRoot "plugins\resolve"
-$sharedSource = Join-Path $RepositoryRoot "plugins\shared\nle-core.cjs"
+$sharedNames = @("nle-core.cjs", "nle-log.cjs")
 $sdkBinary = "C:\ProgramData\Blackmagic Design\DaVinci Resolve\Support\Developer\Workflow Integrations\Examples\SamplePlugin\WorkflowIntegration.node"
 $pluginRoot = "C:\ProgramData\Blackmagic Design\DaVinci Resolve\Support\Workflow Integration Plugins\com.sincrostudio.resolve"
 $sharedTarget = Join-Path $pluginRoot "shared"
@@ -20,11 +20,21 @@ if (-not (Test-Path -LiteralPath $sdkBinary -PathType Leaf)) {
 New-Item -ItemType Directory -Path $pluginRoot -Force | Out-Null
 New-Item -ItemType Directory -Path $sharedTarget -Force | Out-Null
 
-$files = @("manifest.xml", "package.json", "main.js", "preload.js", "index.html", "renderer.js", "styles.css", "attach-to-resolve.ps1")
+$files = @("manifest.xml", "package.json", "main.js", "preload.js", "index.html", "renderer.js", "styles.css")
 foreach ($file in $files) {
   Copy-Item -LiteralPath (Join-Path $sourceRoot $file) -Destination (Join-Path $pluginRoot $file) -Force
 }
-Copy-Item -LiteralPath $sharedSource -Destination (Join-Path $sharedTarget "nle-core.cjs") -Force
+foreach ($shared in $sharedNames) {
+  Copy-Item -LiteralPath (Join-Path $RepositoryRoot "plugins\shared\$shared") -Destination (Join-Path $sharedTarget $shared) -Force
+}
+
+# Una instalación anterior dejó archivos que ya no forman parte del plugin. Se quitan porque Resolve
+# carga la carpeta entera y un `main.js` viejo conviviendo con el nuevo no da un error: da un plugin
+# que se comporta como la versión que ya no existe.
+foreach ($obsoleto in @("attach-to-resolve.ps1")) {
+  $ruta = Join-Path $pluginRoot $obsoleto
+  if (Test-Path -LiteralPath $ruta) { Remove-Item -LiteralPath $ruta -Force }
+}
 $sdkTarget = Join-Path $pluginRoot "WorkflowIntegration.node"
 $copySdkBinary = -not (Test-Path -LiteralPath $sdkTarget -PathType Leaf)
 if (-not $copySdkBinary) {

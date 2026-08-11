@@ -6,7 +6,7 @@
 
 ```text
 pnpm check         PASS
-pnpm test          PASS — 449/450 TypeScript (1 saltada)
+pnpm test          PASS — 453/454 TypeScript (1 saltada)
 pnpm test:python   PASS — 75/75 Python (20 + 48 + 7 en tres grupos)
 pnpm build         PASS
 ```
@@ -22,6 +22,7 @@ Estas pruebas no equivalen a ejecutar Cohere/Qwen/Hy-MT2 completos ni a consumir
 | `fixture-ffmpeg.ts` | ayudante, no suite: separa el FFmpeg que **fabrica** los medios de prueba del que se **prueba** | Infraestructura |
 | `conform-core.test.ts` | huellas, regiones conservadas, reordenamientos, cues huérfanos, lectura de SRT y supervivencia a una recodificación en AAC | Unitaria pura + audio real cortado con FFmpeg |
 | `retention.test.ts` | uso por categoría, plan y confirmación, y sobre todo que nada en uso se ofrezca: trabajo vivo sin fila en la cola, artefactos de un trabajo en curso, grabación abierta y descargas de la sesión | Carpetas de datos falsas en `tmpdir()` con edades controladas |
+| `resolve-plugin-harness.test.ts` | arranca el plugin de Resolve **con Electron**, sustituyendo sólo `WorkflowIntegration.node`: comprueba que la ventana abre y es visible, que el preload expone el puente, que los datos del panel salen de Resolve y no de un mock, y que sin Sincro Studio abierto lo dice y desactiva el botón | Electron real + doble del módulo nativo |
 | `qc-profiles.test.ts` | perfiles de control de calidad: severidad por perfil, que `DELIVERY_BLOCKING_WARNING_CODES` siga derivándose idéntica, escapado y neutralización de fórmulas del CSV, códigos de tiempo con y sin cadencia, y que una línea sin espacios en chino, japonés o coreano **sí** se mida | Unitaria pura |
 | `qc-report-desktop.test.ts` | el almacén de perfiles —escritura atómica, archivo corrupto, archivo bloqueado—, el escapado del HTML del PDF y la validación de lo que llega por IPC | Archivos temporales reales + unitaria pura |
 | `qc-report-ui.test.ts` | que los nueve idiomas tengan todas las claves, que la insignia del cue y el reporte publiquen el mismo límite y la misma severidad, y que exportar no reviente en ningún idioma | Unitaria pura |
