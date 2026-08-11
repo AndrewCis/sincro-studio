@@ -329,3 +329,43 @@ Las dos rompen el invariante 10 —conservar los checkpoints válidos— con el 
 **Y el ejecutor relee:** las banderas que trae un plan se congelaron cuando se midió el disco, así que volver a mirarlas sólo atrapa un plan manipulado —que también hay que atrapar—, nunca un cambio del mundo. Entre plan y borrado hay una confirmación del usuario, y en ese hueco puede arrancar un trabajo que use justo esa carpeta. `executeStorageCleanupPlan` exige ahora un `live()` sin valor por omisión, lo invoca después de la confirmación y antes de tocar el primer archivo, y descarta el plan entero si algo pasó a estar en uso o encolado. Que no tenga valor por omisión es deliberado: quien no pueda releer tiene que escribirlo, no olvidarlo.
 
 **Consecuencia:** `scanStorage` pide ahora `references` **y** `active`, los dos obligatorios por el mismo motivo. `AudioRecordingStore` y `RemoteMediaService` exponen `activePaths()`: una grabación abierta y una descarga de esta sesión tampoco tienen fila en la cola, y borrarlas mientras el micrófono escribe —o justo antes de encolar el video descargado— es la misma pérdida por el mismo motivo.
+
+## D-034 — Un perfil de control de calidad mide; no recompone
+
+**Estado:** vigente; implementado el 11 de agosto de 2026 con P1-14.
+
+**Decisión:** un `QcProfile` declara límites y una severidad por código. `evaluateQc` los aplica en **sólo lectura** sobre los cues tal y como están. Cambiar de perfil revalida y vuelve a marcar; **no reescribe ni un cue**. Recomponer hacia un perfil existe, pero es una acción aparte y explícita del usuario, y su único puente es `subtitleConfigFromQcProfile`, al que la evaluación no llama jamás.
+
+**Motivo:** los mismos números —caracteres por línea, líneas por cue, separación— sirven para dos cosas que no son la misma: *componer* hacia una norma produce un archivo distinto, *medir* contra ella dice si el archivo que ya existe cumple. Si elegir un perfil más estricto reenvolviera las líneas en silencio, el reporte diría «0 incidencias» sobre **un archivo que no es el que el usuario entregó**. Un instrumento de medida que corrige lo que mide no mide nada, y el documento que sale de él es un aval falso.
+
+Está sostenido por el tipo y no sólo por la disciplina: `evaluateQc` recibe `QcMeasurableCue`, que no lleva palabras temporizadas, así que dentro de la evaluación **no hay material con el que recomponer** aunque alguien quisiera.
+
+**Consecuencia:** el reporte publica, junto a cada incidencia, la medida, el límite y el perfil aplicado; y publica también lo que **no** comprobó —códigos que el perfil apagó, códigos que no se pudieron medir por falta de duración del medio o de cadencia—. Un reporte que calla lo que no miró se lee como un aval, y ésa es la propiedad que este módulo protege.
+
+## D-035 — La severidad es del perfil, no del código
+
+**Estado:** vigente; implementado el 11 de agosto de 2026 con P1-14.
+
+**Decisión:** cada perfil mapea cada código a `blocking`, `advisory` u `off`. `DELIVERY_BLOCKING_WARNING_CODES` deja de ser una lista escrita a mano y se **deriva** del perfil predeterminado, filtrando a los códigos que existen en `SubtitleWarningCode`.
+
+**Motivo:** la lista global fijaba para todo el mundo que la velocidad de lectura y la duración son consejo. Eso es cierto en una casa y falso en otra: hay normas donde el límite de caracteres por segundo es contractual y devuelven el archivo por pasarse. Un instrumento de entrega tiene que poder decir «aquí esto tumba la entrega» sin cambiar el programa.
+
+**El filtro no es un detalle.** `benchmark-core` decide con esa lista si una entrega pasa, así que cambiar su contenido movería el suelo bajo mediciones ya tomadas. Por eso los códigos que sólo existen en el reporte —hoy `too_many_lines`— viven en `QC_REPORT_ONLY_CODES` y no llegan a la derivación: el perfil los mide y el compositor sigue reportando exactamente lo que reportaba. Comprobado con la lista literal, contenido y orden.
+
+**Consecuencia:** `off` está permitido, pero el reporte enumera lo que el perfil desactivó. «Este informe no verificó la velocidad de lectura» es información que el cliente necesita; ocultarla convertiría un perfil permisivo en una forma de firmar un aval limpio sobre cualquier cosa.
+
+## D-036 — «No lleva espacios» no significa «no se puede partir»
+
+**Estado:** vigente; corregido el 11 de agosto de 2026 durante P1-14.
+
+**Decisión:** una línea queda exenta del aviso `line_too_long` sólo cuando de verdad no admite ningún corte: ni un separador que parta —espacio corriente, espacios tipográficos, espacio sin ancho, pero **no** los espacios duros, que existen para prohibirlo— ni una escritura que parta entre caracteres (`INTRA_LINE_BREAKING_SCRIPTS`: han, hiragana, katakana, hangul, tailandés, lao, jemer y birmano).
+
+**Motivo:** la regla anterior era `!line.includes(" ")`, y es **anterior a P1-14**: venía de `validateCues`. En chino y japonés ninguna línea lleva espacios, así que **la comprobación de caracteres por línea no se hacía nunca** en esos idiomas. Medido con el perfil predeterminado (42): 90 caracteres chinos, japoneses o coreanos en una línea salían sin marcar, y el documento no lo declaraba.
+
+P1-14 no lo introdujo, pero lo volvió grave: el perfil **publica** «42 caracteres por línea» dentro de un documento que el usuario le manda a su cliente, y para una entrega en chino ese número no se verificaba jamás.
+
+**La exención sigue existiendo y es legítima:** un token irrompible —una URL, un compuesto alemán— más largo que el límite no se arregla partiendo por un espacio que no hay, y acusarlo es ruido sobre el que el usuario no puede actuar. Lo que estaba mal era la prueba, no la idea.
+
+**Detalles que costaron:** se usa `Script=` y no `Script_Extensions=`, porque con las extensiones U+00B7 —el punto medio que separa los nombres de los perfiles de fábrica— cuenta como han y le quitaría la exención a una línea latina sin espacios. Y no se decide por «tiene puntuación», porque el guion, la barra y el punto son justo lo que lleva dentro una URL.
+
+**Alcance:** el cambio toca `validateCues` en toda la aplicación, y eso es correcto porque la comprobación estaba mal. Comprobado que no cambia ningún veredicto sobre el material del repositorio: el punto ciego muerde en **SRT importados y cues editados a mano**, no en lo que compone Sincro, porque el compositor une los tokens CJK con espacios. Que eso último sea tipografía incorrecta es otro problema, anotado en el backlog.

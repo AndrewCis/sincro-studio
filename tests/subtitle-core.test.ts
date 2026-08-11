@@ -137,6 +137,50 @@ test("permite 1–80 y conserva palabras indivisibles completas", () => {
   assert.throws(() => composeSubtitles(words, { maxCharactersPerLine: 81 }), /1 y 80/);
 });
 
+/**
+ * Qué se acusa y qué se exime por línea larga, fila a fila.
+ *
+ * La exención se probaba con «no lleva espacios», y en chino, japonés y coreano no hay espacios entre
+ * palabras: 90 caracteres bajo el perfil de 42 no se marcaban jamás, ni aquí ni en el informe que el
+ * usuario le manda a su cliente. Lo que exime a una línea es **no poder partirla**, que no es lo
+ * mismo. Cada fila lleva el motivo por el que está.
+ */
+const LINEAS_LARGAS: ReadonlyArray<readonly [string, string, boolean]> = [
+  // El este de Asia parte entre caracteres: la línea es larga y se puede arreglar, así que se acusa.
+  ["chino", "中文字幕行".repeat(18), true],
+  ["japonés", "日本語の字幕".repeat(15), true],
+  ["coreano", "한국어자막".repeat(18), true],
+  // El coreano sí usa espacios entre palabras; estaba cubierto por la prueba vieja y tiene que seguir.
+  ["coreano con espacios", "한국어 자막 줄이 ".repeat(9).trim(), true],
+  ["tailandés", "คำบรรยายไทย".repeat(9), true],
+  // Y lo que de verdad no se puede partir sigue exento: acusarlo es ruido sobre el que nadie actúa.
+  ["latino sin espacios", "a".repeat(90), false],
+  ["URL", "https://ejemplo.com/temporada-1/episodio-12/entrega-final-revisada.html", false],
+  ["compuesto alemán", "Donaudampfschifffahrtsgesellschaftskapitaenswitwenversicherung", false],
+  // Con espacios se acusa desde siempre; es el control de que el arreglo no cambió lo que ya medía.
+  ["latino con espacios", "palabra ".repeat(15).trim(), true]
+];
+
+test("una línea larga sólo se exime cuando de verdad no se puede partir", () => {
+  for (const [etiqueta, linea, acusada] of LINEAS_LARGAS) {
+    // Sin esto, una fila exenta pasaría por buena sólo porque su línea cabía en el límite.
+    assert.ok(linea.length > DEFAULT_SUBTITLE_CONFIG.maxCharactersPerLine, `${etiqueta}: ${linea.length}`);
+    const warnings = validateCues([{
+      id: 1,
+      startMs: 0,
+      endMs: 5_000,
+      text: linea,
+      lines: [linea],
+      words: []
+    }], DEFAULT_SUBTITLE_CONFIG);
+    assert.equal(
+      warnings.some((warning) => warning.code === "line_too_long"),
+      acusada,
+      `${etiqueta}, ${linea.length} caracteres`
+    );
+  }
+});
+
 test("el corte de línea es determinista", () => {
   const tokens = ["uno", "dos", "tres", "cuatro", "cinco", "seis"];
   assert.deepEqual(wrapWords(tokens, 15, 2), wrapWords(tokens, 15, 2));

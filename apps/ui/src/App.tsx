@@ -12,6 +12,10 @@ import type {
   DesktopJobResult,
   DesktopConformResult,
   DesktopMediaInspection,
+  DesktopQcEvaluateRequest,
+  DesktopQcExportRequest,
+  DesktopQcExportResult,
+  DesktopQcProfilesSnapshot,
   DesktopQueueItemRecord,
   DesktopRetentionPolicy,
   DesktopStorageCategory,
@@ -53,6 +57,8 @@ import { Icon } from "./icons.js";
 import { JOB_LOG_UI_COPY } from "./job-log-i18n.js";
 import { friendlyErrorMessage } from "./errors.js";
 import { buildSubtitlePreview, channelPositionLabel, formatBytes, formatDuration, formatJobLogTime, outputFormatForDeliverables, STAGE_IDS, transcriptionModelLabel } from "./presentation.js";
+import { QC_UI_COPY } from "./qc-i18n.js";
+import { QcProfilesPanel } from "./QcProfiles.js";
 import { QUEUE_UI_COPY } from "./queue-i18n.js";
 import {
   createExportQueueItem,
@@ -268,7 +274,7 @@ export function App() {
     return saved === "files" || saved === "all" || saved === "custom" ? saved : "subtitles";
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<"general" | "azure" | "export" | "models" | "storage">("general");
+  const [settingsTab, setSettingsTab] = useState<"general" | "azure" | "export" | "qc" | "models" | "storage">("general");
   const [models, setModels] = useState<DesktopModelsSnapshot | null>(null);
   const [modelProgress, setModelProgress] = useState<Record<string, number>>({});
   const [modelBusy, setModelBusy] = useState<string | null>(null);
@@ -285,6 +291,11 @@ export function App() {
   } | null>(null);
   const [retentionPolicy, setRetentionPolicy] = useState<DesktopRetentionPolicy | null>(null);
   const [retentionMessage, setRetentionMessage] = useState("");
+  // Los perfiles de QC son un solo estado —lista y selección— y viven aquí porque los usan dos
+  // pantallas: la pestaña de Configuración y el estudio. Ver `DesktopQcProfilesSnapshot`.
+  const [qcProfiles, setQcProfiles] = useState<DesktopQcProfilesSnapshot | null>(null);
+  const [qcBusy, setQcBusy] = useState(false);
+  const [qcError, setQcError] = useState("");
   const [azureSettings, setAzureSettings] = useState<AzureSettingsPublic | null>(null);
   const [computeCapabilities, setComputeCapabilities] = useState<DesktopComputeCapabilities | null>(null);
   const [azureForm, setAzureForm] = useState<AzureSettingsInput>(EMPTY_AZURE_FORM);
@@ -339,6 +350,7 @@ export function App() {
   const audioChannelCopy = AUDIO_CHANNEL_UI_COPY[uiLanguage];
   const exportCopy = EXPORT_UI_COPY[uiLanguage];
   const modelsCopy = MODELS_UI_COPY[uiLanguage];
+  const qcCopy = QC_UI_COPY[uiLanguage];
   const storageCopy = STORAGE_UI_COPY[uiLanguage];
   // La caché de modelos ya tiene su propio gestor: aquí sólo se suma para que el total del disco no
   // mienta por omisión, y el botón lleva a la pestaña donde se limpia de verdad.
@@ -572,6 +584,64 @@ export function App() {
       setStorageError(errorMessage(caught));
     }
   }
+
+  /**
+   * Lee perfiles y selección de golpe.
+   *
+   * Todas las operaciones del puente devuelven el estado entero, así que aquí no se recompone nada:
+   * guardar, borrar y elegir sustituyen la instantánea completa. Es lo que evita que la lista siga
+   * enseñando un perfil que ya se borró.
+   */
+  const refreshQcProfiles = useCallback(async () => {
+    if (!window.sincro) return;
+    setQcError("");
+    try {
+      setQcProfiles(await window.sincro.listQcProfiles());
+    } catch (caught) {
+      setQcError(friendlyErrorMessage(caught));
+    }
+  }, []);
+
+  async function runQcProfileAction(
+    action: (bridge: NonNullable<typeof window.sincro>) => Promise<DesktopQcProfilesSnapshot>
+  ): Promise<boolean> {
+    if (!window.sincro) return false;
+    setQcBusy(true);
+    setQcError("");
+    try {
+      setQcProfiles(await action(window.sincro));
+      return true;
+    } catch (caught) {
+      setQcError(friendlyErrorMessage(caught));
+      return false;
+    } finally {
+      setQcBusy(false);
+    }
+  }
+
+  const selectQcProfile = useCallback((id: string) => {
+    void runQcProfileAction((bridge) => bridge.selectQcProfile(id));
+  }, []);
+
+  // `async` y no una flecha directa a propósito: sin el puente, la llamada revienta con un
+  // `TypeError`, y dentro de una función asíncrona eso llega como promesa rechazada —que el panel del
+  // estudio sabe enseñar— en vez de como excepción suelta dentro de un temporizador.
+  const evaluateQcDocument = useCallback(
+    async (request: DesktopQcEvaluateRequest) => window.sincro!.evaluateQcDocument(request),
+    []
+  );
+
+  const exportQcReport = useCallback(
+    async (request: DesktopQcExportRequest): Promise<DesktopQcExportResult | null> =>
+      window.sincro!.exportQcReport(request),
+    []
+  );
+
+  useEffect(() => {
+    // Se leen una vez al arrancar y no al abrir la pestaña: el estudio también los necesita, y llegar
+    // allí con la lista vacía dejaría el reporte sin perfil hasta la primera medición.
+    void refreshQcProfiles();
+  }, [refreshQcProfiles]);
 
   useEffect(() => {
     // Capabilities are read once: a machine does not grow a GPU while the window is open.
@@ -1726,6 +1796,15 @@ export function App() {
       conform={studioConform}
       onDismissConform={() => setStudioConform(null)}
       onOpenFolder={() => { void window.sincro?.openOutput(studioTarget.result.outputDirectory); }}
+      qcProfiles={qcProfiles?.profiles ?? []}
+      qcSelectedProfileId={qcProfiles?.selectedProfileId ?? ""}
+      onSelectQcProfile={selectQcProfile}
+      onEvaluateQc={evaluateQcDocument}
+      onExportQcReport={exportQcReport}
+      // La cadencia sale de la inspección del medio que se abrió; null es «no se conoce» y entonces
+      // el reporte va en milisegundos y lo declara. `DesktopConformResult` no trae cadencia, así que
+      // tras reconformar contra un corte con otra cadencia ésta sigue siendo la del original.
+      frameRate={studioTarget.inspection.frameRate}
     />}
     {recordingOutputOpen && <div className="modal-backdrop recording-output-backdrop">
       <section className="recording-output-modal" role="dialog" aria-modal="true" aria-labelledby="recording-output-title">
@@ -1809,7 +1888,7 @@ export function App() {
     {settingsOpen && <div className="modal-backdrop" role="presentation" onMouseDown={() => setSettingsOpen(false)}>
       <section className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" onMouseDown={(event) => event.stopPropagation()}>
         <header><div><span className="eyebrow">{copy.preferences}</span><h2 id="settings-title">{copy.settings}</h2></div><button type="button" aria-label={copy.closeSettings} onClick={() => setSettingsOpen(false)}><Icon name="x"/></button></header>
-        <div className="settings-tabs" role="tablist"><button className={settingsTab === "general" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "general"} onClick={() => setSettingsTab("general")}>{azureCopy.generalTab}</button><button className={settingsTab === "export" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "export"} onClick={() => setSettingsTab("export")}>{exportCopy.exportTab}</button><button className={settingsTab === "models" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "models"} onClick={() => { setSettingsTab("models"); void refreshModels(); }}>{modelsCopy.modelsTab} <i className={models && models.missingRequired === 0 ? "connected" : ""}/></button><button className={settingsTab === "storage" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "storage"} onClick={() => { setSettingsTab("storage"); void refreshStorage(); void refreshRetentionPolicy(); }}>{storageCopy.storageTab}</button><button className={settingsTab === "azure" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "azure"} onClick={() => setSettingsTab("azure")}>Azure Speech <i className={azureReady ? "connected" : ""}/></button></div>
+        <div className="settings-tabs" role="tablist"><button className={settingsTab === "general" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "general"} onClick={() => setSettingsTab("general")}>{azureCopy.generalTab}</button><button className={settingsTab === "export" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "export"} onClick={() => setSettingsTab("export")}>{exportCopy.exportTab}</button><button className={settingsTab === "qc" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "qc"} onClick={() => { setSettingsTab("qc"); void refreshQcProfiles(); }}>{qcCopy.tab}</button><button className={settingsTab === "models" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "models"} onClick={() => { setSettingsTab("models"); void refreshModels(); }}>{modelsCopy.modelsTab} <i className={models && models.missingRequired === 0 ? "connected" : ""}/></button><button className={settingsTab === "storage" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "storage"} onClick={() => { setSettingsTab("storage"); void refreshStorage(); void refreshRetentionPolicy(); }}>{storageCopy.storageTab}</button><button className={settingsTab === "azure" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "azure"} onClick={() => setSettingsTab("azure")}>Azure Speech <i className={azureReady ? "connected" : ""}/></button></div>
         <div className="settings-modal-scroll">
           {settingsTab === "general" && <>
             <label className="settings-field" htmlFor="interface-language"><span>{LANGUAGE_FIELD_LABEL[uiLanguage]}</span><select id="interface-language" value={uiLanguage} onChange={(event) => setUiLanguage(event.target.value as UiLanguage)}>{UI_LANGUAGE_OPTIONS.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select><small>{copy.interfaceLanguageHint}</small></label>
@@ -1922,6 +2001,16 @@ export function App() {
               </div>
             </div>}
           </div>}
+          {settingsTab === "qc" && <QcProfilesPanel
+            language={uiLanguage}
+            snapshot={qcProfiles}
+            desktopAvailable={desktopAvailable}
+            busy={qcBusy}
+            error={qcError}
+            onSelect={selectQcProfile}
+            onSave={(profile) => runQcProfileAction((bridge) => bridge.saveQcProfile(profile))}
+            onDelete={(id) => { void runQcProfileAction((bridge) => bridge.deleteQcProfile(id)); }}
+          />}
           {settingsTab === "storage" && <div className="storage-settings">
             <div className="export-settings-intro"><span className="engine-icon local"><Icon name="folder"/></span><div><strong>{storageCopy.title}</strong><p>{storageCopy.intro}</p></div></div>
             <div className="storage-summary">

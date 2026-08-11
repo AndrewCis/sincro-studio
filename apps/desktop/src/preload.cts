@@ -40,6 +40,15 @@ const api: SincroDesktopApi = {
     ipcRenderer.on("studio:conform-progress", handler);
     return () => ipcRenderer.removeListener("studio:conform-progress", handler);
   },
+  // Perfiles de QC (P1-14). El puente es sólo transporte: nada se comprueba aquí porque aquí no hay
+  // dónde —el objeto cruza como `unknown`—, y los manejadores del proceso principal validan todo lo
+  // que llega antes de tocar el disco o de escribir un documento que sale de la máquina.
+  listQcProfiles: () => ipcRenderer.invoke("qc:profiles:list"),
+  saveQcProfile: (profile) => ipcRenderer.invoke("qc:profiles:save", profile),
+  deleteQcProfile: (id: string) => ipcRenderer.invoke("qc:profiles:delete", id),
+  selectQcProfile: (id: string) => ipcRenderer.invoke("qc:profiles:select", id),
+  evaluateQcDocument: (request) => ipcRenderer.invoke("qc:evaluate", request),
+  exportQcReport: (request) => ipcRenderer.invoke("qc:export", request),
   exportDiagnostics: (request) => ipcRenderer.invoke("diagnostics:export", request),
   listJobLogs: () => ipcRenderer.invoke("job-log:list"),
   readJobLog: (jobId: string) => ipcRenderer.invoke("job-log:read", jobId),

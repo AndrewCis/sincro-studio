@@ -899,6 +899,60 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .studio-conform-modal > footer { display: flex; align-items: center; justify-content: flex-end; gap: 9px; padding-top: 4px; }
 .studio-conform-modal > footer button { min-height: 34px; padding: 0 14px; }
 
+/* Comprobación de entrega (P1-14). El bloque compacto vive en la columna de herramientas y el
+   documento entero se abre en su propia ventana: en la columna no cabe una tabla, y la lista de
+   subtítulos es justo lo que hay que mirar mientras se lee un reporte. */
+.studio-qc { margin-top: 14px; padding: 12px 13px 13px; border: 1px solid #4a6787; border-radius: 10px; color: #dbe7f2; background: #1a2129; }
+.studio-qc-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.studio-qc-head strong { color: #eaf1f7; font-size: 11px; }
+.studio-qc-measuring { color: #93a6b8; font-size: 8px; }
+.studio-qc-profile { display: grid; gap: 4px; margin-top: 9px; color: #93a6b8; font-size: 8px; }
+.studio-qc-profile select { height: 34px; padding: 0 8px; border: 1px solid #35485c; border-radius: 7px; color: #dbe7f2; background: #141a21; font: inherit; font-size: 9px; }
+.studio-qc-intro { display: block; margin-top: 7px; color: #7f95a9; font-size: 7px; line-height: 1.45; }
+.studio-qc-failed { margin: 8px 0 0; color: #e8a49c; font-size: 8px; line-height: 1.45; }
+.studio-qc-clean { margin: 8px 0 0; color: #9ed4b0; font-size: 8px; }
+.studio-qc-counts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+/* Severidad con icono y palabra: quien no distingue los colores lee lo mismo que quien sí. */
+.studio-qc-count { display: inline-flex; align-items: center; gap: 5px; padding: 5px 8px; border-radius: 6px; font-size: 8px; }
+.studio-qc-count svg { width: 12px; }
+.studio-qc-count.blocking { color: #e2b16e; border: 1px solid #5f5136; background: #2c281d; }
+.studio-qc-count.advisory { color: #9eb8a5; border: 1px solid #405448; background: #202a23; }
+.studio-qc-tally { display: inline-flex; align-items: center; gap: 5px; padding: 5px 8px; border: 1px solid #35485c; border-radius: 6px; color: #a9bccd; font-size: 8px; }
+.studio-qc-tally b { color: #eaf1f7; font-variant-numeric: tabular-nums; }
+.studio-qc-open { width: 100%; height: 32px; margin-top: 10px; }
+/* `fixed` y no `absolute`: el panel que abre esta ventana cuelga de `.studio-tools-scroll`, que es
+   una capa absoluta con scroll propio, así que un fondo absoluto se quedaba dentro de la columna de
+   herramientas. Ningún antepasado del estudio tiene `transform` ni `filter`, así que `fixed` sigue
+   refiriéndose a la ventana; el z-index actúa dentro del contexto de apilamiento de `.studio-shell`. */
+.studio-qc-backdrop { position: fixed; z-index: 40; }
+.studio-qc-modal { width: min(880px, 100%); max-height: 100%; display: grid; grid-template-rows: auto 1fr auto; gap: 14px; padding: 22px 23px 18px; border: 1px solid #414941; border-radius: 15px; color: #e2e8e3; background: #1b201c; box-shadow: 0 28px 90px rgba(0,0,0,.5); }
+.studio-qc-modal > header { display: grid; grid-template-columns: 1fr auto; gap: 9px; align-items: start; }
+.studio-qc-modal h2 { margin: 0; font-family: Georgia, serif; font-size: 19px; font-weight: 500; overflow-wrap: anywhere; }
+.studio-qc-modal header p { margin: 4px 0 0; color: #9ea7a0; font-size: 9px; line-height: 1.55; }
+.studio-qc-modal header button { min-height: 30px; padding: 0 8px; }
+.studio-qc-modal-scroll { min-height: 0; overflow-y: auto; display: grid; gap: 14px; align-content: start; }
+.studio-qc-block { display: grid; gap: 7px; }
+.studio-qc-block h3 { margin: 0; color: #c9d3cb; font-size: 10px; font-weight: 700; }
+.studio-qc-block p { margin: 0; color: #9ea7a0; font-size: 9px; line-height: 1.5; }
+.studio-qc-block p b { color: #c9d3cb; font-weight: 600; }
+.studio-qc-caveats { display: grid; gap: 5px; margin: 0; padding-left: 16px; color: #9ea7a0; font-size: 9px; line-height: 1.5; }
+.studio-qc-table-scroll { max-height: 46vh; overflow: auto; border: 1px solid #394139; border-radius: 8px; }
+.studio-qc-table { width: 100%; border-collapse: collapse; font-size: 9px; }
+.studio-qc-table th { position: sticky; top: 0; z-index: 1; padding: 7px 9px; color: #9ea7a0; background: #141a15; font-weight: 600; text-align: left; }
+.studio-qc-table td { padding: 6px 9px; border-top: 1px solid #262d27; color: #d3dad4; vertical-align: top; }
+.studio-qc-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.studio-qc-goto { min-height: 24px; padding: 0 7px; font-variant-numeric: tabular-nums; }
+.studio-qc-severity { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.studio-qc-severity svg { width: 12px; }
+.studio-qc-severity.blocking { color: #e2b16e; }
+.studio-qc-severity.advisory { color: #9eb8a5; }
+.studio-qc-truncated { margin: 0; color: #9ea7a0; font-size: 8px; }
+.studio-qc-modal > footer { display: flex; align-items: center; justify-content: flex-end; gap: 9px; padding-top: 4px; }
+.studio-qc-modal > footer button { min-height: 34px; padding: 0 14px; }
+.studio-qc-export-state { flex: 1 1 auto; min-width: 0; font-size: 9px; }
+.studio-qc-export-state .success { color: #9ed4b0; }
+.studio-qc-export-state .error { color: #e8a49c; }
+
 /* El resumen no es una notificación pasajera: enumera lo que hay que revisar a mano y se queda
    hasta que el usuario lo descarte. Vive dentro de la columna de herramientas y no flotando encima,
    porque flotando tapaba la lista de subtítulos, que es justo lo que hay que mirar al leerlo. */
@@ -1066,6 +1120,9 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .studio-warning-popover > strong { display: block; margin-bottom: 8px; color: #f0c987; font-size: 9px; }
 .studio-warning-popover > div { display: grid; gap: 3px; padding: 7px 0; border-top: 1px solid rgba(240,201,135,.13); }
 .studio-warning-popover b { color: #f3eee7; font-size: 9px; }
+/* La insignia de severidad del cue reutiliza la del reporte: misma palabra, mismo color, mismo icono. */
+.studio-warning-popover i { justify-self: start; font-style: normal; font-size: 8px; }
+.studio-warning-popover i svg { width: 9px; }
 .studio-warning-popover span { color: #d5b982; font-size: 8px; font-variant-numeric: tabular-nums; }
 .studio-warning-popover small { color: #bcb5aa; font-size: 8px; line-height: 1.4; }
 
@@ -1384,3 +1441,47 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 :root[data-theme="dark"] .storage-card,
 :root[data-theme="dark"] .retention-policy { border-color: #3d463f; background: #202621; }
 :root[data-theme="dark"] .retention-days input { border-color: #414941; }
+
+/* Perfiles de QC (P1-14). Misma organización que la pestaña de Disco: una tarjeta por elemento, la
+   explicación pegada a lo que explica y ninguna acción destructiva sin confirmación. */
+.qc-settings { display: flex; flex-direction: column; gap: 12px; }
+.qc-note { display: flex; gap: 8px; align-items: flex-start; margin: 0; color: var(--cocoa); font-size: 0.8rem; line-height: 1.5; }
+.qc-note svg { flex: none; width: 15px; margin-top: 1px; }
+.qc-hint { margin: 0; color: var(--muted); font-size: 0.78rem; line-height: 1.5; }
+.qc-profile-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.qc-profile-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+/* El perfil en uso se marca con borde Y con la etiqueta «En uso» de al lado: el color solo no basta. */
+.qc-profile-card.selected { border-color: #6e9a7e; box-shadow: inset 0 0 0 1px #6e9a7e; }
+.qc-profile-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.qc-profile-head strong { flex: 1 1 auto; min-width: 0; }
+.qc-badge { padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); font-size: 0.7rem; }
+.qc-selected { display: inline-flex; align-items: center; gap: 4px; color: var(--green); font-size: 0.75rem; font-weight: 700; }
+.qc-selected svg { width: 13px; }
+.qc-limit-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 4px 14px; margin: 0; }
+.qc-limit-list > div { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.qc-limit-list dt { color: var(--muted); font-size: 0.76rem; }
+.qc-limit-list dd { margin: 0; font-size: 0.78rem; font-variant-numeric: tabular-nums; }
+.qc-limit-list dd em { color: var(--cocoa); font-size: 0.72rem; font-style: normal; }
+.qc-check-summary { display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 0.76rem; }
+.qc-check-summary b { color: var(--ink); font-weight: 700; }
+.qc-empty { padding: 10px 2px; color: var(--muted); font-size: 0.8rem; }
+.qc-editor { display: flex; flex-direction: column; gap: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+.qc-editor h3 { margin: 0; font-size: 0.95rem; }
+.qc-field { display: flex; flex-direction: column; gap: 5px; font-size: 0.78rem; color: var(--muted); }
+.qc-field input { min-height: 34px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; }
+.qc-limits-fields, .qc-severity-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.qc-limits-fields legend, .qc-severity-fields legend { padding: 0 6px; font-size: 0.8rem; font-weight: 720; }
+.qc-severity-fields .qc-hint { grid-column: 1 / -1; }
+.qc-limits-fields label, .qc-severity-fields label { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; font-size: 0.76rem; color: var(--muted); }
+.qc-limits-fields input, .qc-limits-fields select, .qc-severity-fields select { min-height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; }
+.qc-limits-fields label > span, .qc-severity-fields label > span { grid-column: 1 / -1; color: var(--ink); }
+.qc-limits-fields label > small { color: var(--muted); font-size: 0.72rem; }
+.qc-errors { margin: 0; padding-left: 18px; color: var(--cocoa); font-size: 0.78rem; line-height: 1.5; }
+:root[data-theme="dark"] .qc-profile-card,
+:root[data-theme="dark"] .qc-editor,
+:root[data-theme="dark"] .qc-limits-fields,
+:root[data-theme="dark"] .qc-severity-fields { border-color: #3d463f; background: #202621; }
+:root[data-theme="dark"] .qc-field input,
+:root[data-theme="dark"] .qc-limits-fields input,
+:root[data-theme="dark"] .qc-limits-fields select,
+:root[data-theme="dark"] .qc-severity-fields select { border-color: #414941; }

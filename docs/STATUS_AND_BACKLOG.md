@@ -198,7 +198,7 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | ASS/SSA | ⬜ | Entra con P1-16; sin estilos avanzados en la primera versión. |
 | MKS/IMSC | ➖ | Evaluar según usuarios/NLE. |
 | Subtítulos quemados | ➖ | Contradice “sin recodificar”; sólo como modo explícitamente separado, nunca por defecto. |
-| Perfiles de QC con nombre y reporte exportable | 🧪 | Las métricas existen en el compositor; faltan perfiles, perfil editable y exportación CSV/PDF. Ver P1-14. |
+| Perfiles de QC con nombre y reporte exportable | ✅ | Tres perfiles de fábrica, perfiles propios editables y persistentes, severidad por perfil, y reporte en CSV, JSON y PDF. Ver P1-14 y D-034. |
 
 ### Interfaz, accesibilidad e i18n
 
@@ -538,9 +538,28 @@ Tres decisiones que no son de presentación:
 
 Es la función diferencial del producto y también la de mayor riesgo técnico: es I+D, no una pantalla. Dado un SRT hecho sobre el corte v1 y un medio v2 con otro montaje, detectar qué segmentos sobreviven, cuáles se movieron y cuáles desaparecieron, y remapear los tiempos sin volver a transcribir. Base disponible: palabras temporizadas en `*.normalized.json`, extracción PCM y FFmpeg. Aceptación: sobre un par v1/v2 con cortes, reordenamientos y material eliminado, los cues supervivientes quedan sincronizados dentro de una tolerancia declarada, los huérfanos se marcan en lugar de colocarse a la fuerza, el original nunca se sobrescribe y el resultado es revisable en el estudio antes de guardar. Empezar por un prototipo medible en la CLI antes de tocar la interfaz.
 
-#### P1-14 — Perfiles de QC y reporte exportable
+#### P1-14 — Perfiles de QC y reporte exportable — ✅ completado el 11 de agosto de 2026
 
-El compositor ya calcula CPS, largo de línea, duración, gaps y solapamientos. Falta convertirlo en instrumento de entrega: perfiles con nombre para las normas habituales, al menos un perfil editable y persistente, y exportación del reporte en CSV y PDF. Aceptación: cambiar de perfil revalida sin volver a transcribir, el reporte identifica cada incidencia con cue, medida, límite y perfil aplicado, y el documento distingue consejo de incumplimiento.
+**Lo que hay:** tres perfiles de fábrica, perfiles propios editables y persistentes, severidad por perfil y el reporte en CSV, JSON y PDF, en los nueve idiomas. Cambiar de perfil revalida al vuelo y **no recompone**: ver D-034, que es la decisión de fondo de este item.
+
+**La decisión central.** Los mismos números sirven para componer hacia una norma o para medir contra ella, y no es lo mismo. Si elegir un perfil más estricto reenvolviera las líneas en silencio, el reporte diría «0 incidencias» sobre un archivo que no es el que el usuario entregó. Está sostenido por el tipo y no sólo por la disciplina: `evaluateQc` recibe `QcMeasurableCue`, sin palabras temporizadas, así que dentro de la evaluación no hay material con el que recomponer.
+
+**La severidad pasó a ser del perfil** (D-035). `DELIVERY_BLOCKING_WARNING_CODES` se deriva ahora del perfil predeterminado en vez de estar escrita a mano, filtrando los códigos que sólo existen en el reporte para que `benchmark-core` no cambie de veredicto sobre mediciones ya tomadas.
+
+**Sobre los perfiles de fábrica, y es una advertencia deliberada:** se nombran por sus límites y **ninguno reproduce la norma de ninguna plataforma concreta**. La procedencia de cada número está escrita en el código, y el producto pide contrastarlos con la hoja de especificación del cliente. Inventar una cifra y presentarla como norma habría hecho que alguien entregue mal fiándose de nosotros.
+
+**El PDF se genera con `printToPDF` sobre una ventana oculta**, y el motivo queda anotado porque tiene aspecto de rodeo: escribir el PDF a mano con las fuentes base del formato es viable para una tabla, pero esas fuentes no tienen japonés, coreano ni chino, y este programa habla nueve idiomas. Por eso la CLI emite CSV y JSON pero **no PDF**, y lo dice en su ayuda en vez de fallar por sorpresa.
+
+**Lo que encontró la verificación adversarial**, en cuatro tandas, y es la lección de este item:
+
+- **La comprobación de caracteres por línea nunca funcionó en chino, japonés ni coreano.** Ver D-036. Es anterior a P1-14, y P1-14 la volvió grave porque el perfil publica ese límite dentro del documento que se entrega.
+- **Un cue con `lines: []` y texto largo salía limpio.** Las medidas por línea recorren `cue.lines`; sobre cero líneas no medían nada, y el documento no lo declaraba. Ahora se exige que las líneas y el texto digan las mismas palabras.
+- **El perfil publicaba «2 líneas» como límite y no contaba las líneas.** La primera tanda lo tapó con una advertencia declarada; se cerró midiéndolo de verdad, con `too_many_lines` como código del reporte y no del compositor.
+- **Exportar reventaba en cinco de los nueve idiomas.** La unidad de caracteres por segundo lleva barra en alemán, francés, japonés, coreano y chino, y la regla de invariante 8 prohibía cualquier barra en el nombre del perfil. Se rechaza ahora la **forma de ruta**, no la barra: lo que esa invariante protege es que el programa no filtre una ruta que conoce, y «文字/秒» no es una ruta.
+- **Contaminación de prototipo en cinco juegos cerrados.** `"__proto__" in OBJETO` es `true`, así que cinco nombres heredados pasaban por valores válidos y acababan dentro del documento entregado —la unidad de una medida, el formato de exportación—. Se comprueba con `Object.hasOwn` y nunca con `in`.
+- **Las pruebas nuevas no estaban en la suite.** Medido: de 21 mutaciones deliberadas, 20 dejaban `pnpm test` en verde. Es el defecto de P1-19 por otra puerta: lo escrito no protege nada hasta que se ejecuta.
+
+**Frontera de confianza declarada:** `qc:export` recibe el informe ya medido, no los cues, así que el proceso principal no puede volver a medirlo. Lo que el informe **declara sobre sí mismo** —severidad, recuentos, códigos no comprobados, formato de los códigos de tiempo— se re-deriva y no se acepta; lo que el informe **mide** se acepta del renderer, que es código propio detrás de `contextIsolation` y `sandbox`. Cerrar también eso pediría enviar los cues junto al informe.
 
 #### P1-15 — Detección de cambios de plano y snap
 
@@ -645,3 +664,13 @@ Una tarea no se considera terminada hasta que:
 6. Se actualizaron `PROJECT_HANDOFF.md` y esta matriz.
 7. Si afecta distribución, se probó fuera del árbol de desarrollo.
 8. La afirmación de calidad está respaldada por evidencia real, no sólo por compatibilidad declarada del modelo.
+
+#### P1-20 — El compositor separa los caracteres CJK con espacios
+
+**Encontrado el 11 de agosto de 2026 mientras se medía el alcance de D-036.** No es un problema de control de calidad sino de composición, y por eso queda fuera de P1-14.
+
+`wrapWords` reparte los tokens que llegan del alineador y los une con un espacio, que es lo correcto en las escrituras que separan palabras así. En chino y japonés no se separan: un cue compuesto sale como `字 字 字 字` en vez de `字字字字`. Eso es tipografía incorrecta, infla el recuento de caracteres por línea de la propia salida y hace que un cliente japonés rechace la entrega a la primera mirada, antes de leer nada.
+
+Tiene además un efecto colateral que conviene entender: como la salida propia sí lleva espacios, la comprobación de caracteres por línea sí se aplicaba a lo que compone Sincro. El punto ciego de D-036 mordía sólo en **SRT importados y cues editados a mano** —justo el caso que sirve P1-14, abrir la entrega de otro para medirla—, que es la razón de que llevara tanto tiempo sin verse.
+
+**Aceptación:** un cue compuesto en chino o japonés no contiene espacios entre caracteres; el corte de línea se decide por ancho y no por espacios; una mezcla de latino y CJK en el mismo cue conserva los espacios del tramo latino; y el SRT que se entregaba antes de este cambio se puede seguir reproduciendo para no romper entregas anteriores, con el mismo criterio que `--gap 1` en P1-18.

@@ -2,7 +2,12 @@ import type {
   LocalTranslationProfile,
   TranslationLanguage
 } from "../../../packages/translation-core/src/index.js";
-import type { MinGapMode } from "../../../packages/subtitle-core/src/index.js";
+import type {
+  MinGapMode,
+  QcFrameRate,
+  QcProfile,
+  QcReport
+} from "../../../packages/subtitle-core/src/index.js";
 
 export type DesktopStage =
   | "analyzing"
@@ -466,6 +471,114 @@ export interface DesktopRetentionPolicy {
   days: Record<Exclude<DesktopStorageCategory, "queue">, number>;
 }
 
+/**
+ * Estado completo de los perfiles de QC (P1-14).
+ *
+ * Va entero en cada respuesta —fábrica, usuario y seleccionado— porque la lista y la selección son
+ * un solo estado: devolver sólo lo que cambió obligaría al renderer a recomponerlo, y ahí es donde
+ * aparecen las listas que muestran un perfil que ya se borró.
+ */
+export interface DesktopQcProfilesSnapshot {
+  /** Los de fábrica primero y los del usuario después, en orden estable. */
+  profiles: QcProfile[];
+  /**
+   * El perfil elegido, que persiste entre sesiones.
+   *
+   * Siempre apunta a un perfil de la lista: si el guardado ya no existe —lo borró el usuario, o
+   * venía de una versión anterior—, el proceso principal vuelve al predeterminado al leerlo, en vez
+   * de dejar una selección colgando que mediría con otra cosa.
+   */
+  selectedProfileId: string;
+  /**
+   * Cuántos perfiles del usuario se descartaron por ilegibles al leer el archivo de ajustes.
+   *
+   * Existe porque `normalizeUserQcProfile` invalida el perfil entero cuando un límite no se puede
+   * leer —sustituirlo daría un reporte que mide otra cosa y no lo dice—, y sin este campo el perfil
+   * que alguien guardó desaparecería de la lista sin explicación: pérdida silenciosa de datos del
+   * usuario. La interfaz tiene que poder decir «se descartaron N perfiles ilegibles». Es el mismo
+   * criterio de `MinGapSource`: declarar lo que no se sabe en vez de fingir que no pasó nada.
+   *
+   * Va el recuento y no los identificadores porque un perfil ilegible puede tener el identificador
+   * ilegible también, y porque el nombre lo escribe el usuario (invariante 8).
+   */
+  discardedProfileCount: number;
+  /**
+   * En qué estado se leyó el archivo de perfiles.
+   *
+   * Son tres cosas distintas y por eso no es un booleano. `corrupt` es «el archivo está roto y no
+   * va a arreglarse solo»: la aplicación sigue con los de fábrica y el del usuario se aparta.
+   * `unavailable` es «ahora mismo no se puede leer» —el antivirus lo tiene abierto, el agente de
+   * copia de seguridad lo bloqueó— y ahí los perfiles del usuario **siguen existiendo**: enseñar la
+   * lista corta como si los hubiera perdido le haría rehacerlos encima de los que ya tiene.
+   * El almacén ya distinguía los tres estados; sin este campo se perdían al cruzar el puente.
+   */
+  storeStatus: "ok" | "corrupt" | "unavailable";
+}
+
+/**
+ * Evaluar un documento contra un perfil.
+ *
+ * **Evaluar no recompone.** Se miden los cues tal y como están, incluidas las ediciones a mano del
+ * estudio, y la respuesta no trae cues: cambiar de perfil vuelve a medir y no reescribe el archivo
+ * que el usuario ya entregó. Recomponer hacia un perfil es otra acción, explícita, y no vive aquí.
+ */
+export interface DesktopQcEvaluateRequest {
+  profileId: string;
+  cues: DesktopStudioCue[];
+  /**
+   * Duración del medio. Ausente significa que no se conoce, y entonces el reporte declara que no
+   * pudo comprobar si algún cue termina después del medio, en vez de darlo por bueno.
+   */
+  mediaDurationMs?: number;
+  /**
+   * Cadencia para los códigos de tiempo. Ausente o null: el reporte va en milisegundos y lo dice.
+   * El renderer sólo conoce el decimal (`DesktopMediaInspection.frameRate`) y manda `{ fps }`; el
+   * proceso principal, que sí tiene la inspección, puede completar la fracción exacta.
+   */
+  frameRate?: QcFrameRate | null;
+  /** Nombre del documento medido, **sin ruta** (invariante 8). */
+  documentName?: string;
+}
+
+/**
+ * `pdf` se queda declarado aunque su generador todavía no exista: es el documento legible que se
+ * entrega al cliente y quitarlo obligaría a tocar este contrato otra vez. Mientras no exista, el
+ * proceso principal debe **rechazarlo con un motivo**, nunca escribir un archivo a medias.
+ */
+export type DesktopQcExportFormat = "csv" | "pdf" | "json";
+
+export interface DesktopQcExportRequest {
+  /**
+   * El reporte tal y como se le enseñó al usuario.
+   *
+   * **No se vuelve a medir ni un cue** en el proceso principal: reevaluar abriría la puerta a que el
+   * archivo entregado dijera algo distinto de la pantalla desde la que se pidió. Lo que sí hace
+   * `validateQcReport` es dejar el documento coherente consigo mismo —la severidad de cada
+   * incidencia sale del perfil que el propio informe lleva dentro, las de códigos apagados se caen y
+   * los dos recuentos se rehacen sumando las que quedan—, porque un archivo cuya cabecera dice «0
+   * incumplimientos» encima de una tabla que lista tres es peor que no exportarlo. Para un informe
+   * salido de `evaluateQc` esas derivaciones devuelven exactamente lo que ya traía.
+   */
+  report: QcReport;
+  format: DesktopQcExportFormat;
+  /**
+   * Idioma de la interfaz, con el mismo tipo y semántica que en `DesktopDiagnosticRequest`.
+   *
+   * Viaja aquí porque **el PDF es el documento legible y traducido** y se genera en el proceso
+   * principal, que no tiene forma de saber en qué idioma está la interfaz. El CSV y el JSON no lo
+   * usan: sus cabeceras, códigos y unidades son estables en inglés a propósito, para que el idioma
+   * del programa no se convierta en parte del contrato del archivo. Ver `QC_CSV_COLUMNS`.
+   */
+  interfaceLanguage: string;
+  /** Nombre sugerido, sin ruta ni extensión. El proceso principal lo sanea y añade la extensión. */
+  suggestedName?: string;
+}
+
+export interface DesktopQcExportResult {
+  path: string;
+  format: DesktopQcExportFormat;
+}
+
 export interface SincroDesktopApi {
   getComputeCapabilities(): Promise<DesktopComputeCapabilities>;
   getModels(): Promise<DesktopModelsSnapshot>;
@@ -495,6 +608,28 @@ export interface SincroDesktopApi {
   saveStudio(request: DesktopStudioSaveRequest): Promise<DesktopStudioSaveResult>;
   conformStudio(request: DesktopConformRequest): Promise<DesktopConformResult>;
   onConformProgress(listener: (progress: DesktopConformProgress) => void): () => void;
+  listQcProfiles(): Promise<DesktopQcProfilesSnapshot>;
+  /**
+   * Crea o actualiza un perfil del usuario. **Rechaza el identificador de uno de fábrica y fuerza el
+   * origen a `user`**: los de fábrica son la referencia con la que se compara y tienen que seguir
+   * significando lo mismo en todas las instalaciones. Son dos respuestas distintas a propósito y así
+   * lo implementa `normalizeUserQcProfile`: el identificador es lo que decide con qué perfil se
+   * midió —suplantarlo sí cambiaría un veredicto— mientras que el origen es sólo de dónde salió, y
+   * corregirlo no le quita al usuario el perfil que quiso guardar.
+   *
+   * El objeto cruza el puente sin validar —en `preload` es `unknown` y no hay dónde comprobarlo—,
+   * así que **el manejador del proceso principal tiene que pasarlo por `normalizeUserQcProfile`
+   * antes de persistir nada**: es lo único que separa un archivo de ajustes de un perfil en el que
+   * se pueda confiar para medir.
+   */
+  saveQcProfile(profile: QcProfile): Promise<DesktopQcProfilesSnapshot>;
+  /** Borra un perfil del usuario. Si era el seleccionado, la selección vuelve al predeterminado. */
+  deleteQcProfile(id: string): Promise<DesktopQcProfilesSnapshot>;
+  /** Fija el perfil que persiste entre sesiones. No revalida nada por su cuenta. */
+  selectQcProfile(id: string): Promise<DesktopQcProfilesSnapshot>;
+  evaluateQcDocument(request: DesktopQcEvaluateRequest): Promise<QcReport>;
+  /** `null` cuando el usuario cierra el diálogo de guardado, igual que `exportDiagnostics`. */
+  exportQcReport(request: DesktopQcExportRequest): Promise<DesktopQcExportResult | null>;
   exportDiagnostics(request: DesktopDiagnosticRequest): Promise<DesktopDiagnosticResult | null>;
   listJobLogs(): Promise<DesktopJobLogSummary[]>;
   readJobLog(jobId: string): Promise<DesktopJobLogDocument>;

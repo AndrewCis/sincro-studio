@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { stat, unlink, writeFile } from "node:fs/promises";
+import { rm, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } from "electron";
@@ -26,7 +26,13 @@ import {
   sidecarDirectory
 } from "../../../packages/platform-core/src/index.js";
 import { inspectPythonRuntime } from "../../../packages/python-runtime/src/index.js";
-import { DEFAULT_SUBTITLE_CONFIG, MIN_GAP_RANGE_MS } from "../../../packages/subtitle-core/src/index.js";
+import {
+  DEFAULT_SUBTITLE_CONFIG,
+  evaluateQc,
+  MIN_GAP_RANGE_MS,
+  type QcReport
+} from "../../../packages/subtitle-core/src/index.js";
+import { qcReportToCsv, qcReportToJson } from "../../../packages/subtitle-core/src/qc-report.js";
 import { runAzureDesktopJob } from "./azure-job.js";
 import { AzureRuntime } from "./azure-runtime.js";
 import type {
@@ -41,6 +47,8 @@ import type {
   DesktopModelsSnapshot,
   DesktopJobProgress,
   DesktopJobResult,
+  DesktopQcExportResult,
+  DesktopQcProfilesSnapshot,
   DesktopRetentionPolicy,
   DesktopStage,
   DesktopStoragePlan,
@@ -65,6 +73,8 @@ import { inspectForDesktop, runLocalDesktopJob } from "./local-job.js";
 import { createPreviewMediaResponse } from "./media-preview.js";
 import { DesktopJobStore } from "./job-store.js";
 import { NleBridge, type NleBridgeJobRequest } from "./nle-bridge.js";
+import { renderQcReportPdf } from "./qc-pdf.js";
+import { QcProfileStore } from "./qc-profile-store.js";
 import { AudioRecordingStore } from "./recording-store.js";
 import { RemoteMediaService } from "./remote-media.js";
 import {
@@ -95,7 +105,11 @@ import {
   saveEditedStudioOutputs,
   type StudioSourceDocument
 } from "./studio.js";
-import { validateStartLocalJobRequest } from "./validation.js";
+import {
+  validateQcEvaluateRequest,
+  validateQcExportRequest,
+  validateStartLocalJobRequest
+} from "./validation.js";
 import { describeNavigationTarget, isOwnInterface } from "./window-security.js";
 
 protocol.registerSchemesAsPrivileged([{
@@ -166,6 +180,14 @@ const remoteMedia = new RemoteMediaService(
   repositoryRoot
 );
 const recordingStore = new AudioRecordingStore(join(app.getPath("userData"), "recordings"));
+/**
+ * Perfiles de control de calidad del usuario (P1-14).
+ *
+ * Junto al resto de ajustes y no dentro de `artifacts`: sobreviven a un trabajo, a la limpieza de
+ * disco y a que el usuario vacíe la cola. Un archivo ilegible aquí no puede impedir el arranque, y
+ * por eso la lectura degrada a los perfiles de fábrica en vez de lanzar; ver `qc-profile-store.ts`.
+ */
+const qcProfileStore = new QcProfileStore(join(app.getPath("userData"), "qc-profiles.json"));
 const fallbackOutputRoot = join(app.getPath("documents"), "Sincro Studio", "Subtítulos");
 const jobStore = new DesktopJobStore(join(app.getPath("userData"), "sincro-studio.sqlite"), {
   artifactRoot: join(app.getPath("userData"), "artifacts"),
@@ -951,6 +973,63 @@ function registerIpc(): void {
     approvedOutputs.add(resolve(result.qaPath));
     return result;
   });
+  // Control de calidad (P1-14). Los cinco primeros canales no tocan el medio ni el trabajo: leen y
+  // escriben ajustes, o miden en memoria lo que el renderer ya tiene delante.
+  ipcMain.handle("qc:profiles:list", (): Promise<DesktopQcProfilesSnapshot> => qcProfileStore.snapshot());
+  ipcMain.handle("qc:profiles:save", (_event, value: unknown): Promise<DesktopQcProfilesSnapshot> =>
+    qcProfileStore.save(value));
+  ipcMain.handle("qc:profiles:delete", (_event, value: unknown): Promise<DesktopQcProfilesSnapshot> =>
+    qcProfileStore.remove(value));
+  ipcMain.handle("qc:profiles:select", (_event, value: unknown): Promise<DesktopQcProfilesSnapshot> =>
+    qcProfileStore.select(value));
+  ipcMain.handle("qc:evaluate", async (_event, value: unknown): Promise<QcReport> => {
+    const request = validateQcEvaluateRequest(value);
+    // El perfil se resuelve aquí y no viaja desde el renderer: medir con lo que llegue por el puente
+    // permitiría enseñar un informe con unos límites y guardarlo con otros.
+    const profile = await qcProfileStore.profile(request.profileId);
+    return evaluateQc({
+      cues: request.cues,
+      profile,
+      // El reloj se lee aquí porque `evaluateQc` es pura a propósito: quien mide no puede depender
+      // del momento en que se le llama.
+      generatedAt: new Date().toISOString(),
+      ...(request.mediaDurationMs === undefined ? {} : { mediaDurationMs: request.mediaDurationMs }),
+      ...(request.frameRate === undefined ? {} : { frameRate: request.frameRate }),
+      ...(request.documentName === undefined ? {} : { documentName: request.documentName })
+    });
+  });
+  ipcMain.handle("qc:export", async (event, value: unknown): Promise<DesktopQcExportResult | null> => {
+    const request = validateQcExportRequest(value);
+    const target = BrowserWindow.fromWebContents(event.sender);
+    // El nombre ya viene saneado de `validateQcExportRequest`, que le quita separadores y caracteres
+    // ilegales; llega ausente cuando no quedaba nada utilizable.
+    const base = request.suggestedName ?? `Sincro Studio control de calidad ${timestamp()}`;
+    const options: Electron.SaveDialogOptions = {
+      title: "Exportar informe de control de calidad",
+      defaultPath: join(app.getPath("documents"), `${base}.${request.format}`),
+      filters: [{
+        name: request.format === "csv" ? "Informe CSV" : request.format === "pdf" ? "Informe PDF" : "Informe JSON",
+        extensions: [request.format]
+      }]
+    };
+    const selection = target
+      ? await dialog.showSaveDialog(target, options)
+      : await dialog.showSaveDialog(options);
+    if (selection.canceled || !selection.filePath) return null;
+    if (request.format === "pdf") {
+      const pdf = await renderQcReportPdf({
+        report: request.report,
+        language: request.interfaceLanguage,
+        temporaryDirectory: join(app.getPath("userData"), "qc-reports")
+      });
+      await writeFile(selection.filePath, pdf, { flag: "w" });
+    } else {
+      const document = request.format === "csv" ? qcReportToCsv(request.report) : qcReportToJson(request.report);
+      await writeFile(selection.filePath, document, { encoding: "utf8", flag: "w" });
+    }
+    approvedOutputs.add(resolve(selection.filePath));
+    return { path: selection.filePath, format: request.format };
+  });
   ipcMain.handle("window:fullscreen:set", (event, value: unknown) => {
     if (typeof value !== "boolean") throw new TypeError("El estado de pantalla completa no es válido.");
     const target = BrowserWindow.fromWebContents(event.sender);
@@ -1262,6 +1341,12 @@ void app.whenReady().then(async () => {
     console.error("[nle] No se pudo iniciar el puente local:", error);
   });
   createWindow();
+  // Si la aplicación se cerró de golpe mientras imprimía un informe, el HTML temporal se quedó en el
+  // disco con los subtítulos del usuario dentro. Se limpia al arrancar, que es el único momento en
+  // el que se sabe que no hay ninguno imprimiéndose. El error no se enseña con su ruta: lleva el
+  // nombre del usuario (invariante 8).
+  void rm(join(app.getPath("userData"), "qc-reports"), { recursive: true, force: true })
+    .catch(() => console.warn("[qc] No se pudo limpiar la carpeta temporal de informes."));
   // Después de la ventana y sin esperarlo: la política es opcional y no puede retrasar el arranque.
   void runAutomaticRetention().catch((error: unknown) => {
     console.error("[retención] No se pudo aplicar la política automática:", error);

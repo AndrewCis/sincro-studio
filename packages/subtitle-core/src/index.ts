@@ -197,14 +197,26 @@ export function isMinGapMode(value: unknown): value is MinGapMode {
 /** Avoids flagging harmless rounding-level deviations above the editorial target. */
 export const READING_SPEED_WARNING_MARGIN = 1;
 
-export type SubtitleWarningCode =
-  | "line_too_long"
-  | "reading_speed"
-  | "duration"
-  | "overlap"
-  | "empty"
-  | "past_media"
-  | "short_gap";
+/**
+ * Techo de la duración de un cue, en milisegundos.
+ *
+ * El intervalo sólo exigía que el máximo no fuera menor que el mínimo, así que un perfil con once
+ * días de duración máxima se guardaba sin protestar: el código `duration` dejaba de poder saltar por
+ * arriba y el reporte seguía publicando ese número entre sus límites, como si midiera algo. Un
+ * minuto ya es varias veces el cue más largo que admite cualquier norma de entrega, así que el techo
+ * no estorba a nadie y cierra el hueco.
+ */
+export const MAX_CUE_DURATION_MS = 60_000;
+
+/**
+ * Los códigos de aviso. **Se derivan de `QC_WARNING_CODES`, que es la única lista.**
+ *
+ * Antes eran dos listas escritas a mano —esta unión y aquella enumeración— y sólo una de las dos
+ * rompía la compilación al olvidarse: añadir un código a la unión dejaba la enumeración corta, y con
+ * ella `DELIVERY_BLOCKING_WARNING_CODES`, que es exactamente la ceguera que D-029 prohíbe. Derivarla
+ * deja un solo sitio donde añadir un código, y añadirlo ahí rompe lo que falte por mapear.
+ */
+export type SubtitleWarningCode = (typeof QC_WARNING_CODES)[number];
 
 export interface SubtitleWarning {
   code: SubtitleWarningCode;
@@ -213,22 +225,236 @@ export interface SubtitleWarning {
 }
 
 /**
- * Códigos que invalidan una entrega de SRT.
+ * Severidad de un código bajo un perfil de QC (P1-14).
  *
- * Vive aquí y no en cada consumidor porque D-029 pide que «cualquier consumidor que enumere códigos»
- * contemple los nuevos: con la lista repartida a mano, añadir un código dejaba el QA propio ciego
- * justo a la regla recién añadida. `reading_speed` y `duration` quedan fuera a propósito: son
- * criterio editorial —un cue rápido o corto se entrega y se discute—, mientras que un solape, un
- * cue vacío, una línea partida de más, un cue fuera del medio o dos cues pegados hacen que la casa
- * de subtitulado devuelva el archivo.
+ * `blocking` es incumplimiento —la casa de subtitulado devuelve el archivo—, `advisory` es consejo
+ * editorial —se entrega y se discute con el cliente— y `off` es «este perfil no lo comprueba».
+ *
+ * Es **por perfil** y no una lista global porque la frontera entre consejo e incumplimiento la pone
+ * el contrato de entrega, no el programa: hay normas donde la velocidad de lectura es contractual y
+ * devuelven el archivo por ella, y otras donde es orientativa. Con una sola lista global sólo se
+ * podía tener razón en una de las dos.
  */
-export const DELIVERY_BLOCKING_WARNING_CODES: readonly SubtitleWarningCode[] = [
+export type QcSeverity = "blocking" | "advisory" | "off";
+
+/** Severidad con la que una incidencia puede llegar al reporte. `off` no produce incidencias. */
+export type QcIssueSeverity = Exclude<QcSeverity, "off">;
+
+/**
+ * Los códigos que **el compositor** avisa, en el orden en que se enumeran en un reporte: primero lo
+ * estructural, después lo editorial. **Es la única lista**: `SubtitleWarningCode` sale de aquí, así
+ * que éste es el único sitio donde se puede añadir uno y no hay ninguno donde olvidarlo.
+ *
+ * Añadirlo aquí rompe la compilación de todo lo que tiene que mapearlo —`QcSeverityMap` es un
+ * `Record` completo y el `switch` de `subtitleWarningMessage` es exhaustivo—, y la lista derivada de
+ * códigos que invalidan una entrega, las filas `check` del reporte y el guardián de tipo salen ya
+ * con el nuevo, en este mismo orden.
+ */
+export const QC_WARNING_CODES = [
   "overlap",
   "empty",
   "past_media",
   "line_too_long",
-  "short_gap"
+  "short_gap",
+  "duration",
+  "reading_speed"
+] as const;
+
+/**
+ * Códigos que **sólo existen en el reporte de QC**: el perfil les pone severidad y el documento les
+ * dedica su fila `check` como a los demás, pero `validateCues` no los emite jamás.
+ *
+ * Son dos juegos y no uno por lo que cuelga del primero: los avisos del compositor los cuenta media
+ * aplicación —la cola, el estudio, el `.qa.json` y `DELIVERY_BLOCKING_WARNING_CODES`, con el que
+ * `benchmark-core` decide si una entrega pasa—, así que meter aquí un código nuevo cambiaría de
+ * golpe lo que todo eso considera un defecto. Y no haría falta: `too_many_lines` no es un aviso de
+ * composición —`wrapWords` nunca produce un cue con más líneas de las que le piden— sino una medida
+ * de conformidad sobre el archivo tal y como está, que es justo lo que el reporte existe para hacer.
+ *
+ * `too_many_lines` cuenta las líneas del cue contra `QcLimits.maxLines`. Se mide porque un perfil de
+ * entrega que publica «límite: 2 líneas» y devuelve cero incidencias sobre un archivo ajeno de seis
+ * líneas es un aval falso, y porque un cue de tres líneas donde la especificación dice dos es un
+ * rechazo de entrega, no un detalle estético.
+ */
+export const QC_REPORT_ONLY_CODES = ["too_many_lines"] as const;
+
+/** Un código que sólo vive en el reporte. Ver `QC_REPORT_ONLY_CODES`. */
+export type QcReportOnlyCode = (typeof QC_REPORT_ONLY_CODES)[number];
+
+/** Todo lo que un perfil puntúa: los avisos del compositor más los códigos propios del reporte. */
+export type QcCode = SubtitleWarningCode | QcReportOnlyCode;
+
+/**
+ * Todos los códigos del reporte, en su orden estable. Los del compositor van delante porque su lista
+ * es la que fija `SubtitleWarningCode`: intercalarlos obligaría a escribir una tercera lista a mano,
+ * que es exactamente lo que estas dos existen para no tener.
+ */
+export const QC_CODES: readonly QcCode[] = [...QC_WARNING_CODES, ...QC_REPORT_ONLY_CODES];
+
+export type QcSeverityMap = Readonly<Record<QcCode, QcSeverity>>;
+
+/**
+ * Separación estructural mínima entre dos cues, en milisegundos.
+ *
+ * No es criterio editorial: dos cues que comparten un milisegundo se solapan para cualquier
+ * reproductor. Por eso un perfil con `minGapMs: 0` sigue reportando `overlap` a partir de aquí.
+ */
+export const STRUCTURAL_GAP_MS = 1;
+
+/**
+ * Los límites que un perfil declara. Son sólo números; medir es aplicarlos en sólo lectura.
+ */
+export interface QcLimits {
+  maxCharactersPerLine: number;
+  /**
+   * Líneas por cue. Sirve para dos cosas a la vez y por eso se declara aquí: es el límite con el que
+   * **recompone** el compositor y el que el reporte **mide**, con el código `too_many_lines`.
+   *
+   * Se mide desde fuera del compositor —ver `QC_REPORT_ONLY_CODES`— porque ahí el cue ya está
+   * escrito: el archivo puede venir de `parseSrt`, de otra casa o de una edición a mano del estudio,
+   * y entonces las líneas son las que son. Publicarlo como límite sin contarlas era un aval falso:
+   * un archivo ajeno de seis líneas —el caso de uso entero de `factory-structural`— salía con cero
+   * incidencias bajo una fila que decía «límite: 2 líneas».
+   */
+  maxLines: number;
+  minDurationMs: number;
+  maxDurationMs: number;
+  maxCharactersPerSecond: number;
+  minGapMs: number;
+}
+
+/**
+ * Un perfil de QC: un nombre, unos límites y qué severidad tiene cada código bajo ellos.
+ *
+ * **Un perfil MIDE, no RECOMPONE.** Cambiar de perfil vuelve a evaluar los cues tal y como están y
+ * no reescribe ni uno. El motivo es que el reporte es un instrumento de medida: si elegir un perfil
+ * más estricto reenvolviera las líneas en silencio, el documento diría «0 incidencias» sobre un
+ * archivo distinto del que el usuario ya entregó, y estaría mintiendo. Recomponer hacia un perfil es
+ * una acción aparte y explícita; su único puente es `subtitleConfigFromQcProfile`.
+ */
+export interface QcProfile {
+  /**
+   * Identificador estable. Es lo que se persiste entre sesiones y lo que la interfaz usa para
+   * traducir el nombre de un perfil de fábrica, así que no cambia aunque cambie el nombre.
+   */
+  id: string;
+  /**
+   * Nombre visible. Los de fábrica se llaman por sus límites a propósito, para que nadie los lea
+   * como un sello de conformidad; los del usuario los escribe el usuario. La interfaz puede
+   * sustituirlo por su traducción antes de exportar: lo que no cambia es el `id`.
+   */
+  name: string;
+  origin: "factory" | "user";
+  limits: QcLimits;
+  severity: QcSeverityMap;
+}
+
+/** Severidad de fábrica: exactamente la que estaba escrita a mano antes de que hubiera perfiles. */
+const DEFAULT_QC_SEVERITY: QcSeverityMap = {
+  overlap: "blocking",
+  empty: "blocking",
+  past_media: "blocking",
+  line_too_long: "blocking",
+  short_gap: "blocking",
+  // Criterio editorial: un cue rápido o corto se entrega y se discute, no devuelve el archivo.
+  duration: "advisory",
+  reading_speed: "advisory",
+  // Y las líneas de más no: una tercera línea donde la especificación dice dos tapa imagen y la casa
+  // de subtitulado devuelve el archivo, igual que una línea demasiado larga. Ver `QC_REPORT_ONLY_CODES`.
+  too_many_lines: "blocking"
+};
+
+/** El perfil con el que se mide cuando el usuario no ha elegido ninguno. */
+export const DEFAULT_QC_PROFILE_ID = "factory-default";
+
+/**
+ * Perfiles de fábrica: éste y los dos de `FACTORY_QC_PROFILES`, que se declaran justo debajo.
+ *
+ * **De dónde sale cada número, y qué no son estos perfiles.** Ninguno reproduce la norma de una
+ * plataforma ni de una casa de subtitulado concreta, y este programa no puede afirmar que lo haga:
+ * esas hojas de especificación son documentos privados que cambian por cliente, por contrato y por
+ * idioma. Están nombrados por sus límites a propósito, para que nadie los lea como un sello de
+ * conformidad. **Antes de entregar, contrasta cada número con la hoja de especificación de tu
+ * cliente**; si no coincide, crea un perfil propio, que para eso existen los del usuario.
+ *
+ * **Los nombres enumeran sólo parte de lo que el reporte mide, nunca más.** Se quedaron sin el «× 2»
+ * de las líneas por cue cuando el reporte no las comprobaba; ahora sí las cuenta —ver
+ * `QcLimits.maxLines`— y el nombre sigue sin decirlo, que es el lado seguro: un nombre corto no
+ * promete nada, y la lista completa de lo comprobado está en las filas `check` del documento. La
+ * velocidad de lectura se mide con la tolerancia que el propio reporte declara en la fila
+ * `limit,reading_speed_tolerance`.
+ *
+ * - `factory-default` reproduce exactamente `DEFAULT_SUBTITLE_CONFIG` —los límites con los que este
+ *   programa lleva componiendo desde el principio— y la severidad de siempre. Sus 80 ms son dos
+ *   fotogramas a 25 fps (D-029, D-030).
+ * - `factory-strict` es el predeterminado apretado por una regla declarada, no por una norma
+ *   externa: línea más corta —37 caracteres es el ancho conservador que el subtitulado europeo
+ *   heredó de la línea de teletexto de 40 columnas menos márgenes—, lectura más lenta, un segundo
+ *   menos de duración máxima y 100 ms de separación, que son dos fotogramas y medio a 25 fps y
+ *   siguen bastando si el material acaba entregándose a 24. Además mide **la velocidad de lectura y
+ *   la duración como incumplimiento**: es el caso que justifica que la severidad sea por perfil.
+ * - `factory-structural` sirve para revisar un archivo ajeno: comprueba sólo lo que hace que se
+ *   rechace por formato y **apaga a propósito** la velocidad de lectura y la duración. El reporte
+ *   enumera lo apagado, que es lo que permite que `off` exista sin convertir el documento en un aval
+ *   falso.
+ */
+export const DEFAULT_QC_PROFILE: QcProfile = {
+  id: DEFAULT_QC_PROFILE_ID,
+  name: "Predeterminado · 42 caracteres · 17 cps · 80 ms",
+  origin: "factory",
+  limits: qcLimitsFromSubtitleConfig(DEFAULT_SUBTITLE_CONFIG),
+  severity: DEFAULT_QC_SEVERITY
+};
+
+/** Ver `DEFAULT_QC_PROFILE`: los tres perfiles de fábrica, en el orden en que se ofrecen. */
+export const FACTORY_QC_PROFILES: readonly QcProfile[] = [
+  DEFAULT_QC_PROFILE,
+  {
+    id: "factory-strict",
+    name: "Estricto · 37 caracteres · 15 cps · 100 ms",
+    origin: "factory",
+    limits: {
+      maxCharactersPerLine: 37,
+      maxLines: 2,
+      minDurationMs: 1_000,
+      maxDurationMs: 6_000,
+      maxCharactersPerSecond: 15,
+      minGapMs: 100
+    },
+    severity: { ...DEFAULT_QC_SEVERITY, duration: "blocking", reading_speed: "blocking" }
+  },
+  {
+    id: "factory-structural",
+    name: "Sólo estructura · 42 caracteres · 80 ms",
+    origin: "factory",
+    limits: qcLimitsFromSubtitleConfig(DEFAULT_SUBTITLE_CONFIG),
+    severity: { ...DEFAULT_QC_SEVERITY, duration: "off", reading_speed: "off" }
+  }
 ];
+
+/** Códigos que el perfil trata como incumplimiento, en el orden de `QC_CODES`. */
+export function qcBlockingCodes(profile: QcProfile): QcCode[] {
+  return QC_CODES.filter((code) => profile.severity[code] === "blocking");
+}
+
+/**
+ * Códigos que invalidan una entrega de SRT **con el perfil predeterminado**.
+ *
+ * Vive aquí y no en cada consumidor porque D-029 pide que «cualquier consumidor que enumere códigos»
+ * contemple los nuevos: con la lista repartida a mano, añadir un código dejaba el QA propio ciego
+ * justo a la regla recién añadida. Desde P1-14 se **deriva** del perfil predeterminado en vez de
+ * escribirse a mano, de modo que quien no elige perfil obtiene exactamente el veredicto de antes y
+ * la severidad deja de tener dos verdades. Quien sí tiene un perfil a mano debe usar
+ * `qcBlockingCodes(perfil)`: esta constante ya no habla por él.
+ *
+ * **Se filtra a los códigos que el compositor puede emitir de verdad**, y ese filtro es la mitad del
+ * contrato. Quien la consume compara contra los avisos de `validateCues` —`benchmark-core` hace
+ * `warnings.some(...)`—, así que un código que sólo existe en el reporte nunca podría aparecer ahí:
+ * dejarlo entrar no cambiaría un veredicto, pero convertiría la lista en una promesa de comprobar
+ * algo que por esa vía no se comprueba. Ver `QC_REPORT_ONLY_CODES`.
+ */
+export const DELIVERY_BLOCKING_WARNING_CODES: readonly SubtitleWarningCode[] =
+  qcBlockingCodes(DEFAULT_QC_PROFILE).filter(isSubtitleWarningCode);
 
 export interface SubtitleCue {
   id: number;
@@ -303,6 +529,11 @@ function validateConfig(config: SubtitleConfig): void {
   if (config.minDurationMs < 1 || config.maxDurationMs < config.minDurationMs) {
     throw new RangeError("El intervalo de duración de cues no es válido.");
   }
+  if (config.maxDurationMs > MAX_CUE_DURATION_MS) {
+    throw new RangeError(
+      `La duración máxima de un cue no puede pasar de ${MAX_CUE_DURATION_MS} milisegundos.`
+    );
+  }
   if (
     !Number.isInteger(config.minGapMs)
     || config.minGapMs < MIN_GAP_RANGE_MS.minimum
@@ -322,7 +553,7 @@ function validateConfig(config: SubtitleConfig): void {
  * «sin exigencia editorial», y reproduce exactamente la salida anterior a P1-18, igual que 1.
  */
 function requiredGapMs(config: SubtitleConfig): number {
-  return Math.max(1, config.minGapMs);
+  return Math.max(STRUCTURAL_GAP_MS, config.minGapMs);
 }
 
 function shouldBreakBefore(current: WordTiming[], next: WordTiming, config: SubtitleConfig): boolean {
@@ -397,45 +628,24 @@ function buildCues(groups: WordTiming[][], config: SubtitleConfig): SubtitleCue[
   return cues;
 }
 
+/**
+ * Los avisos de siempre, en español, para la cola, el estudio y el QA propio.
+ *
+ * Desde P1-14 la medida no se calcula aquí: sale de `measureCues`, que es la misma que produce el
+ * reporte de QC. Con dos implementaciones, el estudio y el documento que el usuario entrega a su
+ * cliente podían acabar discrepando sobre el mismo archivo, y la que se corrigiera primero sería la
+ * que decidiera quién tiene razón. El texto sí se queda aquí, porque es lo único que este contrato
+ * añade: la interfaz no lo lee, traduce por código y medida.
+ */
 export function validateCues(cues: SubtitleCue[], config: SubtitleConfig): SubtitleWarning[] {
   const warnings: SubtitleWarning[] = [];
-  for (let index = 0; index < cues.length; index += 1) {
-    const cue = cues[index];
-    if (!cue) continue;
-    if (!cue.text.trim()) warnings.push({ code: "empty", cueId: cue.id, message: "El cue está vacío." });
-    if (
-      cue.endMs <= cue.startMs
-      || cue.endMs - cue.startMs < config.minDurationMs
-      || cue.endMs - cue.startMs > config.maxDurationMs
-    ) {
-      warnings.push({ code: "duration", cueId: cue.id, message: "La duración del cue está fuera del intervalo permitido." });
-    }
-    const previous = cues[index - 1];
-    const gapMs = previous ? cue.startMs - previous.endMs : Number.POSITIVE_INFINITY;
-    if (previous && gapMs <= 0) {
-      warnings.push({ code: "overlap", cueId: cue.id, message: "El cue se solapa con el anterior." });
-    } else if (previous && gapMs < config.minGapMs) {
-      // Se avisa en el cue de la derecha, igual que el solape, porque es el par lo que falla. La
-      // corrección siempre es recortar el OUT del anterior: mover este IN desincronizaría la lectura.
-      warnings.push({
-        code: "short_gap",
-        cueId: cue.id,
-        message: `Sólo hay ${gapMs} ms de separación con el cue anterior; el mínimo es ${config.minGapMs} ms.`
-      });
-    }
-    for (const line of cue.lines) {
-      const indivisible = !line.includes(" ");
-      if (line.length > config.maxCharactersPerLine && !indivisible) {
-        warnings.push({ code: "line_too_long", cueId: cue.id, message: `Una línea supera ${config.maxCharactersPerLine} caracteres.` });
-      }
-    }
-    const cps = subtitleReadingSpeed(cue.text, cue.endMs - cue.startMs);
-    if (cps > config.maxCharactersPerSecond + READING_SPEED_WARNING_MARGIN) {
-      warnings.push({ code: "reading_speed", cueId: cue.id, message: `Velocidad de lectura ${cps.toFixed(1)} cps.` });
-    }
-    if (config.mediaDurationMs !== undefined && cue.endMs > config.mediaDurationMs) {
-      warnings.push({ code: "past_media", cueId: cue.id, message: "El cue termina después del medio." });
-    }
+  // Sin los códigos que sólo existen en el reporte: éste es el aviso que cuentan la cola, el estudio
+  // y el QA propio, y añadir uno aquí cambiaría de golpe lo que toda la aplicación llama defecto.
+  // El descarte por tipo es la red por si alguna vez se miden con `reportOnly` activo por error.
+  for (const measurement of measureCues(cues, qcLimitsFromSubtitleConfig(config), config.mediaDurationMs, false)) {
+    const code = measurement.code;
+    if (!isSubtitleWarningCode(code)) continue;
+    warnings.push({ code, cueId: measurement.cueId, message: subtitleWarningMessage(code, measurement) });
   }
   return warnings;
 }
@@ -510,4 +720,773 @@ export function composeSubtitles(words: WordTiming[], overrides: Partial<Subtitl
   const cues = buildCues(toRawGroups(normalized, config), config);
   const warnings = validateCues(cues, config);
   return { cues, warnings, srt: serializeSrt(cues) };
+}
+
+/**
+ * Unidad de una medida. Va como dato y no dentro del texto porque la interfaz lo traduce a nueve
+ * idiomas y el CSV necesita el número en una columna, no dentro de una frase en español.
+ *
+ * Sólo están las unidades que una incidencia puede llevar de verdad. Las filas del CSV que no son
+ * incidencias —los límites del perfil, los recuentos, la cadencia— llevan además otras etiquetas en
+ * esa misma columna; ver `qcReportRows`.
+ */
+export type QcMeasurementUnit = "characters" | "lines" | "characters-per-second" | "milliseconds" | "none";
+
+/**
+ * Lo único que la evaluación mira de un cue.
+ *
+ * Es deliberadamente menos que un `SubtitleCue`: sin las palabras temporizadas, medir no puede
+ * recomponer aunque alguien lo intente, y un cue editado a mano en el estudio —que ya no tiene
+ * palabras que lo respalden— se mide igual que uno recién compuesto.
+ */
+export type QcMeasurableCue = Pick<SubtitleCue, "id" | "startMs" | "endMs" | "lines" | "text">;
+
+/** Una medida contra un límite, todavía sin la severidad que le pone el perfil. */
+export interface QcMeasurement {
+  code: QcCode;
+  cueId: number;
+  startMs: number;
+  endMs: number;
+  text: string;
+  /** Lo medido. `null` cuando el incumplimiento no es una magnitud: un cue vacío no tiene medida. */
+  measured: number | null;
+  /** El límite del perfil contra el que se comparó, en la misma unidad. */
+  limit: number | null;
+  unit: QcMeasurementUnit;
+}
+
+/** Una incidencia del reporte: la medida más la severidad efectiva bajo el perfil aplicado. */
+export interface QcIssue extends QcMeasurement {
+  severity: QcIssueSeverity;
+}
+
+/**
+ * Escrituras que se parten **dentro de la línea sin necesidad de un espacio**.
+ *
+ * Existen porque la exención de `line_too_long` se probaba con «no lleva espacios», y esa pregunta no
+ * es la que hay que hacer. Lo que exime a una línea larga es no poder arreglarla: un token único e
+ * irrompible —una URL, un compuesto alemán— más largo que el límite no se parte por un espacio que no
+ * existe, y acusarlo es ruido sobre el que el usuario no puede actuar. Pero en chino y en japonés no
+ * hay espacios **entre palabras** y la línea se parte casi en cualquier punto, así que con la prueba
+ * vieja una entrega en CJK no se comprobaba jamás: 90 caracteres chinos bajo un perfil de 42 salían
+ * limpios. Es el aval falso que este módulo existe para no firmar, y desde P1-14 el perfil además
+ * **publica** ese 42 dentro del documento que el usuario le manda a su cliente.
+ *
+ * - Han, hiragana, katakana y hangul: la escritura del este de Asia no separa palabras con espacios y
+ *   el salto de línea cae entre caracteres. Es el caso que motivó el arreglo.
+ * - Tailandés, lao, jemer y birmano: tampoco separan palabras con espacios. Aquí este programa no
+ *   sabe dónde está el corte —haría falta un diccionario—, pero quien subtitula sí, y el aviso le
+ *   dice algo sobre lo que puede actuar. Que el compositor no sepa partirlo no lo convierte en
+ *   irrompible; son dos preguntas distintas.
+ *
+ * Se comprueba por escritura y no por «tiene puntuación»: el guion, la barra y el punto son justo lo
+ * que lleva dentro una URL larga, que es el caso legítimo de la exención. Se usa `Script=` y no
+ * `Script_Extensions=` a propósito: con las extensiones, U+00B7 —el punto medio catalán y el que
+ * separa los nombres de los perfiles de fábrica— cuenta como han y le quitaría la exención a una
+ * línea latina sin espacios. Añadir una escritura más es añadirla a esta lista; el criterio para
+ * hacerlo es que la escritura parta entre caracteres, no que sea difícil de leer.
+ */
+const INTRA_LINE_BREAKING_SCRIPTS =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
+/**
+ * Separadores que ofrecen un corte, además del espacio corriente.
+ *
+ * No se usa `\s`, y ésa es la razón de que esto sea una lista y no una clase: `\s` incluye U+00A0 y
+ * U+202F, que existen **precisamente para prohibir el corte**, así que tomarlos por una oportunidad
+ * de partir sería justo la confusión que este arreglo deshace. Entran en cambio los espacios
+ * tipográficos —U+2000 a U+200A, U+3000— y U+200B, que es literalmente un punto de corte sin ancho y
+ * es lo que un SRT tailandés o jemer bien preparado trae dentro.
+ */
+const LINE_BREAK_OPPORTUNITIES = /[   -​ 　]/u;
+
+/**
+ * Si una línea admite algún corte, que es lo único que hace accionable el aviso `line_too_long`.
+ *
+ * Ver `INTRA_LINE_BREAKING_SCRIPTS` para el otro camino: una escritura que parte entre caracteres no
+ * necesita ningún separador.
+ */
+function isBreakableSubtitleLine(line: string): boolean {
+  return LINE_BREAK_OPPORTUNITIES.test(line) || INTRA_LINE_BREAKING_SCRIPTS.test(line);
+}
+
+/**
+ * Mide un documento contra unos límites. **Es la única implementación de qué cuenta como
+ * incidencia**: de aquí salen tanto los avisos de `validateCues` como el reporte de QC.
+ *
+ * Sólo lee. No reordena, no recompone, no toca un cue ni devuelve uno. El orden de salida es el de
+ * siempre —por cue, y dentro del cue vacío, duración, solape o separación, líneas largas, líneas de
+ * más, velocidad y fuera del medio— porque es el que ya veía el usuario en el estudio.
+ *
+ * `reportOnly` decide si se miden además los códigos que sólo existen en el reporte. Es un parámetro
+ * y no dos funciones para que siga habiendo **una sola implementación de qué cuenta como
+ * incidencia**; y no es siempre `true` porque `validateCues` alimenta la cola, el estudio y el QA
+ * propio, y ahí un código nuevo cambiaría lo que media aplicación cuenta como defecto. Ver
+ * `QC_REPORT_ONLY_CODES`.
+ */
+function measureCues(
+  cues: readonly QcMeasurableCue[],
+  limits: QcLimits,
+  mediaDurationMs: number | null | undefined,
+  reportOnly: boolean
+): QcMeasurement[] {
+  const media = usableQcMediaDurationMs(mediaDurationMs);
+  const measurements: QcMeasurement[] = [];
+  for (let index = 0; index < cues.length; index += 1) {
+    const cue = cues[index];
+    if (!cue) continue;
+    const add = (
+      code: QcCode,
+      measured: number | null,
+      limit: number | null,
+      unit: QcMeasurementUnit
+    ): void => {
+      measurements.push({
+        code,
+        cueId: cue.id,
+        startMs: cue.startMs,
+        endMs: cue.endMs,
+        text: cue.text,
+        measured,
+        limit,
+        unit
+      });
+    };
+    if (!cue.text.trim()) add("empty", null, null, "none");
+    const durationMs = cue.endMs - cue.startMs;
+    if (cue.endMs <= cue.startMs || durationMs < limits.minDurationMs || durationMs > limits.maxDurationMs) {
+      // El límite que se reporta es el que se rompió, no el intervalo entero: una columna «límite»
+      // con «1000–7000» dentro obligaría a partir la cadena para compararla, que es justo lo que
+      // este modelo existe para no hacer.
+      const broken = durationMs > limits.maxDurationMs ? limits.maxDurationMs : limits.minDurationMs;
+      add("duration", durationMs, broken, "milliseconds");
+    }
+    const previous = cues[index - 1];
+    const gapMs = previous ? cue.startMs - previous.endMs : Number.POSITIVE_INFINITY;
+    if (previous && gapMs <= 0) {
+      add("overlap", gapMs, STRUCTURAL_GAP_MS, "milliseconds");
+    } else if (previous && gapMs < limits.minGapMs) {
+      // Se avisa en el cue de la derecha, igual que el solape, porque es el par lo que falla. La
+      // corrección siempre es recortar el OUT del anterior: mover este IN desincronizaría la lectura.
+      add("short_gap", gapMs, limits.minGapMs, "milliseconds");
+    }
+    for (const line of cue.lines) {
+      if (line.length > limits.maxCharactersPerLine && isBreakableSubtitleLine(line)) {
+        // Una incidencia por línea larga y no una por cue: si un cue rompe el límite dos veces, el
+        // documento tiene que enseñar las dos medidas.
+        add("line_too_long", line.length, limits.maxCharactersPerLine, "characters");
+      }
+    }
+    // Y aquí sí una sola por cue: lo que se mide es el cue entero contra el límite del perfil, y no
+    // hay nada que enseñar dos veces. Cuenta las líneas tal y como vienen —`parseSrt` conserva las
+    // del bloque y el estudio las del usuario—, sin normalizar ni descartar las vacías: una línea en
+    // blanco de más ocupa pantalla igual y la casa de subtitulado la cuenta.
+    if (reportOnly && cue.lines.length > limits.maxLines) {
+      add("too_many_lines", cue.lines.length, limits.maxLines, "lines");
+    }
+    const cps = subtitleReadingSpeed(cue.text, durationMs);
+    if (cps > limits.maxCharactersPerSecond + READING_SPEED_WARNING_MARGIN) {
+      // Se reporta el límite declarado del perfil, no el límite más la tolerancia: la tolerancia no
+      // mueve el número que el cliente contrató. Pero sí desplaza el disparo —con 17 el primer cue
+      // marcado está en 18,01—, así que el reporte la publica en su propia fila y en el caveat
+      // `reading-speed-tolerance`. Antes no la declaraba en ninguna parte, y entonces el documento
+      // contaba una cosa en `blocking_issues` y otra a quien filtrara sus filas por `measured`.
+      add("reading_speed", cps, limits.maxCharactersPerSecond, "characters-per-second");
+    }
+    if (media !== null && cue.endMs > media) {
+      add("past_media", cue.endMs, media, "milliseconds");
+    }
+  }
+  return measurements;
+}
+
+/**
+ * Los mensajes en español de siempre. Ver `validateCues`.
+ *
+ * El código va aparte de la medida —y no se lee de `measurement.code`— para que el `switch` siga
+ * siendo exhaustivo sobre los códigos del compositor: con el tipo ancho, olvidar un mensaje dejaría
+ * de romper la compilación, que es lo único que garantiza que no salga `undefined` en un aviso.
+ */
+function subtitleWarningMessage(code: SubtitleWarningCode, measurement: QcMeasurement): string {
+  switch (code) {
+    case "empty":
+      return "El cue está vacío.";
+    case "duration":
+      return "La duración del cue está fuera del intervalo permitido.";
+    case "overlap":
+      return "El cue se solapa con el anterior.";
+    case "short_gap":
+      return `Sólo hay ${measurement.measured} ms de separación con el cue anterior; el mínimo es ${measurement.limit} ms.`;
+    case "line_too_long":
+      return `Una línea supera ${measurement.limit} caracteres.`;
+    case "reading_speed":
+      return `Velocidad de lectura ${(measurement.measured ?? 0).toFixed(1)} cps.`;
+    case "past_media":
+      return "El cue termina después del medio.";
+  }
+}
+
+/**
+ * Cadencia con la que se emiten los códigos de tiempo del reporte.
+ *
+ * La fracción es opcional porque no siempre se conoce: `media-core` la trae exacta —24000/1001— y el
+ * renderer sólo recibe el decimal (ver `DesktopMediaInspection.frameRate`). Se usa la fracción
+ * cuando está y el decimal cuando no, y nunca se inventa una fracción a partir del decimal:
+ * declarar 24/1 sobre un material a 23,976 es mentir sobre el material.
+ */
+export interface QcFrameRate {
+  fps: number;
+  numerator?: number | undefined;
+  denominator?: number | undefined;
+}
+
+/**
+ * Lo que el reporte advierte sobre sí mismo, como códigos estables que la interfaz traduce.
+ *
+ * Viajan dentro del documento a propósito. Un reporte que sólo enseña «0 incidencias» sin decir qué
+ * no comprobó es un aval falso, y el cliente que lo recibe no tiene forma de saberlo.
+ */
+export type QcReportCaveat =
+  /** Los límites son un punto de partida, no un contrato: hay que contrastarlos con el cliente. */
+  | "limits-not-contractual"
+  /**
+   * La velocidad de lectura no se marca en el límite exacto sino a partir de él más
+   * `READING_SPEED_WARNING_MARGIN`, y el reporte publica el límite contratado. Sin declararlo, un
+   * cliente que filtrara el CSV por `measured > limit` obtendría un veredicto distinto del que
+   * cuentan `blocking_issues` y `advisory_issues` sobre el mismo archivo.
+   */
+  | "reading-speed-tolerance"
+  /** El perfil apagó códigos: este reporte no los comprobó. Ver `uncheckedCodes`. */
+  | "checks-disabled"
+  /** El perfil los pedía pero faltaba el dato para medirlos. Ver `unverifiableCodes`. */
+  | "checks-unverifiable"
+  /** Sin cadencia: los tiempos van en milisegundos, no en fotogramas. */
+  | "frame-rate-unknown";
+
+export interface QcEvaluationInput {
+  cues: readonly QcMeasurableCue[];
+  profile: QcProfile;
+  /**
+   * Duración del medio. Ausente —o cero, o no finita: ver `usableQcMediaDurationMs`— significa que no
+   * se conoce, y entonces `past_media` no se puede comprobar: el reporte lo declara en vez de dar
+   * por bueno lo que no midió.
+   */
+  mediaDurationMs?: number | undefined;
+  frameRate?: QcFrameRate | null | undefined;
+  /** Nombre del documento medido, sin ruta. Se recorta igualmente aquí; ver `qcDocumentLabel`. */
+  documentName?: string | undefined;
+  /**
+   * Momento de la medida en ISO-8601. Entra como parámetro porque esta función es pura y porque un
+   * reporte tiene que poder reproducirse: leer el reloj aquí haría que dos ejecuciones del mismo
+   * documento no coincidieran nunca.
+   */
+  generatedAt?: string | undefined;
+}
+
+export interface QcReport {
+  /** El perfil aplicado, entero y copiado, para que el documento se pueda verificar sin la aplicación. */
+  profile: QcProfile;
+  documentName: string;
+  generatedAt: string | null;
+  /** Cues examinados. «Sin incidencias» sobre cero cues no dice lo mismo que sobre ochocientos. */
+  cueCount: number;
+  mediaDurationMs: number | null;
+  frameRate: QcFrameRate | null;
+  /**
+   * Sólo hay código de tiempo en fotogramas cuando se conoce la cadencia. `smpte-nondrop-hfr` es el
+   * mismo conteo con el campo de fotogramas de **tres** dígitos, que es lo que obliga una cadencia de
+   * más de 99 fps; se declara aparte porque un guion del cliente que parsee `HH:MM:SS:FF` se rompe
+   * con él, y afirmar `smpte-nondrop` sobre `00:00:01:000` sería afirmar una convención que no se
+   * cumple. Ver `formatQcTimecode`.
+   */
+  timecodeFormat: "smpte-nondrop" | "smpte-nondrop-hfr" | "milliseconds";
+  issues: QcIssue[];
+  counts: Record<QcIssueSeverity, number>;
+  /** Códigos que el perfil apagó: lo que este reporte **no** comprobó. */
+  uncheckedCodes: QcCode[];
+  /** Códigos que el perfil pedía y no se pudieron medir por falta de datos. */
+  unverifiableCodes: QcCode[];
+  caveats: QcReportCaveat[];
+}
+
+/**
+ * Evalúa un documento contra un perfil. Función pura y de **sólo lectura**.
+ *
+ * Cambiar de perfil es volver a llamar aquí con los mismos cues: no vuelve a transcribir, no vuelve
+ * a componer y no toca un solo cue. Es la decisión de fondo de P1-14 y está escrita en el tipo: la
+ * entrada es `QcMeasurableCue`, que no lleva palabras temporizadas, así que ni siquiera hay material
+ * con el que recomponer desde aquí.
+ */
+export function evaluateQc(input: QcEvaluationInput): QcReport {
+  // Medir con un perfil malformado no da un reporte peor: da uno que se contradice a sí mismo. Una
+  // severidad ausente no suma en ningún recuento, así que la cabecera dice «0 incumplimientos, 0
+  // consejos» sobre una tabla que lista incidencias con la columna de severidad vacía. Es el aval
+  // falso que este módulo existe para no firmar, y por eso se valida aquí y no en quien llama:
+  // `composeSubtitles` valida su configuración por el mismo motivo, y al otro lado del puente IPC el
+  // perfil llega como `unknown`.
+  validateQcProfile(input.profile);
+  const profile = cloneQcProfile(input.profile);
+  const mediaDurationMs = usableQcMediaDurationMs(input.mediaDurationMs);
+  const issues: QcIssue[] = [];
+  const counts: Record<QcIssueSeverity, number> = { blocking: 0, advisory: 0 };
+  // Con los códigos del reporte: aquí sí se cuentan las líneas por cue. Ver `QC_REPORT_ONLY_CODES`.
+  for (const measurement of measureCues(input.cues, profile.limits, mediaDurationMs, true)) {
+    const severity = profile.severity[measurement.code];
+    if (severity === "off") continue;
+    // Una velocidad de lectura sobre un cue de duración cero sale infinita. En el aviso de siempre
+    // eso se imprime tal cual y se sigue imprimiendo; en un documento que se envía a un cliente,
+    // «Infinity» no es una medida. Y dejar sólo la celda vacía junto a un límite tampoco valía: era
+    // una acusación sin cifra, indistinguible de un dato que falta. Así que la incidencia pasa
+    // entera a la forma documentada de «esto no tiene magnitud» —medida, límite y unidad—, que es la
+    // misma con la que se reporta un cue vacío. La duración inválida se reporta por su propio código.
+    const measured = finiteOrNull(measurement.measured);
+    const immeasurable = measurement.measured !== null && measured === null;
+    issues.push({
+      code: measurement.code,
+      severity,
+      cueId: measurement.cueId,
+      startMs: measurement.startMs,
+      endMs: measurement.endMs,
+      measured,
+      limit: immeasurable ? null : measurement.limit,
+      unit: immeasurable ? "none" : measurement.unit,
+      text: measurement.text
+    });
+    counts[severity] += 1;
+  }
+  const frameRate = usableQcFrameRate(input.frameRate);
+  const declarations = qcReportDeclarations(profile, mediaDurationMs, frameRate);
+  return {
+    profile,
+    documentName: qcDocumentLabel(input.documentName ?? ""),
+    generatedAt: input.generatedAt ?? null,
+    cueCount: input.cues.length,
+    mediaDurationMs,
+    frameRate,
+    timecodeFormat: qcTimecodeFormat(frameRate),
+    issues,
+    counts,
+    uncheckedCodes: declarations.uncheckedCodes,
+    unverifiableCodes: declarations.unverifiableCodes,
+    caveats: declarations.caveats
+  };
+}
+
+/**
+ * Lo que un informe declara **sobre sí mismo**: qué no comprobó, qué no pudo comprobar y de qué
+ * advierte. Se deriva entero de tres datos —el perfil, la duración utilizable del medio y la
+ * cadencia—, así que no hay forma de que el documento afirme más de lo que midió.
+ *
+ * Está fuera de `evaluateQc` porque tiene **dos** llamadores y no puede haber dos verdades sobre
+ * cuándo advertir: el que mide y el que valida un informe que vuelve del renderer para exportarlo.
+ * Ese segundo camino ya derivaba `uncheckedCodes` del perfil, pero aceptaba `unverifiableCodes` y las
+ * advertencias condicionales tal y como se las mandaran, así que una carga con las dos listas vacías
+ * sobre un informe sin duración de medio y con `past_media` encendido exportaba un documento que
+ * declaraba comprobado lo que nadie pudo medir. Lo que cruza el puente IPC llega como `unknown`, y un
+ * informe puede además haberse editado entre que se vio y que se exportó.
+ *
+ * El orden de las advertencias es parte del contrato: dos exportaciones del mismo documento tienen
+ * que salir idénticas, y una de ellas puede venir de aquí y la otra de `evaluateQc`.
+ */
+export function qcReportDeclarations(
+  profile: QcProfile,
+  mediaDurationMs: number | null | undefined,
+  frameRate: QcFrameRate | null | undefined
+): Pick<QcReport, "uncheckedCodes" | "unverifiableCodes" | "caveats"> {
+  const uncheckedCodes = QC_CODES.filter((code) => profile.severity[code] === "off");
+  const unverifiableCodes: QcCode[] = [];
+  // Hoy sólo hay un código que dependa de un dato externo al documento. Si mañana hay otro, va aquí y
+  // los dos caminos se enteran a la vez.
+  if (usableQcMediaDurationMs(mediaDurationMs) === null && profile.severity.past_media !== "off") {
+    unverifiableCodes.push("past_media");
+  }
+  const caveats: QcReportCaveat[] = ["limits-not-contractual"];
+  if (profile.severity.reading_speed !== "off") caveats.push("reading-speed-tolerance");
+  if (uncheckedCodes.length > 0) caveats.push("checks-disabled");
+  if (unverifiableCodes.length > 0) caveats.push("checks-unverifiable");
+  if (!usableQcFrameRate(frameRate)) caveats.push("frame-rate-unknown");
+  return { uncheckedCodes, unverifiableCodes, caveats };
+}
+
+function finiteOrNull(value: number | null): number | null {
+  return value !== null && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Duración del medio con la que se puede comprobar `past_media`. `null` significa «no se conoce».
+ *
+ * Ausente no es la única forma de no saberla, y la comprobación débil daba justo el aval falso que
+ * este módulo persigue: un `NaN` —o un `Infinity`— comparaba falso contra todos los cues, así que no
+ * marcaba ninguno y el reporte emitía el código como **comprobado**; un `0`, que es lo que devuelve
+ * la inspección cuando el contenedor no declara duración, marcaba el documento entero. Ninguno de
+ * los dos es una medida. Es la misma exigencia que `usableQcFrameRate` le hace a la cadencia.
+ *
+ * Se exporta para que el validador del proceso principal aplique **esta** regla y no una parecida:
+ * ahí llega la duración de un informe que ya cruzó el puente, y con dos reglas distintas el mismo
+ * documento podía declarar `past_media` comprobado en un lado y no medible en el otro.
+ */
+export function usableQcMediaDurationMs(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/** La cadencia sólo cuenta si se puede actuar sobre ella; el resto se trata como «no se sabe». */
+function usableQcFrameRate(frameRate: QcFrameRate | null | undefined): QcFrameRate | null {
+  if (!frameRate || !isUsableFrameRate(frameRate.fps)) return null;
+  const exact = typeof frameRate.numerator === "number"
+    && typeof frameRate.denominator === "number"
+    && Number.isFinite(frameRate.numerator)
+    && Number.isFinite(frameRate.denominator)
+    && frameRate.numerator > 0
+    && frameRate.denominator > 0;
+  return exact
+    ? { fps: frameRate.fps, numerator: frameRate.numerator, denominator: frameRate.denominator }
+    : { fps: frameRate.fps };
+}
+
+/**
+ * Código de tiempo del reporte: `HH:MM:SS:FF` cuando se conoce la cadencia y `HH:MM:SS,mmm` cuando
+ * no.
+ *
+ * El reporte es lo que el cliente coteja contra su copia, y su copia está en fotogramas. Sin
+ * cadencia se emiten milisegundos en vez de fingir una: es lo mismo que hace `resolveMinGap` con la
+ * separación, y por el mismo motivo.
+ *
+ * **No es drop-frame.** A 29,97 y 59,94 el código no drop se separa poco a poco del reloj de pared;
+ * quien entregue en drop-frame tiene que convertirlo. Se dice aquí y en el reporte —`timecodeFormat`
+ * vale `smpte-nondrop`, o `smpte-nondrop-hfr` cuando la cadencia obliga a tres dígitos de
+ * fotograma— porque un código de tiempo que no declara su convención no se puede cotejar. El conteo
+ * usa la fracción exacta cuando está —24000/1001, no 24— y el denominador nominal para el campo de
+ * fotogramas, que es como cuenta cualquier código de tiempo no drop.
+ */
+export function formatQcTimecode(milliseconds: number, frameRate?: QcFrameRate | null): string {
+  const usable = usableQcFrameRate(frameRate);
+  if (!usable) return formatSrtTimestamp(milliseconds);
+  const safe = Math.max(0, Math.round(milliseconds));
+  const numerator = usable.numerator ?? usable.fps;
+  const denominator = usable.denominator ?? 1;
+  const nominal = nominalFrameRate(usable.fps);
+  const totalFrames = Math.floor(safe * numerator / (denominator * 1_000));
+  const totalSeconds = Math.floor(totalFrames / nominal);
+  const frames = totalFrames % nominal;
+  const hours = Math.floor(totalSeconds / 3_600);
+  const minutes = Math.floor((totalSeconds % 3_600) / 60);
+  const seconds = totalSeconds % 60;
+  return `${pad(hours, 2)}:${pad(minutes, 2)}:${pad(seconds, 2)}:${pad(frames, qcFrameFieldWidth(usable.fps))}`;
+}
+
+function nominalFrameRate(fps: number): number {
+  return Math.max(1, Math.round(fps));
+}
+
+/**
+ * Ancho del campo de fotogramas. Dos dígitos es lo que un cliente espera de `HH:MM:SS:FF`; por
+ * encima de 99 fps —que `FRAME_RATE_RANGE` admite hasta 480— no caben, y recortarlos daría un número
+ * falso, así que se ensancha y el reporte lo declara. Ver `QcReport.timecodeFormat`.
+ */
+function qcFrameFieldWidth(fps: number): number {
+  return Math.max(2, String(nominalFrameRate(fps) - 1).length);
+}
+
+/** Qué convención emitió de verdad `formatQcTimecode` con esa cadencia. */
+export function qcTimecodeFormat(frameRate: QcFrameRate | null): QcReport["timecodeFormat"] {
+  if (!frameRate) return "milliseconds";
+  return qcFrameFieldWidth(frameRate.fps) > 2 ? "smpte-nondrop-hfr" : "smpte-nondrop";
+}
+
+/**
+ * Caracteres de control que no significan nada dentro de un informe: los C0 menos el tabulador, el
+ * salto de línea y el retorno —que sí aparecen en un cue de dos líneas y son válidos donde acaban—,
+ * más el DEL. Es el mismo juego que neutralizan `qcText` en el proceso principal y `escapeHtml` al
+ * pintar el PDF.
+ */
+const QC_CONTROL_CHARACTERS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu;
+
+/**
+ * Un texto que va a entrar en el informe, con los caracteres de control ya neutralizados.
+ *
+ * Se sustituyen uno a uno por U+FFFD y no se borran: el informe publica medidas al lado del texto, y
+ * quitar caracteres dejaría una fila que dice una longitud y un texto que tiene otra, es decir, dos
+ * verdades dentro del mismo documento.
+ *
+ * Vive aquí, y no sólo en el validador del proceso principal, porque las etiquetas que el propio
+ * núcleo compone —el nombre del documento y el del perfil— nunca pasan por él y acababan crudas en el
+ * CSV. El PDF se salvaba porque `escapeHtml` los sustituye; el CSV es el otro archivo, y es justo el
+ * que el usuario **envía a su cliente**: un NUL crudo basta para que varias herramientas lo traten
+ * como binario y se nieguen a abrirlo.
+ */
+export function neutralizeQcControlCharacters(value: string): string {
+  return value.replace(QC_CONTROL_CHARACTERS, "\uFFFD");
+}
+
+/**
+ * Etiqueta del documento en el reporte: sólo el nombre, jamás una ruta.
+ *
+ * Invariante 8. El reporte es un archivo que el usuario **envía a su cliente**, y una ruta de
+ * `C:\Users\<nombre>\…` dentro de él filtra su nombre real a un tercero. Se recorta aquí, y no en
+ * quien llama, porque aquí es donde no se puede olvidar. Y por lo mismo se neutralizan aquí sus
+ * caracteres de control: el nombre viene del sistema de archivos o del renderer y va entero a la fila
+ * `summary,document` del CSV, que no los escapa. Sustituir, no borrar: ver
+ * `neutralizeQcControlCharacters`.
+ */
+export function qcDocumentLabel(value: string): string {
+  // El prefijo de unidad se quita aparte porque `C:entrega.srt` es una ruta relativa a la unidad y
+  // no lleva separador: sin esto pasaba entera.
+  const withoutDirectories = (value.split(/[\\/]/u).at(-1) ?? "").replace(/^[A-Za-z]:/u, "");
+  return neutralizeQcControlCharacters(withoutDirectories).replace(/\s+/gu, " ").trim().slice(0, 120);
+}
+
+/** Los límites que un `SubtitleConfig` ya lleva dentro. */
+export function qcLimitsFromSubtitleConfig(config: SubtitleConfig): QcLimits {
+  return {
+    maxCharactersPerLine: config.maxCharactersPerLine,
+    maxLines: config.maxLines,
+    minDurationMs: config.minDurationMs,
+    maxDurationMs: config.maxDurationMs,
+    maxCharactersPerSecond: config.maxCharactersPerSecond,
+    minGapMs: config.minGapMs
+  };
+}
+
+/**
+ * Los límites de un perfil como configuración del compositor.
+ *
+ * **Éste es el único puente entre medir y recomponer, y existe para que recomponer hacia un perfil
+ * tenga que escribirse.** Evaluar no lo llama jamás: un perfil mide y no recompone. Quien quiera
+ * reenvolver un documento hacia un perfil pasa por aquí, y entonces es una acción explícita del
+ * usuario —con su aviso de que los tiempos van a cambiar— y no un efecto secundario de elegir un
+ * nombre en una lista.
+ *
+ * `pauseBreakMs` no viaja en el perfil porque no es un límite de entrega sino un criterio de corte
+ * del compositor; se hereda del valor por defecto.
+ */
+export function subtitleConfigFromQcProfile(profile: QcProfile, mediaDurationMs?: number): SubtitleConfig {
+  const config: SubtitleConfig = { ...DEFAULT_SUBTITLE_CONFIG, ...profile.limits };
+  return mediaDurationMs === undefined ? config : { ...config, mediaDurationMs };
+}
+
+/** Copia profunda. El reporte guarda su propio perfil: mutarlo no puede alterar el de fábrica. */
+export function cloneQcProfile(profile: QcProfile): QcProfile {
+  return {
+    id: profile.id,
+    name: profile.name,
+    origin: profile.origin,
+    limits: { ...profile.limits },
+    severity: { ...profile.severity }
+  };
+}
+
+export function isQcSeverity(value: unknown): value is QcSeverity {
+  return value === "blocking" || value === "advisory" || value === "off";
+}
+
+export function isSubtitleWarningCode(value: unknown): value is SubtitleWarningCode {
+  return typeof value === "string" && (QC_WARNING_CODES as readonly string[]).includes(value);
+}
+
+/**
+ * Un código del reporte, que es un juego más ancho que el del compositor.
+ *
+ * Existen los dos guardianes porque las dos preguntas son distintas y confundirlas fue el hueco: el
+ * del compositor decide qué puede llevar un `SubtitleWarning`, éste decide qué puede llevar una fila
+ * del documento que se entrega. Ver `QC_REPORT_ONLY_CODES`.
+ */
+export function isQcCode(value: unknown): value is QcCode {
+  return typeof value === "string" && (QC_CODES as readonly string[]).includes(value);
+}
+
+/** Busca un perfil por id entre los de fábrica y los del usuario. `null` es «ya no existe». */
+export function findQcProfile(id: string, userProfiles: readonly QcProfile[] = []): QcProfile | null {
+  return [...FACTORY_QC_PROFILES, ...userProfiles].find((profile) => profile.id === id) ?? null;
+}
+
+/**
+ * Comprueba un perfil antes de guardarlo o de medir con él. Lanza `RangeError` con el motivo.
+ *
+ * Los límites se validan con las mismas reglas que el compositor —`subtitleConfigFromQcProfile` más
+ * `validateConfig`— porque un perfil con el que no se puede recomponer no es un perfil: sería una
+ * lista que mide bien y revienta el día que alguien pulsa «recomponer con este perfil».
+ */
+export function validateQcProfile(profile: QcProfile): void {
+  // El tipo se comprueba aparte y **antes** que el patrón: `RegExp.test` coacciona su argumento a
+  // cadena, así que `test(undefined)` probaba el literal «undefined», encajaba con el patrón y un
+  // perfil sin identificador entraba entero. Y el identificador no es decorativo: es lo que se
+  // persiste, lo que resuelve el perfil con el que se mide y lo que sale en la última columna de
+  // todas las filas del CSV que se entrega. Al otro lado del puente IPC esto llega como `unknown`.
+  if (typeof profile.id !== "string" || !QC_PROFILE_ID_PATTERN.test(profile.id)) {
+    throw new RangeError("El identificador de perfil sólo admite letras, dígitos, punto, guion y guion bajo.");
+  }
+  if (profile.name.trim().length === 0 || profile.name.length > 80) {
+    throw new RangeError("El nombre del perfil debe tener entre 1 y 80 caracteres.");
+  }
+  if (QC_PROFILE_PATH_LIKE_PATTERNS.some((pattern) => pattern.test(profile.name))) {
+    throw new RangeError("El nombre del perfil no admite rutas: una ruta dentro de él acabaría en el reporte.");
+  }
+  // El nombre sale en la fila `summary,profile_name` del CSV que se entrega, y ese archivo no escapa
+  // los caracteres de control: un NUL dentro del nombre hacía que varias herramientas trataran el
+  // informe entero como binario. Se rechaza en vez de sustituirse, igual que con las rutas, porque un
+  // nombre corregido en silencio ya no es el que el usuario escribió y aquí no hay nada que salvar.
+  if (neutralizeQcControlCharacters(profile.name) !== profile.name) {
+    throw new RangeError("El nombre del perfil no admite caracteres de control.");
+  }
+  if (
+    !Number.isFinite(profile.limits.maxCharactersPerSecond)
+    || profile.limits.maxCharactersPerSecond < 1
+    || profile.limits.maxCharactersPerSecond > 100
+  ) {
+    throw new RangeError("La velocidad de lectura máxima debe estar entre 1 y 100 caracteres por segundo.");
+  }
+  for (const code of QC_CODES) {
+    if (!isQcSeverity(profile.severity[code])) {
+      throw new RangeError(`La severidad del código ${code} no es válida.`);
+    }
+  }
+  validateConfig(subtitleConfigFromQcProfile(profile));
+}
+
+/**
+ * Identificadores admitidos. Es un juego pequeño a propósito: el id acaba en un archivo de ajustes y
+ * puede acabar en el nombre de un archivo exportado, y ahí un identificador aburrido no sorprende.
+ */
+const QC_PROFILE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
+
+/**
+ * Nombres de perfil con **forma de ruta**, que son los que la invariante 8 prohíbe.
+ *
+ * El nombre del perfil viaja al reporte que el usuario **envía a su cliente** —fila
+ * `summary,profile_name`—, así que una ruta dentro de él filtra su nombre real a un tercero. Lo que
+ * hay que rechazar es eso, una ruta, y no cualquier barra: la barra es un carácter de texto normal
+ * en la unidad de velocidad de lectura de media Europa y de todo el este de Asia —`Z/s`, `c/s`,
+ * `文字/秒`, `자/초`, `字符/秒`—, y la interfaz compone el nombre del perfil de fábrica con ella. Con
+ * la prohibición general, exportar el informe reventaba en cinco de los nueve idiomas justo con los
+ * dos perfiles más usados, y ni el CSV ni el PDF salían. Un nombre con barras no es una fuga; lo que
+ * filtra una ruta es su forma: prefijo de unidad, raíz UNC, un tramo de perfil de usuario, un tramo
+ * relativo `..` o una variable de entorno que resuelve a la carpeta del usuario. Las tres últimas se
+ * añadieron después: no llevan unidad ni raíz, así que ninguna de las primeras las veía, y el nombre
+ * real de quien entrega viaja igual dentro de `..\..\juani\norma` que de `C:\Users\juani\norma`.
+ *
+ * Se rechaza en vez de recortarse: un nombre recortado en silencio ya no es el que el usuario
+ * escribió, y aquí no hay ninguna ruta legítima que salvar.
+ */
+const QC_PROFILE_PATH_LIKE_PATTERNS: readonly RegExp[] = [
+  // `C:\entrega` y `C:/entrega`, en cualquier posición: un prefijo de unidad con separador detrás no
+  // aparece en un nombre que no sea una ruta.
+  /[A-Za-z]:[\\/]/u,
+  // `C:entrega`, relativa a la unidad, que no lleva separador. Sólo al principio: en medio de una
+  // frase, «a:b» es cualquier otra cosa.
+  /^[A-Za-z]:[^\\/\s]/u,
+  // Raíz UNC —`\\servidor\privado`— y su forma con barras normales.
+  /(?:^|\s)\\\\[^\\/\s]/u,
+  /^\/\/[^/\s]/u,
+  // Un tramo de perfil de usuario: es el que lleva dentro el nombre real de quien entrega.
+  /(?:^|[\\/])(?:Users|Usuarios|home|Documents and Settings)[\\/]/iu,
+  // Y las formas en las que el propio sistema escribe esa carpeta sin nombrarla.
+  /%USERPROFILE%|%HOMEPATH%|\$HOME|^~[\\/]/iu,
+  // Una ruta **relativa**: `..\..\juani\norma` no lleva unidad, ni raíz, ni carpeta de perfil, así
+  // que ninguno de los patrones de arriba la veía, y lleva el nombre del usuario dentro igual. Se
+  // pide separador detrás del `..` para no confundirlo con unos puntos suspensivos, y separador o
+  // espacio delante para que un `x...y` cualquiera no cuente como tramo.
+  /(?:^|[\s\\/])\.\.[\\/]/u,
+  // Cualquier variable de entorno de Windows con separador detrás —`%APPDATA%\Sincro\juani`—: la
+  // variable esconde la carpeta del usuario, pero el tramo que va después es justo su nombre. Se
+  // exige que el contenido sea un identificador y que traiga separador, porque «entre 10% y 20%»
+  // es un nombre legítimo y no una ruta.
+  /%[A-Za-z_][A-Za-z0-9_()]*%[\\/]/u,
+  // La forma de PowerShell de leer esas mismas variables, con llaves o sin ellas: `$env:USERPROFILE`
+  // y `${env:APPDATA}`. Es la que escribe quien copia una ruta desde una consola.
+  /\$\{?env:/iu
+];
+
+export interface QcProfileDraft {
+  id: string;
+  name: string;
+  limits: QcLimits;
+  /** Sólo lo que se aparta del perfil predeterminado; el resto se hereda de él. */
+  severity?: Partial<Record<QcCode, QcSeverity>> | undefined;
+}
+
+/** Construye un perfil del usuario, validado. Lanza `RangeError` si algo no cuadra. */
+export function createUserQcProfile(draft: QcProfileDraft): QcProfile {
+  const profile: QcProfile = {
+    id: draft.id,
+    name: draft.name.trim(),
+    origin: "user",
+    limits: { ...draft.limits },
+    severity: { ...DEFAULT_QC_SEVERITY, ...draft.severity }
+  };
+  validateQcProfile(profile);
+  return profile;
+}
+
+/**
+ * Lee un perfil del usuario que viene de disco. Devuelve `null` cuando no se puede confiar en él.
+ *
+ * Dos reglas que no son simetría gratuita:
+ *
+ * - **Un límite ilegible invalida el perfil entero**, no se sustituye por el de fábrica. Un número
+ *   equivocado no da un reporte peor: da un reporte que mide otra cosa y no lo dice.
+ * - **Una severidad que falta se hereda del perfil predeterminado.** Ese es el caso de un perfil
+ *   guardado antes de que existiera un código, y ahí sí hay una respuesta correcta. Una severidad
+ *   presente pero inválida no es un archivo viejo, es un archivo corrupto, y también invalida.
+ *
+ * El origen se fuerza a `user` pase lo que pase: un archivo del usuario no puede hacerse pasar por
+ * un perfil de fábrica ni quedarse con su identificador.
+ */
+export function normalizeUserQcProfile(value: unknown): QcProfile | null {
+  if (typeof value !== "object" || value === null) return null;
+  const source = value as Partial<Record<keyof QcProfile, unknown>>;
+  const limits = source.limits;
+  if (typeof source.id !== "string" || typeof source.name !== "string") return null;
+  if (FACTORY_QC_PROFILES.some((factory) => factory.id === source.id)) return null;
+  if (typeof limits !== "object" || limits === null) return null;
+  const numbers = limits as Partial<Record<keyof QcLimits, unknown>>;
+  const read = (key: keyof QcLimits): number | null => {
+    const raw = numbers[key];
+    return typeof raw === "number" && Number.isFinite(raw) ? raw : null;
+  };
+  const maxCharactersPerLine = read("maxCharactersPerLine");
+  const maxLines = read("maxLines");
+  const minDurationMs = read("minDurationMs");
+  const maxDurationMs = read("maxDurationMs");
+  const maxCharactersPerSecond = read("maxCharactersPerSecond");
+  const minGapMs = read("minGapMs");
+  if (
+    maxCharactersPerLine === null
+    || maxLines === null
+    || minDurationMs === null
+    || maxDurationMs === null
+    || maxCharactersPerSecond === null
+    || minGapMs === null
+  ) {
+    return null;
+  }
+  const severity: Record<QcCode, QcSeverity> = { ...DEFAULT_QC_SEVERITY };
+  const storedSeverity = typeof source.severity === "object" && source.severity !== null
+    ? source.severity as Partial<Record<string, unknown>>
+    : {};
+  for (const code of QC_CODES) {
+    const stored = storedSeverity[code];
+    if (stored === undefined) continue;
+    if (!isQcSeverity(stored)) return null;
+    severity[code] = stored;
+  }
+  const profile: QcProfile = {
+    id: source.id,
+    name: source.name.trim(),
+    origin: "user",
+    limits: {
+      maxCharactersPerLine,
+      maxLines,
+      minDurationMs,
+      maxDurationMs,
+      maxCharactersPerSecond,
+      minGapMs
+    },
+    severity
+  };
+  try {
+    validateQcProfile(profile);
+  } catch {
+    return null;
+  }
+  return profile;
 }

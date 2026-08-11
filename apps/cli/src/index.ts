@@ -58,14 +58,27 @@ import {
 import { AzureBatchProvider, LocalAsrProvider } from "../../../packages/providers/src/index.js";
 import {
   composeSubtitles,
+  DEFAULT_QC_PROFILE_ID,
   DEFAULT_SUBTITLE_CONFIG,
+  evaluateQc,
+  FACTORY_QC_PROFILES,
+  findQcProfile,
   FRAME_RATE_RANGE,
   isUsableFrameRate,
   parseSrt,
   resolveMinGap,
   serializeSrt,
+  type QcFrameRate,
+  type QcMeasurableCue,
+  type QcProfile,
   type SubtitleConfig
 } from "../../../packages/subtitle-core/src/index.js";
+import { qcReportToCsv, qcReportToJson } from "../../../packages/subtitle-core/src/qc-report.js";
+// El almacén de perfiles vive en `apps/desktop` pero no importa `electron`: la ruta entra por
+// parámetro justo para esto. Se importa en vez de releer el archivo aquí porque dos lecturas
+// distintas del mismo archivo darían dos veredictos distintos sobre el mismo perfil, y entonces la
+// CLI podría medir con algo que la aplicación descarta —o al revés—.
+import { readQcProfileStore } from "../../desktop/src/qc-profile-store.js";
 
 interface ParsedArguments {
   command: string;
@@ -457,6 +470,10 @@ function help(): void {
   run <medio> [--track 0] [--start 0] [--duration segundos] [--chars 42] [--lines 2] [--gap 80] [--fps 24]
   recompose <resultado.normalized.json> [--chars 42] [--lines 2] [--gap 80] [--fps 24] [--duration-ms 600000]
   demo [--chars 42] [--lines 2] [--gap 80] [--fps 24] [--output carpeta]
+  qc <archivo.srt | resultado.normalized.json> [--profile factory-default] [--profiles archivo.json]
+     [--format csv|json|both] [--output ruta-sin-extensión] [--media medio] [--fps 25]
+     [--duration-ms 600000] [--chars 42] [--lines 2] [--gap 80] [--fail-on-blocking]
+  qc --list-profiles [--profiles archivo.json]
 
   --gap es la separación mínima entre cues en milisegundos (80 = dos fotogramas a 25 fps).
   Se abre recortando el final del cue anterior; ningún inicio se mueve. --gap 1 reproduce la
@@ -466,7 +483,147 @@ function help(): void {
   redondeados al milisegundo (24 -> 83, 25 -> 80, 30 -> 67, 23.976 -> 83). Sin --gap ni --fps,
   'run' usa la cadencia que declare el medio y lo anuncia; si no la declara, o si el comando no
   tiene medio delante, quedan los 80 ms por defecto. --gap gana sobre --fps.
+
+  'qc' mide un documento contra un perfil de control de calidad y escribe el informe. NO puede
+  escribir el PDF: generarlo necesita el motor de Chromium por las fuentes CJK, que sólo existe
+  dentro de la aplicación de escritorio. Aquí quedan CSV y JSON, que llevan exactamente los mismos
+  datos; el PDF se exporta desde la aplicación.
+
+  'qc' no modifica nada: mide los cues tal y como están. Un .normalized.json no lleva cues, así
+  que hay que componerlos antes con --chars/--lines/--gap, y entonces lo medido es esa
+  composición y no un archivo entregado; el comando lo advierte. Con --media toma del medio la
+  duración y la cadencia, y así puede comprobar si algún cue termina después del final.
+  Los perfiles del usuario viven en %APPDATA%\\Sincro Studio\\qc-profiles.json; pásalo con
+  --profiles para poder elegirlos por su identificador. Sin --profiles sólo hay perfiles de
+  fábrica. Con --fail-on-blocking el comando termina con código 2 si hay incumplimientos.
 `);
+}
+
+/**
+ * Control de calidad de un documento ya escrito (P1-14).
+ *
+ * Existe para poder medir sin abrir la aplicación —un lote nocturno, una comprobación antes de
+ * entregar— y para que el informe se pueda generar donde no hay ventana. Es la misma evaluación que
+ * usa el escritorio: `evaluateQc` sobre los mismos perfiles y los mismos serializadores, de modo que
+ * el archivo que sale de aquí y el que sale de la aplicación no pueden discrepar sobre el mismo SRT.
+ */
+async function commandQc(args: ParsedArguments): Promise<void> {
+  const storePath = stringFlag(args, "profiles");
+  // La misma lectura defensiva que en la aplicación: un archivo de perfiles ilegible degrada a los
+  // de fábrica y se dice, en vez de impedir la medida.
+  const store = storePath ? await readQcProfileStore(resolve(storePath)) : null;
+  const userProfiles: QcProfile[] = store?.profiles ?? [];
+  if (store?.status === "corrupt") {
+    process.stderr.write("El archivo de perfiles no se pudo interpretar; se usan sólo los de fábrica.\n");
+  } else if (store?.status === "unavailable") {
+    // Se dice distinto de «corrupto» porque la respuesta es distinta: el archivo puede estar
+    // perfecto y en uso por otro programa, así que aquí lo que toca es volver a intentarlo. Medir
+    // con los de fábrica creyendo que son los del cliente daría un informe con otros límites.
+    process.stderr.write("El archivo de perfiles no se pudo abrir ahora mismo; se usan sólo los de fábrica.\n");
+  } else if (store && store.discardedProfileCount > 0) {
+    process.stderr.write(`Se descartaron ${store.discardedProfileCount} perfil(es) ilegible(s) del archivo.\n`);
+  }
+
+  if (hasFlag(args, "list-profiles")) {
+    for (const profile of [...FACTORY_QC_PROFILES, ...userProfiles]) {
+      const limits = profile.limits;
+      console.log(`${profile.id}  [${profile.origin}]  ${profile.name}`);
+      console.log(`  ${limits.maxCharactersPerLine} caracteres · ${limits.maxCharactersPerSecond} cps `
+        + `· ${limits.minDurationMs}-${limits.maxDurationMs} ms · separación ${limits.minGapMs} ms`);
+    }
+    return;
+  }
+
+  const input = args.positionals[0];
+  if (!input) throw new Error("Uso: qc <archivo.srt | resultado.normalized.json> [--profile id] [--format csv|json|both]");
+  const inputPath = resolve(input);
+  const profileId = stringFlag(args, "profile", DEFAULT_QC_PROFILE_ID)!;
+  const profile = findQcProfile(profileId, userProfiles);
+  if (!profile) {
+    throw new Error(`No existe el perfil '${profileId}'. Ejecuta 'qc --list-profiles' para verlos.`);
+  }
+  const format = stringFlag(args, "format", "both")!;
+  if (format !== "csv" && format !== "json" && format !== "both") {
+    throw new Error("--format debe ser csv, json o both. El PDF sólo se exporta desde la aplicación.");
+  }
+
+  // El medio, si lo hay: de él salen la duración con la que se comprueba `past_media` y la cadencia
+  // exacta —24000/1001, no 24— con la que se emiten los códigos de tiempo.
+  const mediaPath = stringFlag(args, "media");
+  const inspection = mediaPath ? await inspectMedia(mediaPath, stringFlag(args, "ffprobe")) : null;
+  const declaredDuration = stringFlag(args, "duration-ms") === undefined
+    ? undefined
+    : numberFlag(args, "duration-ms", 0);
+  const mediaDurationMs = declaredDuration ?? inspection?.durationMs;
+  const requestedFps = stringFlag(args, "fps") === undefined ? null : numberFlag(args, "fps", 0);
+  if (requestedFps !== null && !isUsableFrameRate(requestedFps)) {
+    throw new Error(`--fps debe estar entre ${FRAME_RATE_RANGE.minimum} y ${FRAME_RATE_RANGE.maximum}.`);
+  }
+  // `--fps` gana sobre la del medio porque quien la escribe está declarando la cadencia del proyecto
+  // de entrega, que es contra la que el cliente coteja; la del medio es sólo la del archivo que hay.
+  const frameRate: QcFrameRate | null = requestedFps !== null
+    ? { fps: requestedFps }
+    : inspection?.frameRate
+      ? {
+        fps: inspection.frameRate.fps,
+        numerator: inspection.frameRate.numerator,
+        denominator: inspection.frameRate.denominator
+      }
+      : null;
+
+  const isSrt = /\.srt$/iu.test(inputPath);
+  const composing = ["chars", "lines", "gap"].filter((flag) => args.flags.has(flag));
+  if (isSrt && composing.length > 0) {
+    process.stderr.write(`Se ignora ${composing.map((flag) => `--${flag}`).join(", ")}: un SRT ya trae sus cues y medir no recompone.\n`);
+  }
+  let cues: QcMeasurableCue[];
+  if (isSrt) {
+    cues = parseSrt(await readFile(inputPath, "utf8"));
+  } else {
+    const result = JSON.parse(await readFile(inputPath, "utf8")) as TranscriptionResult;
+    const inferredDuration = Math.max(1, ...result.words.map((word) => word.endMs));
+    const config = subtitleConfig(args, mediaDurationMs ?? inferredDuration, inspection?.frameRate?.fps ?? null);
+    // Un normalizado no lleva cues: hay que componerlos para poder medirlos. Se dice en voz alta
+    // porque lo que se mide entonces es esta composición, hecha aquí y ahora con estos límites, y no
+    // el archivo que el usuario entregó, que pudo componerse con otros.
+    process.stderr.write(
+      `Un .normalized.json no lleva cues: se componen con ${config.maxCharactersPerLine} caracteres, `
+      + `${config.maxLines} líneas y ${config.minGapMs} ms de separación antes de medir. `
+      + "Lo que se mide es esa composición, no un archivo ya entregado.\n"
+    );
+    cues = composeSubtitles(result.words, config).cues;
+  }
+
+  const report = evaluateQc({
+    cues,
+    profile,
+    documentName: basename(inputPath),
+    generatedAt: new Date().toISOString(),
+    mediaDurationMs,
+    frameRate
+  });
+
+  const base = stringFlag(args, "output") ?? inputPath.replace(/\.[^.\\/]+$/u, "");
+  const written: string[] = [];
+  if (format !== "json") {
+    const path = `${base}.qc.csv`;
+    await writeFile(path, qcReportToCsv(report), "utf8");
+    written.push(path);
+  }
+  if (format !== "csv") {
+    const path = `${base}.qc.json`;
+    await writeFile(path, qcReportToJson(report), "utf8");
+    written.push(path);
+  }
+
+  console.log(`Perfil: ${report.profile.name} [${report.profile.id}]`);
+  console.log(`Subtítulos examinados: ${report.cueCount}`);
+  console.log(`Incumplimientos: ${report.counts.blocking} · Consejos: ${report.counts.advisory}`);
+  if (report.uncheckedCodes.length > 0) console.log(`No comprobado: ${report.uncheckedCodes.join(", ")}`);
+  if (report.unverifiableCodes.length > 0) console.log(`No se pudo comprobar: ${report.unverifiableCodes.join(", ")}`);
+  for (const path of written) console.log(`Informe: ${path}`);
+  console.log("El PDF no se genera aquí: se exporta desde la aplicación de escritorio.");
+  if (hasFlag(args, "fail-on-blocking") && report.counts.blocking > 0) process.exitCode = 2;
 }
 
 /**
@@ -597,6 +754,7 @@ async function commandConform(args: ParsedArguments): Promise<void> {
 async function main(): Promise<void> {
   const args = parseArguments(process.argv.slice(2));
   if (args.command === "inspect") await commandInspect(args);
+  else if (args.command === "qc") await commandQc(args);
   else if (args.command === "models") await commandModels(args);
   else if (args.command === "conform") await commandConform(args);
   else if (args.command === "preflight") await commandPreflight(args);

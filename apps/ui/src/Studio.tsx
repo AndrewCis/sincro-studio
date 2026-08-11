@@ -12,14 +12,22 @@ import type {
   DesktopConformProgress,
   DesktopConformResult,
   DesktopMediaInspection,
+  DesktopQcEvaluateRequest,
+  DesktopQcExportRequest,
+  DesktopQcExportResult,
   DesktopStudioCue,
   DesktopStudioDocument,
   DesktopStudioSaveFormat,
   DesktopStudioSaveResult
 } from "../../desktop/src/contracts.js";
-import { MIN_GAP_RANGE_MS } from "../../../packages/subtitle-core/src/index.js";
+import {
+  MIN_GAP_RANGE_MS,
+  type QcProfile,
+  type QcReport
+} from "../../../packages/subtitle-core/src/index.js";
 import { Icon } from "./icons.js";
 import type { UiLanguage } from "./i18n.js";
+import { QcReportPanel, selectedQcProfile } from "./QcReport.js";
 import { STUDIO_UI_COPY } from "./studio-i18n.js";
 import {
   absoluteStudioMediaSeconds,
@@ -34,7 +42,8 @@ import {
 } from "./studio-timeline.js";
 import {
   STUDIO_WARNING_COPY,
-  studioCueWarningDetails
+  studioDocumentWarnings,
+  studioSeverityLabel
 } from "./studio-warnings.js";
 
 interface SubtitleStudioProps {
@@ -57,6 +66,14 @@ interface SubtitleStudioProps {
   conform: DesktopConformResult | null;
   onDismissConform(): void;
   onOpenFolder(): void;
+  /** Perfiles de QC y el elegido (P1-14). Vacío mientras el proceso principal no los haya dado. */
+  qcProfiles: readonly QcProfile[];
+  qcSelectedProfileId: string;
+  onSelectQcProfile(id: string): void;
+  onEvaluateQc(request: DesktopQcEvaluateRequest): Promise<QcReport>;
+  onExportQcReport(request: DesktopQcExportRequest): Promise<DesktopQcExportResult | null>;
+  /** Cadencia del medio, o null cuando no se conoce. Sólo se usa para los códigos de tiempo. */
+  frameRate: number | null;
 }
 
 interface PlayerFeedback {
@@ -127,7 +144,13 @@ export function SubtitleStudio({
   onConform,
   conform,
   onDismissConform,
-  onOpenFolder
+  onOpenFolder,
+  qcProfiles,
+  qcSelectedProfileId,
+  onSelectQcProfile,
+  onEvaluateQc,
+  onExportQcReport,
+  frameRate
 }: SubtitleStudioProps) {
   const copy = STUDIO_UI_COPY[language];
   const playerRef = useRef<HTMLVideoElement | null>(null);
@@ -168,6 +191,9 @@ export function SubtitleStudio({
   const [shiftMs, setShiftMs] = useState(0);
   const [revision, setRevision] = useState(0);
   const [openWarningCueId, setOpenWarningCueId] = useState<number | null>(null);
+  // La ventana del reporte vive aquí y no dentro del panel para que Escape la cierre a ella y no al
+  // estudio entero, que es lo que hace el mismo atajo cuando no hay nada abierto encima.
+  const [qcReportOpen, setQcReportOpen] = useState(false);
   const [busy, setBusy] = useState<"recompose" | "save" | "conform" | null>(null);
   const [message, setMessage] = useState("");
   const [savedResult, setSavedResult] = useState<DesktopStudioSaveResult | null>(null);
@@ -186,11 +212,20 @@ export function SubtitleStudio({
     [cues, search]
   );
   const manualCount = useMemo(() => cues.filter((cue) => cue.manuallyEdited).length, [cues]);
+  const qcProfile = useMemo(
+    () => selectedQcProfile(qcProfiles, qcSelectedProfileId),
+    [qcProfiles, qcSelectedProfileId]
+  );
   const cueWarnings = useMemo(
-    () => cues.map((_cue, index) =>
-      studioCueWarningDetails(cues, index, charactersPerLine, minGapMs, document.durationMs, language)
-    ),
-    [charactersPerLine, cues, document.durationMs, language, minGapMs]
+    // La insignia del cue se mide con el perfil elegido y con la misma función que el reporte: sin
+    // esto, la insignia publicaba el límite de la composición —«límite: 42»— junto a un reporte que
+    // decía 37, y llamaba «sugerencia» a lo que el reporte llamaba incumplimiento. Sin perfil —el
+    // proceso principal todavía no los ha dado— se mide con el predeterminado ajustado al trabajo, y
+    // los tres números que lo ajustan son los tres que están aquí al lado en las herramientas: sin
+    // pasar `maxLines`, un trabajo compuesto a tres líneas se medía contra dos y la insignia acusaba
+    // a un cue que cumplía.
+    () => studioDocumentWarnings(cues, charactersPerLine, minGapMs, document.durationMs, language, qcProfile, maxLines),
+    [charactersPerLine, cues, document.durationMs, language, maxLines, minGapMs, qcProfile]
   );
   const warningCount = useMemo(
     () => cueWarnings.reduce((total, warnings) => total + warnings.length, 0),
@@ -766,6 +801,8 @@ export function SubtitleStudio({
       if (event.key === "Escape" && !editing && fullscreen) {
         event.preventDefault();
         void toggleFullscreen();
+      } else if (event.key === "Escape" && !editing && qcReportOpen) {
+        setQcReportOpen(false);
       } else if (event.key === "Escape" && !editing && helpOpen) {
         setHelpOpen(false);
       } else if (event.key === "Escape" && !editing && openWarningCueId !== null) {
@@ -900,6 +937,25 @@ export function SubtitleStudio({
             <span><strong>{warningCount}</strong> {copy.issues}</span>
             <span><strong>{manualCount}</strong> {copy.manualEdits}</span>
           </div>
+          <QcReportPanel
+            language={language}
+            profiles={qcProfiles}
+            selectedProfileId={qcSelectedProfileId}
+            cues={cues}
+            mediaDurationMs={document.durationMs}
+            frameRate={frameRate}
+            documentName={filename}
+            desktopAvailable={Boolean(window.sincro)}
+            open={qcReportOpen}
+            onOpenChange={setQcReportOpen}
+            onSelectProfile={onSelectQcProfile}
+            onEvaluate={onEvaluateQc}
+            onExport={onExportQcReport}
+            onSeekCue={(cueId) => {
+              const target = cues.find((cue) => cue.id === cueId);
+              if (target) seek(target.startMs);
+            }}
+          />
 
         {conform && <section className="studio-conform-summary" ref={conformSummaryRef} aria-label={copy.conformResultTitle}>
           <header>
@@ -986,8 +1042,12 @@ export function SubtitleStudio({
       <section className="studio-cues" aria-label={copy.cues} ref={cuesContainerRef}>
         {cues.map((cue, index) => {
           const warnings = cueWarnings[index] ?? [];
+          // La severidad entra en el texto del botón porque quien navega con lector de pantalla no
+          // ve el icono, y es la misma palabra que el reporte —«Incumplimiento», «Consejo»—: se
+          // compone aquí con la que acaba de decidir el perfil, no viene escrita en la traducción.
           const warningTitle = warnings
-            .map((warning) => `${warning.title}: ${warning.measurement} ${warning.recommendation}`)
+            .map((warning) =>
+              `${warning.title} (${studioSeverityLabel(language, warning.severity)}): ${warning.measurement} ${warning.recommendation}`)
             .join("\n");
           const warningOpen = openWarningCueId === cue.id;
           const advisoryOnly = warnings.every((warning) => warning.severity === "advisory");
@@ -1029,8 +1089,15 @@ export function SubtitleStudio({
               ><Icon name={advisoryOnly ? "clock" : "warning"}/></button>
               <div className="studio-warning-popover" role="tooltip">
                 <strong>{STUDIO_WARNING_COPY[language].heading}</strong>
-                {warnings.map((warning) => <div key={warning.code}>
+                {/* La clave lleva el orden porque un cue con dos líneas largas produce dos veces el
+                    mismo código, igual que en el reporte: es una incidencia por línea. */}
+                {warnings.map((warning, position) => <div key={`${warning.code}-${position}`}>
                   <b>{warning.title}</b>
+                  {/* Severidad con icono y palabra, nunca sólo con el color, y salida del perfil. */}
+                  <i className={`studio-qc-severity ${warning.severity}`}>
+                    <Icon name={warning.severity === "blocking" ? "warning" : "clock"}/>
+                    {studioSeverityLabel(language, warning.severity)}
+                  </i>
                   <span>{warning.measurement}</span>
                   <small>{warning.recommendation}</small>
                 </div>)}

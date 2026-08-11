@@ -368,7 +368,25 @@ Premiere Pro:
 
 Límite externo: las APIs instaladas/documentadas permiten importar el SRT pero no crear programáticamente los cues de una pista de captions. La inserción directa no debe prometerse hasta que el NLE exponga una API compatible.
 
-### 4.13 CLI y banco de pruebas
+### 4.13 Perfiles de control de calidad y reporte exportable
+
+Un **perfil** declara los límites de entrega —caracteres por línea, líneas por cue, duración, velocidad de lectura y separación— y **una severidad por código**: incumplimiento, consejo o apagado. Hay tres de fábrica y el usuario puede duplicar uno para editarlo; los suyos persisten en `%APPDATA%\Sincro Studio\qc-profiles.json`.
+
+**Un perfil mide y no recompone** (D-034). Cambiar de perfil revalida al vuelo y vuelve a marcar; no reescribe ni un cue. Recomponer hacia un perfil es una acción aparte y explícita.
+
+El reporte identifica cada incidencia con el cue, su entrada y salida, el texto, la medida, el límite y la severidad **bajo el perfil aplicado**, todo como números y no incrustado en una frase. Declara además lo que **no** comprobó: los códigos que el perfil apagó y los que no se pudieron medir por falta de duración del medio o de cadencia.
+
+Se exporta en **CSV, JSON y PDF** desde la aplicación, y en CSV y JSON desde la CLI:
+
+```powershell
+pnpm exec tsx apps/cli/src/index.ts qc "entrega.srt" --profile factory-strict --format both
+```
+
+La CLI **no emite PDF** y lo dice en su ayuda: el PDF se genera con `printToPDF` sobre una ventana oculta de Electron, porque las fuentes base del formato PDF no tienen japonés, coreano ni chino.
+
+Los perfiles de fábrica se nombran por sus límites y **ninguno reproduce la norma de una plataforma concreta**; hay que contrastarlos con la hoja de especificación del cliente antes de fiarse de ellos para una entrega.
+
+### 4.14 CLI y banco de pruebas
 
 Comandos:
 
@@ -378,6 +396,7 @@ pnpm inspect -- "D:\medio.mp4"
 pnpm benchmark -- "D:\medio.mp4" --track 0 --chars 42
 pnpm recompose -- "artifacts\trabajo\local.normalized.json" --chars 37
 pnpm demo
+pnpm exec tsx apps/cli/src/index.ts qc "entrega.srt" --profile factory-default
 ```
 
 - `preflight`: runtimes, binarios, GPU y presencia de configuración.
@@ -385,6 +404,7 @@ pnpm demo
 - `benchmark`: proveedor local por defecto; puede usar Azure mediante variables de entorno y `--providers azure,local`.
 - `recompose`: crea otra composición desde normalizado.
 - `demo`: resultados deterministas sin servicios/modelos.
+- `qc`: mide un SRT o un normalizado contra un perfil y escribe el reporte en CSV y JSON. Sin PDF, por lo dicho en 4.13.
 
 Artefactos habituales de un trabajo:
 

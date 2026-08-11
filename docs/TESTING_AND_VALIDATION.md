@@ -1,13 +1,13 @@
 # Pruebas y validación
 
-Última ejecución completa: **10 de agosto de 2026**.
+Última ejecución completa: **11 de agosto de 2026**.
 
 ## Resultado de la suite
 
 ```text
 pnpm check         PASS
-pnpm test          PASS — 315/316 TypeScript (1 saltada)
-pnpm test:python   PASS — 73/73 Python
+pnpm test          PASS — 449/450 TypeScript (1 saltada)
+pnpm test:python   PASS — 75/75 Python (20 + 48 + 7 en tres grupos)
 pnpm build         PASS
 ```
 
@@ -22,6 +22,10 @@ Estas pruebas no equivalen a ejecutar Cohere/Qwen/Hy-MT2 completos ni a consumir
 | `fixture-ffmpeg.ts` | ayudante, no suite: separa el FFmpeg que **fabrica** los medios de prueba del que se **prueba** | Infraestructura |
 | `conform-core.test.ts` | huellas, regiones conservadas, reordenamientos, cues huérfanos, lectura de SRT y supervivencia a una recodificación en AAC | Unitaria pura + audio real cortado con FFmpeg |
 | `retention.test.ts` | uso por categoría, plan y confirmación, y sobre todo que nada en uso se ofrezca: trabajo vivo sin fila en la cola, artefactos de un trabajo en curso, grabación abierta y descargas de la sesión | Carpetas de datos falsas en `tmpdir()` con edades controladas |
+| `qc-profiles.test.ts` | perfiles de control de calidad: severidad por perfil, que `DELIVERY_BLOCKING_WARNING_CODES` siga derivándose idéntica, escapado y neutralización de fórmulas del CSV, códigos de tiempo con y sin cadencia, y que una línea sin espacios en chino, japonés o coreano **sí** se mida | Unitaria pura |
+| `qc-report-desktop.test.ts` | el almacén de perfiles —escritura atómica, archivo corrupto, archivo bloqueado—, el escapado del HTML del PDF y la validación de lo que llega por IPC | Archivos temporales reales + unitaria pura |
+| `qc-report-ui.test.ts` | que los nueve idiomas tengan todas las claves, que la insignia del cue y el reporte publiquen el mismo límite y la misma severidad, y que exportar no reviente en ningún idioma | Unitaria pura |
+| `ipc-wiring.test.ts` | que cada método declarado en `SincroDesktopApi` esté implementado en el puente y registrado en el proceso principal: un método declarado y no registrado es un botón que revienta al pulsarlo | Unitaria sobre las cuatro esquinas |
 | `job-log.test.ts` | redacción al escribir, rotación con techo, y que un log truncado a mitad siga siendo legible | Unitaria sobre archivos temporales |
 | `job-store-migrations.test.ts` | versión de esquema, copia previa, orden bloqueo→copia→migración, rechazo de una base más nueva e idempotencia | Bases SQLite temporales reales, no dobles |
 | `translation-core.test.ts` | que la traducción abra la separación recortando el OUT y avise cuando no puede | Unitaria pura |
@@ -105,6 +109,10 @@ La suite contiene casos específicos para errores ya encontrados durante el desa
 - fullscreen tiene contrato IPC y control propio;
 - compositor de preview coincide con el real;
 - 1 carácter por línea no rompe palabras indivisibles;
+- la comprobación de caracteres por línea se aplica en chino, japonés y coreano, donde ninguna línea lleva espacios;
+- un cue sin líneas, o con líneas que no dicen lo que dice su texto, se rechaza en vez de medirse como si cumpliera;
+- los juegos cerrados del validador no aceptan lo que heredan de `Object.prototype`;
+- el reporte no publica ningún límite que no mida sin declararlo;
 - cola conserva configuración individual y vuelve `running` a `pending`;
 - exportación no sobrescribe y conserva códecs A/V.
 

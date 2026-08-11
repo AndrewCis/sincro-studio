@@ -1,68 +1,87 @@
 import type { DesktopStudioCue } from "../../desktop/src/contracts.js";
 import {
-  DEFAULT_SUBTITLE_CONFIG,
-  READING_SPEED_WARNING_MARGIN,
-  subtitleReadingSpeed
+  DEFAULT_QC_PROFILE,
+  evaluateQc,
+  type QcCode,
+  type QcIssue,
+  type QcIssueSeverity,
+  type QcProfile
 } from "../../../packages/subtitle-core/src/index.js";
 import type { UiLanguage } from "./i18n.js";
+import { QC_UI_COPY, type QcCopy } from "./qc-i18n.js";
+import { fillQcSentence, formatQcNumber, formatQcValue } from "./qc.js";
 
-export type StudioWarningCode =
-  | "line_too_long"
-  | "reading_speed"
-  | "duration"
-  | "overlap"
-  | "empty"
-  | "past_media"
-  | "short_gap";
+/**
+ * Los códigos que este panel explica. **Se deriva del núcleo**, que desde P1-14 tiene una sola lista
+ * (`QC_CODES`): con la unión repetida a mano aquí, añadir un código allí dejaba este archivo corto
+ * sin que nada rompiera, y el estudio se quedaba mudo justo en la regla recién añadida.
+ *
+ * Son todos los que puntúa un perfil, no sólo los del compositor: el reporte marca `too_many_lines`
+ * como incumplimiento con los perfiles de fábrica, y una insignia que no lo enseñara volvería a
+ * contradecir en pantalla al documento que el usuario entrega.
+ */
+export type StudioWarningCode = QcCode;
 
 export interface StudioWarningDetail {
   code: StudioWarningCode;
-  severity: "advisory" | "warning";
+  /**
+   * La misma severidad que publica el reporte, y con las mismas palabras: sale del perfil, no de
+   * una tabla propia. Ver `studioDocumentWarnings`.
+   */
+  severity: QcIssueSeverity;
+  /**
+   * El nombre del hallazgo, y es el **mismo** que la fila del reporte y el del PDF exportado: sale
+   * de `QC_UI_COPY[...].findingNames`, no de una tabla de títulos propia. Ver `studioDocumentWarnings`.
+   */
   title: string;
   measurement: string;
   recommendation: string;
 }
 
+/**
+ * Lo que este panel dice **además** del nombre del hallazgo: qué hacer con él.
+ *
+ * Los títulos ya no están aquí. Eran un tercer vocabulario para los mismos ocho códigos —la insignia
+ * decía «Demasiadas líneas», la tabla del reporte «Líneas por subtítulo» y el PDF «Demasiadas
+ * líneas», los tres en la misma pantalla o en el mismo envío—, así que el título se toma de
+ * `findingNames`, que es la lista única del registro de hallazgo. Aquí queda la corrección, que sí
+ * es propia de este panel: el reporte enumera, el estudio arregla.
+ */
 interface StudioWarningCopy {
   heading: string;
   limit: string;
-  characters: string;
-  lineTooLong: string;
   lineTooLongFix: string;
-  readingSpeed: string;
+  tooManyLinesFix: string;
   readingSpeedFix: string;
-  duration: string;
   durationFix: string;
-  overlap: string;
   overlapFix: string;
-  shortGap: string;
   shortGapFix: string;
-  empty: string;
   emptyMeasurement: string;
   emptyFix: string;
-  pastMedia: string;
   pastMediaFix: string;
+  /**
+   * «Esto no devuelve el archivo», delante de la corrección de un consejo.
+   *
+   * Está aparte y no dentro de cada frase porque es una afirmación **sobre la severidad**, y la
+   * severidad la pone el perfil: escrita dentro del texto, la insignia seguía diciendo «no es un
+   * error» sobre una velocidad de lectura que el perfil estricto trata como incumplimiento.
+   */
+  advisoryNote: string;
 }
 
 const en: StudioWarningCopy = {
   heading: "Why this needs review",
   limit: "limit",
-  characters: "characters",
-  lineTooLong: "Line is too long",
   lineTooLongFix: "Shorten the text or insert a line break.",
-  readingSpeed: "Demanding reading pace (advisory)",
-  readingSpeedFix: "This is not an error. If it feels fast, shorten the text or increase its duration.",
-  duration: "Duration is outside the recommended range",
-  durationFix: "Adjust IN or OUT to keep it between 1 and 7 seconds.",
-  overlap: "Overlaps the previous subtitle",
+  tooManyLinesFix: "Merge two lines or split the subtitle in two.",
+  readingSpeedFix: "If it feels fast, shorten the text or increase its duration.",
+  durationFix: "Adjust IN or OUT to keep it between {min} and {max} seconds.",
   overlapFix: "Move IN after the previous subtitle's OUT.",
-  shortGap: "Too close to the previous subtitle",
   shortGapFix: "Bring the previous subtitle's OUT forward. Do not delay this IN: it is anchored to the speech.",
-  empty: "Subtitle is empty",
   emptyMeasurement: "There is no text to display.",
   emptyFix: "Enter text or remove this subtitle.",
-  pastMedia: "Ends after the media",
-  pastMediaFix: "Move OUT before the end of the video."
+  pastMediaFix: "Move OUT before the end of the video.",
+  advisoryNote: "This is not an error."
 };
 
 export const STUDIO_WARNING_COPY: Record<UiLanguage, StudioWarningCopy> = {
@@ -70,187 +89,246 @@ export const STUDIO_WARNING_COPY: Record<UiLanguage, StudioWarningCopy> = {
   es: {
     heading: "Por qué necesita revisión",
     limit: "límite",
-    characters: "caracteres",
-    lineTooLong: "La línea es demasiado larga",
     lineTooLongFix: "Acorta el texto o inserta un salto de línea.",
-    readingSpeed: "Ritmo de lectura exigente (sugerencia)",
-    readingSpeedFix: "No es un error. Si se siente rápido, acorta el texto o aumenta su duración.",
-    duration: "La duración está fuera del rango recomendado",
-    durationFix: "Ajusta IN u OUT para dejarla entre 1 y 7 segundos.",
-    overlap: "Se solapa con el subtítulo anterior",
+    tooManyLinesFix: "Junta dos líneas o parte el subtítulo en dos.",
+    readingSpeedFix: "Si se siente rápido, acorta el texto o aumenta su duración.",
+    durationFix: "Ajusta IN u OUT para dejarla entre {min} y {max} segundos.",
     overlapFix: "Mueve IN después del OUT del subtítulo anterior.",
-    shortGap: "Está demasiado pegado al subtítulo anterior",
     shortGapFix: "Adelanta el OUT del subtítulo anterior. No retrases este IN: está anclado al habla.",
-    empty: "El subtítulo está vacío",
     emptyMeasurement: "No hay texto que mostrar.",
     emptyFix: "Escribe el texto o elimina este subtítulo.",
-    pastMedia: "Termina después del video",
-    pastMediaFix: "Mueve OUT antes del final del video."
+    pastMediaFix: "Mueve OUT antes del final del video.",
+    advisoryNote: "No es un error."
   },
   de: {
-    heading: "Warum dies geprüft werden sollte", limit: "Grenzwert", characters: "Zeichen",
-    lineTooLong: "Zeile ist zu lang", lineTooLongFix: "Text kürzen oder einen Zeilenumbruch einfügen.",
-    readingSpeed: "Anspruchsvolles Lesetempo (Hinweis)", readingSpeedFix: "Kein Fehler. Falls es zu schnell wirkt, Text kürzen oder die Einblenddauer verlängern.",
-    duration: "Dauer liegt außerhalb des empfohlenen Bereichs", durationFix: "IN oder OUT auf 1 bis 7 Sekunden anpassen.",
-    overlap: "Überlappt den vorherigen Untertitel", overlapFix: "IN hinter OUT des vorherigen Untertitels verschieben.",
-    shortGap: "Zu dicht am vorherigen Untertitel", shortGapFix: "OUT des vorherigen Untertitels vorziehen. Dieses IN nicht verzögern: es ist an die Sprache gebunden.",
-    empty: "Untertitel ist leer", emptyMeasurement: "Es gibt keinen anzuzeigenden Text.", emptyFix: "Text eingeben oder diesen Untertitel entfernen.",
-    pastMedia: "Endet nach dem Medium", pastMediaFix: "OUT vor das Ende des Videos verschieben."
+    heading: "Warum dies geprüft werden sollte", limit: "Grenzwert",
+    lineTooLongFix: "Text kürzen oder einen Zeilenumbruch einfügen.",
+    tooManyLinesFix: "Zwei Zeilen zusammenführen oder den Untertitel teilen.",
+    readingSpeedFix: "Falls es zu schnell wirkt, Text kürzen oder die Einblenddauer verlängern.",
+    durationFix: "IN oder OUT auf {min} bis {max} Sekunden anpassen.",
+    overlapFix: "IN hinter OUT des vorherigen Untertitels verschieben.",
+    shortGapFix: "OUT des vorherigen Untertitels vorziehen. Dieses IN nicht verzögern: es ist an die Sprache gebunden.",
+    emptyMeasurement: "Es gibt keinen anzuzeigenden Text.", emptyFix: "Text eingeben oder diesen Untertitel entfernen.",
+    pastMediaFix: "OUT vor das Ende des Videos verschieben.",
+    advisoryNote: "Kein Fehler."
   },
   fr: {
-    heading: "Pourquoi une vérification est nécessaire", limit: "limite", characters: "caractères",
-    lineTooLong: "La ligne est trop longue", lineTooLongFix: "Raccourcissez le texte ou insérez un saut de ligne.",
-    readingSpeed: "Rythme de lecture soutenu (conseil)", readingSpeedFix: "Ce n’est pas une erreur. Si cela semble rapide, raccourcissez le texte ou augmentez sa durée.",
-    duration: "La durée est hors de la plage recommandée", durationFix: "Ajustez IN ou OUT entre 1 et 7 secondes.",
-    overlap: "Chevauche le sous-titre précédent", overlapFix: "Placez IN après le OUT du sous-titre précédent.",
-    shortGap: "Trop proche du sous-titre précédent", shortGapFix: "Avancez le OUT du sous-titre précédent. Ne retardez pas ce IN : il est calé sur la parole.",
-    empty: "Le sous-titre est vide", emptyMeasurement: "Aucun texte à afficher.", emptyFix: "Saisissez du texte ou supprimez ce sous-titre.",
-    pastMedia: "Se termine après la vidéo", pastMediaFix: "Placez OUT avant la fin de la vidéo."
+    heading: "Pourquoi une vérification est nécessaire", limit: "limite",
+    lineTooLongFix: "Raccourcissez le texte ou insérez un saut de ligne.",
+    tooManyLinesFix: "Fusionnez deux lignes ou coupez le sous-titre en deux.",
+    readingSpeedFix: "Si cela semble rapide, raccourcissez le texte ou augmentez sa durée.",
+    durationFix: "Ajustez IN ou OUT entre {min} et {max} secondes.",
+    overlapFix: "Placez IN après le OUT du sous-titre précédent.",
+    shortGapFix: "Avancez le OUT du sous-titre précédent. Ne retardez pas ce IN : il est calé sur la parole.",
+    emptyMeasurement: "Aucun texte à afficher.", emptyFix: "Saisissez du texte ou supprimez ce sous-titre.",
+    pastMediaFix: "Placez OUT avant la fin de la vidéo.",
+    advisoryNote: "Ce n’est pas une erreur."
   },
   it: {
-    heading: "Perché richiede una revisione", limit: "limite", characters: "caratteri",
-    lineTooLong: "La riga è troppo lunga", lineTooLongFix: "Accorcia il testo o inserisci un'interruzione di riga.",
-    readingSpeed: "Ritmo di lettura impegnativo (suggerimento)", readingSpeedFix: "Non è un errore. Se sembra rapido, accorcia il testo o aumentane la durata.",
-    duration: "La durata non è nell'intervallo consigliato", durationFix: "Regola IN o OUT tra 1 e 7 secondi.",
-    overlap: "Si sovrappone al sottotitolo precedente", overlapFix: "Sposta IN dopo l'OUT del sottotitolo precedente.",
-    shortGap: "Troppo vicino al sottotitolo precedente", shortGapFix: "Anticipa l'OUT del sottotitolo precedente. Non ritardare questo IN: è ancorato al parlato.",
-    empty: "Il sottotitolo è vuoto", emptyMeasurement: "Non c'è testo da mostrare.", emptyFix: "Inserisci il testo o elimina questo sottotitolo.",
-    pastMedia: "Termina dopo il video", pastMediaFix: "Sposta OUT prima della fine del video."
+    heading: "Perché richiede una revisione", limit: "limite",
+    lineTooLongFix: "Accorcia il testo o inserisci un'interruzione di riga.",
+    tooManyLinesFix: "Unisci due righe o dividi il sottotitolo in due.",
+    readingSpeedFix: "Se sembra rapido, accorcia il testo o aumentane la durata.",
+    durationFix: "Regola IN o OUT tra {min} e {max} secondi.",
+    overlapFix: "Sposta IN dopo l'OUT del sottotitolo precedente.",
+    shortGapFix: "Anticipa l'OUT del sottotitolo precedente. Non ritardare questo IN: è ancorato al parlato.",
+    emptyMeasurement: "Non c'è testo da mostrare.", emptyFix: "Inserisci il testo o elimina questo sottotitolo.",
+    pastMediaFix: "Sposta OUT prima della fine del video.",
+    advisoryNote: "Non è un errore."
   },
   pt: {
-    heading: "Por que precisa de revisão", limit: "limite", characters: "caracteres",
-    lineTooLong: "A linha está muito longa", lineTooLongFix: "Encurte o texto ou insira uma quebra de linha.",
-    readingSpeed: "Ritmo de leitura exigente (sugestão)", readingSpeedFix: "Não é um erro. Se parecer rápido, encurte o texto ou aumente sua duração.",
-    duration: "A duração está fora do intervalo recomendado", durationFix: "Ajuste IN ou OUT entre 1 e 7 segundos.",
-    overlap: "Sobrepõe a legenda anterior", overlapFix: "Mova IN para depois do OUT da legenda anterior.",
-    shortGap: "Muito perto da legenda anterior", shortGapFix: "Antecipe o OUT da legenda anterior. Não atrase este IN: ele está ancorado à fala.",
-    empty: "A legenda está vazia", emptyMeasurement: "Não há texto para exibir.", emptyFix: "Digite o texto ou remova esta legenda.",
-    pastMedia: "Termina depois do vídeo", pastMediaFix: "Mova OUT para antes do fim do vídeo."
+    heading: "Por que precisa de revisão", limit: "limite",
+    lineTooLongFix: "Encurte o texto ou insira uma quebra de linha.",
+    tooManyLinesFix: "Junte duas linhas ou divida a legenda em duas.",
+    readingSpeedFix: "Se parecer rápido, encurte o texto ou aumente sua duração.",
+    durationFix: "Ajuste IN ou OUT entre {min} e {max} segundos.",
+    overlapFix: "Mova IN para depois do OUT da legenda anterior.",
+    shortGapFix: "Antecipe o OUT da legenda anterior. Não atrase este IN: ele está ancorado à fala.",
+    emptyMeasurement: "Não há texto para exibir.", emptyFix: "Digite o texto ou remova esta legenda.",
+    pastMediaFix: "Mova OUT para antes do fim do vídeo.",
+    advisoryNote: "Não é um erro."
   },
   ja: {
-    heading: "確認が必要な理由", limit: "上限", characters: "文字",
-    lineTooLong: "行が長すぎます", lineTooLongFix: "テキストを短くするか、改行を入れてください。",
-    readingSpeed: "やや速い読字ペース（提案）", readingSpeedFix: "エラーではありません。速く感じる場合は、テキストを短くするか表示時間を延ばしてください。",
-    duration: "表示時間が推奨範囲外です", durationFix: "IN または OUT を調整し、1〜7秒にしてください。",
-    overlap: "前の字幕と重なっています", overlapFix: "IN を前の字幕の OUT より後に移動してください。",
-    shortGap: "前の字幕との間隔が狭すぎます", shortGapFix: "前の字幕の OUT を前倒ししてください。この IN は音声に合わせてあるので遅らせないでください。",
-    empty: "字幕が空です", emptyMeasurement: "表示するテキストがありません。", emptyFix: "テキストを入力するか、この字幕を削除してください。",
-    pastMedia: "動画終了後に終わります", pastMediaFix: "OUT を動画の終了前に移動してください。"
+    heading: "確認が必要な理由", limit: "上限",
+    lineTooLongFix: "テキストを短くするか、改行を入れてください。",
+    tooManyLinesFix: "2行をまとめるか、字幕を2つに分けてください。",
+    readingSpeedFix: "速く感じる場合は、テキストを短くするか表示時間を延ばしてください。",
+    durationFix: "IN または OUT を調整し、{min}〜{max}秒にしてください。",
+    overlapFix: "IN を前の字幕の OUT より後に移動してください。",
+    shortGapFix: "前の字幕の OUT を前倒ししてください。この IN は音声に合わせてあるので遅らせないでください。",
+    emptyMeasurement: "表示するテキストがありません。", emptyFix: "テキストを入力するか、この字幕を削除してください。",
+    pastMediaFix: "OUT を動画の終了前に移動してください。",
+    advisoryNote: "エラーではありません。"
   },
   ko: {
-    heading: "검토가 필요한 이유", limit: "제한", characters: "자",
-    lineTooLong: "줄이 너무 깁니다", lineTooLongFix: "텍스트를 줄이거나 줄바꿈을 넣으세요.",
-    readingSpeed: "다소 빠른 읽기 속도(제안)", readingSpeedFix: "오류가 아닙니다. 빠르게 느껴지면 텍스트를 줄이거나 표시 시간을 늘리세요.",
-    duration: "표시 시간이 권장 범위를 벗어났습니다", durationFix: "IN 또는 OUT을 조정해 1~7초로 맞추세요.",
-    overlap: "이전 자막과 겹칩니다", overlapFix: "IN을 이전 자막의 OUT 뒤로 이동하세요.",
-    shortGap: "이전 자막과 너무 가깝습니다", shortGapFix: "이전 자막의 OUT을 앞당기세요. 이 IN은 음성에 고정되어 있으므로 미루지 마세요.",
-    empty: "자막이 비어 있습니다", emptyMeasurement: "표시할 텍스트가 없습니다.", emptyFix: "텍스트를 입력하거나 이 자막을 삭제하세요.",
-    pastMedia: "영상이 끝난 뒤 종료됩니다", pastMediaFix: "OUT을 영상 끝 이전으로 이동하세요."
+    heading: "검토가 필요한 이유", limit: "제한",
+    lineTooLongFix: "텍스트를 줄이거나 줄바꿈을 넣으세요.",
+    tooManyLinesFix: "두 줄을 합치거나 자막을 둘로 나누세요.",
+    readingSpeedFix: "빠르게 느껴지면 텍스트를 줄이거나 표시 시간을 늘리세요.",
+    durationFix: "IN 또는 OUT을 조정해 {min}~{max}초로 맞추세요.",
+    overlapFix: "IN을 이전 자막의 OUT 뒤로 이동하세요.",
+    shortGapFix: "이전 자막의 OUT을 앞당기세요. 이 IN은 음성에 고정되어 있으므로 미루지 마세요.",
+    emptyMeasurement: "표시할 텍스트가 없습니다.", emptyFix: "텍스트를 입력하거나 이 자막을 삭제하세요.",
+    pastMediaFix: "OUT을 영상 끝 이전으로 이동하세요.",
+    advisoryNote: "오류가 아닙니다."
   },
   zh: {
-    heading: "需要检查的原因", limit: "上限", characters: "个字符",
-    lineTooLong: "单行文字过长", lineTooLongFix: "缩短文字或插入换行。",
-    readingSpeed: "阅读节奏较快（建议）", readingSpeedFix: "这不是错误。如果感觉太快，可缩短文字或延长显示时间。",
-    duration: "时长超出建议范围", durationFix: "调整 IN 或 OUT，使其保持在 1 到 7 秒之间。",
-    overlap: "与上一条字幕重叠", overlapFix: "将 IN 移到上一条字幕的 OUT 之后。",
-    shortGap: "与上一条字幕间隔过近", shortGapFix: "把上一条字幕的 OUT 提前。不要推迟这条的 IN：它与语音对齐。",
-    empty: "字幕为空", emptyMeasurement: "没有可显示的文字。", emptyFix: "输入文字或删除此字幕。",
-    pastMedia: "结束时间超过视频", pastMediaFix: "将 OUT 移到视频结束之前。"
+    heading: "需要检查的原因", limit: "上限",
+    lineTooLongFix: "缩短文字或插入换行。",
+    tooManyLinesFix: "合并两行文字，或把这条字幕拆成两条。",
+    readingSpeedFix: "如果感觉太快，可缩短文字或延长显示时间。",
+    durationFix: "调整 IN 或 OUT，使其保持在 {min} 到 {max} 秒之间。",
+    overlapFix: "将 IN 移到上一条字幕的 OUT 之后。",
+    shortGapFix: "把上一条字幕的 OUT 提前。不要推迟这条的 IN：它与语音对齐。",
+    emptyMeasurement: "没有可显示的文字。", emptyFix: "输入文字或删除此字幕。",
+    pastMediaFix: "将 OUT 移到视频结束之前。",
+    advisoryNote: "这不是错误。"
   }
 };
 
-function rounded(value: number, digits = 1): string {
-  return value.toFixed(digits).replace(/\.0$/u, "");
+/**
+ * La corrección de cada código. El nombre del hallazgo no está aquí: ver `StudioWarningCopy`.
+ *
+ * Es un `Record` completo sobre `QcCode` a propósito: cuando el núcleo añada un código, esto deja de
+ * compilar y el estudio no puede quedarse mudo justo en la regla recién añadida.
+ */
+const CODE_FIXES: Readonly<Record<StudioWarningCode, (copy: StudioWarningCopy) => string>> = {
+  overlap: (copy) => copy.overlapFix,
+  empty: (copy) => copy.emptyFix,
+  past_media: (copy) => copy.pastMediaFix,
+  line_too_long: (copy) => copy.lineTooLongFix,
+  short_gap: (copy) => copy.shortGapFix,
+  duration: (copy) => copy.durationFix,
+  reading_speed: (copy) => copy.readingSpeedFix,
+  too_many_lines: (copy) => copy.tooManyLinesFix
+};
+
+/**
+ * El perfil con el que se mide cuando todavía no hay ninguno elegido.
+ *
+ * No es el de fábrica tal cual: lleva **los tres** parámetros con los que se compuso este trabajo
+ * —caracteres por línea, líneas por subtítulo y separación—, que son los tres que el usuario tiene
+ * delante en la columna de herramientas. Con un umbral de fábrica escrito fijo, un trabajo compuesto
+ * con otros números enseñaba la insignia sin explicación —o la explicaba sin insignia—, que es el
+ * defecto que este panel existe para no tener; con las líneas quedaba peor todavía, porque un
+ * trabajo compuesto a tres líneas se medía contra dos y la insignia acusaba a un cue que cumplía lo
+ * que se le pidió. El nombre y el identificador son los del perfil de fábrica porque este perfil
+ * sólo mide: nunca se enseña ni se guarda ni viaja a un reporte.
+ */
+function compositionQcProfile(charactersPerLine: number, maxLines: number, minGapMs: number): QcProfile {
+  return {
+    ...DEFAULT_QC_PROFILE,
+    limits: {
+      ...DEFAULT_QC_PROFILE.limits,
+      maxCharactersPerLine: charactersPerLine,
+      maxLines,
+      minGapMs
+    }
+  };
+}
+
+/** La medida y el límite de una incidencia, con las mismas unidades que la tabla del reporte. */
+function measurementText(
+  copy: StudioWarningCopy,
+  qcCopy: QcCopy,
+  language: UiLanguage,
+  issue: QcIssue
+): string {
+  // Un cue vacío no tiene magnitud —el núcleo lo reporta con medida, límite y unidad nulos—, así que
+  // en vez de un guion se explica con palabras lo que falta.
+  if (issue.code === "empty") return copy.emptyMeasurement;
+  const measured = formatQcValue(qcCopy, language, issue.measured, issue.unit);
+  if (issue.limit === null) return measured;
+  return `${measured} · ${copy.limit}: ${formatQcValue(qcCopy, language, issue.limit, issue.unit)}`;
 }
 
 /**
- * Explica los avisos de un cue con la medida, el límite y qué hacer.
+ * Explica los avisos de cada cue del documento con la medida, el límite y qué hacer.
  *
- * `minGapMs` llega por parámetro y no de la constante porque el proceso principal marca `short_gap`
- * con la separación del trabajo: con el umbral escrito fijo aquí, un trabajo compuesto con otro
- * valor enseñaba la insignia sin explicación —o la explicaba sin insignia—, que es exactamente el
- * defecto que este panel existe para no tener.
+ * **Mide con `evaluateQc`, que es la misma función que produce el reporte que el usuario entrega.**
+ * Antes esto era una tercera implementación de los mismos avisos, con sus propios límites clavados a
+ * `DEFAULT_SUBTITLE_CONFIG` y su propia idea de la severidad, y se contradecía con el reporte en
+ * pantalla: con `factory-strict` elegido, un cue de 40 caracteres no enseñaba insignia mientras el
+ * reporte lo contaba como incumplimiento contra 37, y uno de 46 la enseñaba diciendo «límite: 42»
+ * junto a un reporte que decía 37. Ahora la medida, el límite, la unidad y la severidad salen de la
+ * misma evaluación; lo único que queda aquí es traducirla.
+ *
+ * `profile` es el perfil de QC elegido (P1-14). `null` —o ausente— mide con el perfil predeterminado
+ * ajustado a la composición del trabajo; ver `compositionQcProfile`.
+ *
+ * `maxLines` va al final y con valor por omisión porque llegó después que los otros dos: hay sitios
+ * que sólo preguntan por los tiempos —separación, solape, duración— y no tienen ese número a mano.
+ * El valor por omisión es el mismo del perfil de fábrica que esta función usaba antes escrito fijo,
+ * así que para ellos no cambia nada; el estudio, que es quien compone, sí lo pasa.
+ *
+ * Se mide el documento entero de una vez y no cue a cue porque `evaluateQc` recorre la lista: pedirlo
+ * por cue convertía en cuadrático lo que es lineal.
  */
+export function studioDocumentWarnings(
+  cues: readonly DesktopStudioCue[],
+  charactersPerLine: number,
+  minGapMs: number,
+  mediaDurationMs: number,
+  language: UiLanguage,
+  profile: QcProfile | null = null,
+  maxLines: number = DEFAULT_QC_PROFILE.limits.maxLines
+): StudioWarningDetail[][] {
+  const copy = STUDIO_WARNING_COPY[language];
+  const qcCopy = QC_UI_COPY[language];
+  const applied = profile ?? compositionQcProfile(charactersPerLine, maxLines, minGapMs);
+  const seconds = (milliseconds: number): string => formatQcNumber(language, milliseconds / 1_000);
+  // Los cues del estudio son `QcMeasurableCue` completos y los límites de composición que entran por
+  // parámetro vienen ya recortados a su rango por el propio estudio, así que la validación de `evaluateQc`
+  // no puede fallar aquí; y si un día fallara, sería un perfil corrupto y hay que verlo, no taparlo.
+  const report = evaluateQc({ cues, profile: applied, mediaDurationMs });
+  const perCue = cues.map(() => [] as StudioWarningDetail[]);
+  const indexById = new Map(cues.map((cue, index) => [cue.id, index]));
+  for (const issue of report.issues) {
+    const index = indexById.get(issue.cueId);
+    if (index === undefined) continue;
+    const recommendation = fillQcSentence(CODE_FIXES[issue.code](copy), {
+      min: seconds(applied.limits.minDurationMs),
+      max: seconds(applied.limits.maxDurationMs)
+    });
+    perCue[index]?.push({
+      code: issue.code,
+      severity: issue.severity,
+      // El nombre del hallazgo es el mismo que la tabla del reporte y el del PDF que se entrega: dos
+      // palabras distintas para el mismo código, a dos palmos en la misma ventana, obligan al usuario
+      // a averiguar si le están hablando de una cosa o de dos.
+      title: qcCopy.findingNames[issue.code],
+      measurement: measurementText(copy, qcCopy, language, issue),
+      // «No es un error» es una afirmación sobre la severidad y por eso se compone aquí, con la que
+      // el perfil acaba de decidir, en vez de estar escrita dentro de la frase de cada código.
+      recommendation: issue.severity === "advisory" ? `${copy.advisoryNote} ${recommendation}` : recommendation
+    });
+  }
+  return perCue;
+}
+
+/** Los avisos de un solo cue. Ver `studioDocumentWarnings`, que es donde está el criterio. */
 export function studioCueWarningDetails(
   cues: readonly DesktopStudioCue[],
   cueIndex: number,
   charactersPerLine: number,
   minGapMs: number,
   mediaDurationMs: number,
-  language: UiLanguage
+  language: UiLanguage,
+  profile: QcProfile | null = null,
+  maxLines: number = DEFAULT_QC_PROFILE.limits.maxLines
 ): StudioWarningDetail[] {
-  const cue = cues[cueIndex];
-  if (!cue) return [];
-  const copy = STUDIO_WARNING_COPY[language];
-  const details: StudioWarningDetail[] = [];
-  const durationMs = cue.endMs - cue.startMs;
-  if (!cue.text.trim()) {
-    details.push({
-      code: "empty",
-      severity: "warning",
-      title: copy.empty,
-      measurement: copy.emptyMeasurement,
-      recommendation: copy.emptyFix
-    });
-  }
-  if (durationMs < DEFAULT_SUBTITLE_CONFIG.minDurationMs || durationMs > DEFAULT_SUBTITLE_CONFIG.maxDurationMs) {
-    details.push({
-      code: "duration",
-      severity: "warning",
-      title: copy.duration,
-      measurement: `${rounded(durationMs / 1_000, 2)} s · ${copy.limit}: 1–7 s`,
-      recommendation: copy.durationFix
-    });
-  }
-  const previous = cues[cueIndex - 1];
-  if (previous && cue.startMs <= previous.endMs) {
-    details.push({
-      code: "overlap",
-      severity: "warning",
-      title: copy.overlap,
-      measurement: `${previous.endMs - cue.startMs + 1} ms`,
-      recommendation: copy.overlapFix
-    });
-  } else if (previous && cue.startMs - previous.endMs < minGapMs) {
-    // Mismo criterio que `validateCues`: se avisa en el cue de la derecha porque es el par lo que
-    // falla, pero la corrección siempre está en el OUT del anterior.
-    details.push({
-      code: "short_gap",
-      severity: "warning",
-      title: copy.shortGap,
-      measurement: `${cue.startMs - previous.endMs} ms · ${copy.limit}: ${minGapMs} ms`,
-      recommendation: copy.shortGapFix
-    });
-  }
-  const longestLine = Math.max(0, ...cue.lines.map((line) => line.length));
-  const longBreakableLine = cue.lines.some((line) => line.length > charactersPerLine && line.includes(" "));
-  if (longBreakableLine) {
-    details.push({
-      code: "line_too_long",
-      severity: "warning",
-      title: copy.lineTooLong,
-      measurement: `${longestLine} ${copy.characters} · ${copy.limit}: ${charactersPerLine}`,
-      recommendation: copy.lineTooLongFix
-    });
-  }
-  const cps = subtitleReadingSpeed(cue.text, durationMs);
-  if (cps > DEFAULT_SUBTITLE_CONFIG.maxCharactersPerSecond + READING_SPEED_WARNING_MARGIN) {
-    details.push({
-      code: "reading_speed",
-      severity: "advisory",
-      title: copy.readingSpeed,
-      measurement: `${rounded(cps)} cps · ${copy.limit}: ${DEFAULT_SUBTITLE_CONFIG.maxCharactersPerSecond} cps`,
-      recommendation: copy.readingSpeedFix
-    });
-  }
-  if (cue.endMs > mediaDurationMs) {
-    details.push({
-      code: "past_media",
-      severity: "warning",
-      title: copy.pastMedia,
-      measurement: `${cue.endMs - mediaDurationMs} ms`,
-      recommendation: copy.pastMediaFix
-    });
-  }
-  return details;
+  return studioDocumentWarnings(
+    cues,
+    charactersPerLine,
+    minGapMs,
+    mediaDurationMs,
+    language,
+    profile,
+    maxLines
+  )[cueIndex] ?? [];
+}
+
+/** La palabra con la que se nombra una severidad. Es la misma que usa el reporte, y a propósito. */
+export function studioSeverityLabel(language: UiLanguage, severity: QcIssueSeverity): string {
+  return QC_UI_COPY[language].severityNames[severity];
 }

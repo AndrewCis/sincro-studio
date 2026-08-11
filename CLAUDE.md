@@ -117,6 +117,7 @@ G:\Claude\SincroStudio\Sincro Studio.exe
 %APPDATA%\Sincro Studio\logs\                 Registro estructurado por trabajo (redactado)
 %APPDATA%\Sincro Studio\nle-bridge.json       Descubrimiento del puente NLE
 %APPDATA%\Sincro Studio\azure-settings.bin     Configuración Azure no secreta/cifrada alternativa
+%APPDATA%\Sincro Studio\qc-profiles.json      Perfiles de control de calidad propios y el seleccionado
 %APPDATA%\Sincro Studio\retention.json         Política de caducidad automática; apagada de fábrica
 Documentos\Sincro Studio\Subtítulos\           Destino predeterminado de exportación
 workers\local-asr\.cache\huggingface\         Modelos locales; ignorados por Git
