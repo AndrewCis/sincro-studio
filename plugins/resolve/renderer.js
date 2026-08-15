@@ -24,6 +24,19 @@ let resultPath = "";
 const selectedTracks = new Set();
 const $ = (selector) => document.querySelector(selector);
 
+/**
+ * El texto de un error tal y como debe leerlo una persona.
+ *
+ * Electron envuelve lo que lanza un manejador IPC: lo que llega al panel es
+ * `Error invoking remote method 'sincro:bridge-status': Error: Abre Sincro Studio…`. El mensaje útil
+ * está dentro, pero delante lleva el nombre interno de un canal que al usuario no le dice nada y que
+ * hace que un aviso claro parezca un fallo del programa.
+ */
+function readableError(error) {
+  const raw = error?.message || String(error);
+  return raw.replace(/^Error invoking remote method '[^']*':\s*/u, "").replace(/^(?:Error|TypeError):\s*/u, "");
+}
+
 function setMessage(message, state = "") {
   $("#message").textContent = message;
   $("#message").dataset.state = state;
@@ -66,7 +79,19 @@ function renderTracks() {
   }
 }
 
+/**
+ * Carga el panel a partir de **dos** conexiones que fallan por separado.
+ *
+ * Resolve y Sincro Studio son dos cosas distintas, y tratarlas como una sola era un defecto visible:
+ * con la timeline leída correctamente pero el motor cerrado, el panel borraba el nombre del proyecto
+ * y la lista de pistas y ponía «Sin conexión». El registro decía `get-context ok` justo antes, así
+ * que la información estaba ahí y se tiraba. Al usuario le parecía que el plugin no veía Resolve,
+ * cuando lo único que faltaba era abrir Sincro Studio.
+ *
+ * Ahora cada mitad se dibuja con lo que consiguió. Sólo transcribir necesita las dos.
+ */
 async function loadContext() {
+  let resolveOk = false;
   try {
     if (!window.sincroResolve) throw bridgeMissingError();
     context = await window.sincroResolve.getContext();
@@ -75,23 +100,31 @@ async function loadContext() {
     $("#timeline-name").textContent = context.timelineName;
     $("#project-name").textContent = `${context.projectName} · Desde ${context.currentTimecode}`;
     renderTracks();
+    resolveOk = true;
+  } catch (error) {
+    context = null;
+    $("#tracks").innerHTML = "";
+    $("#timeline-name").textContent = "Sin conexión con Resolve";
+    $("#project-name").textContent = "DaVinci Resolve";
+  }
+
+  try {
+    if (!window.sincroResolve) throw bridgeMissingError();
     // El estado del motor se enciende **después** de que el puente conteste, no antes: encenderlo
     // por haber leído la timeline decía «listo» con Sincro Studio cerrado.
     const bridge = await window.sincroResolve.refreshBridge();
     $("#engine-status").classList.add("ready");
     $("#provider").querySelector('option[value="azure"]').disabled = !bridge.azureReady;
-    $("#transcribe").disabled = false;
-    setMessage(`Se transcribirá desde el cabezal (${context.currentTimecode}) usando sólo las pistas marcadas.`);
+    // Transcribir es lo único que necesita las dos mitades.
+    $("#transcribe").disabled = !resolveOk;
+    setMessage(resolveOk
+      ? `Se transcribirá desde el cabezal (${context.currentTimecode}) usando sólo las pistas marcadas.`
+      : "El motor está listo, pero falta abrir un proyecto y una timeline en Resolve.", resolveOk ? "" : "error");
   } catch (error) {
-    context = null;
     $("#engine-status").classList.remove("ready");
-    // Se desactiva el botón porque sin contexto no hay nada que transcribir, y un botón que se puede
-    // pulsar promete que algo va a pasar.
+    // Un botón que se puede pulsar promete que algo va a pasar.
     $("#transcribe").disabled = true;
-    $("#tracks").innerHTML = "";
-    $("#timeline-name").textContent = "Sin conexión";
-    $("#project-name").textContent = "DaVinci Resolve";
-    setMessage(error.message || String(error), "error");
+    setMessage(readableError(error), "error");
   }
 }
 
@@ -126,9 +159,11 @@ async function transcribe() {
       : `${result.cueCount} subtítulos alineados y listos.`, "success");
     $("#open-output").hidden = false;
   } catch (error) {
-    setMessage(error.message || String(error), "error");
+    setMessage(readableError(error), "error");
   } finally {
-    $("#transcribe").disabled = false;
+    // Se reactiva sólo si sigue habiendo con qué: reactivarlo siempre volvía a ofrecer transcribir
+    // después de un fallo que dejó el panel sin timeline.
+    $("#transcribe").disabled = !context;
   }
 }
 
@@ -150,5 +185,5 @@ window.addEventListener("error", (event) => {
   setMessage(`Fallo en el panel: ${event.message}`, "error");
 });
 window.addEventListener("unhandledrejection", (event) => {
-  setMessage(`Fallo en el panel: ${event.reason?.message || String(event.reason)}`, "error");
+  setMessage(`Fallo en el panel: ${readableError(event.reason)}`, "error");
 });

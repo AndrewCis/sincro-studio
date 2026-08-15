@@ -35,19 +35,32 @@ interface HarnessReport {
   mensaje: string;
   botonDesactivado: boolean;
   registro: string[];
+  /** Dónde acabó escribiendo el plugin. Se comprueba que sea el temporal y no los datos del usuario. */
+  carpetaDeDatos: string;
 }
+
+/** El descubrimiento real del usuario. El banco no puede tocarlo: ver el comentario de `env`. */
+const realDiscoveryPath = join(process.env.APPDATA ?? "", "Sincro Studio", "nle-bridge.json");
 
 async function runHarness(options: { conPuente: boolean }): Promise<HarnessReport> {
   const directory = await mkdtemp(join(tmpdir(), "sincro-resolve-"));
   const reportPath = join(directory, "informe.json");
   const logDirectory = join(directory, "logs");
+  const appDataDirectory = join(directory, "appdata");
   const harnessPath = join(directory, "harness.cjs");
-  await writeFile(harnessPath, harnessSource(options.conPuente, reportPath, logDirectory), "utf8");
+  await writeFile(harnessPath, harnessSource(options.conPuente, reportPath, logDirectory, appDataDirectory), "utf8");
 
   try {
     await new Promise<void>((resolveRun, rejectRun) => {
       const child = spawn(electronBinary, [harnessPath], {
         cwd: repositoryRoot,
+        // APPDATA aislado, y no es un detalle de higiene: el plugin resuelve el archivo de
+        // descubrimiento con `app.getPath("appData")`, que en Windows ES `%APPDATA%`. Sin aislarlo,
+        // el banco escribía un descubrimiento FALSO —pid 999999, puerto 1— dentro de los datos
+        // reales del usuario, y el plugin instalado lo leía después y anunciaba un «cierre
+        // inesperado» que nunca ocurrió. Una prueba que ensucia el equipo que prueba miente dos
+        // veces: aquí y la próxima vez que alguien mire.
+        env: { ...process.env, APPDATA: appDataDirectory, LOCALAPPDATA: appDataDirectory },
         // Un fallo del banco no puede quedarse colgado ocupando la suite para siempre.
         timeout: 60_000,
         stdio: ["ignore", "pipe", "pipe"]
@@ -68,7 +81,7 @@ async function runHarness(options: { conPuente: boolean }): Promise<HarnessRepor
 }
 
 /** El guion del banco. Vive como cadena porque tiene que ejecutarse dentro de Electron, no aquí. */
-function harnessSource(conPuente: boolean, reportPath: string, logDirectory: string): string {
+function harnessSource(conPuente: boolean, reportPath: string, logDirectory: string, appDataDirectory: string): string {
   const pluginDirectory = join(repositoryRoot, "plugins", "resolve").replace(/\\/gu, "\\\\");
   const sharedDirectory = join(repositoryRoot, "plugins", "shared").replace(/\\/gu, "\\\\");
   return `"use strict";
@@ -80,6 +93,13 @@ const { app, BrowserWindow } = require("electron");
 const pluginDirectory = "${pluginDirectory}";
 const sharedDirectory = "${sharedDirectory}";
 const registro = [];
+
+// APPDATA aislado. Tiene que hacerse con app.setPath y ANTES de cargar el plugin: en Windows,
+// app.getPath("appData") no lee la variable de entorno sino la API de carpetas conocidas, asi que
+// pasar APPDATA en el entorno del proceso NO lo cambia --comprobado, seguia devolviendo el Roaming
+// real--. Y tiene que ser antes de requerir main.js porque el plugin resuelve DISCOVERY_PATH al
+// cargarse, no al usarlo.
+app.setPath("appData", ${JSON.stringify(appDataDirectory)});
 
 // El doble del modulo nativo: lo unico que exige Resolve de verdad.
 const timeline = {
@@ -170,7 +190,8 @@ async function informa() {
     textoDelPanel: v ? await lee("document.body.innerText.replace(/\\\\s+/g,' ').slice(0,400)", "") : "",
     mensaje: v ? await lee("document.querySelector('#message').textContent", "") : "",
     botonDesactivado: v ? await lee("document.querySelector('#transcribe').disabled", false) : false,
-    registro
+    registro,
+    carpetaDeDatos: app.getPath("appData")
   };
   fs.writeFileSync(${JSON.stringify(reportPath)}, JSON.stringify(informe), "utf8");
   app.exit(0);
@@ -195,6 +216,21 @@ test("el plugin de Resolve abre su panel con datos reales cuando el puente respo
   assert.match(informe.textoDelPanel, /Dialogo VO/u);
   assert.doesNotMatch(informe.textoDelPanel, /Kakao|Revolución del Cacao/u);
   assert.equal(informe.botonDesactivado, false, "con contexto y puente, se puede transcribir");
+});
+
+test("el banco no escribe en los datos reales del usuario", { skip: hayElectron ? false : "Electron no está descargado en esta máquina" }, async () => {
+  // Esta prueba existe por un fallo cometido: la primera versión del banco escribía un
+  // descubrimiento falso en `%APPDATA%\Sincro Studio`, el plugin instalado lo leía después y le
+  // anunciaba al usuario un «cierre inesperado» que nunca había ocurrido. Un banco que ensucia el
+  // equipo que prueba estropea justo aquello que venía a verificar.
+  const antes = existsSync(realDiscoveryPath) ? await readFile(realDiscoveryPath, "utf8") : null;
+  const informe = await runHarness({ conPuente: false });
+
+  assert.doesNotMatch(informe.carpetaDeDatos, /Roaming$/u, "el plugin no puede resolver el APPDATA real");
+  assert.match(informe.carpetaDeDatos, /sincro-resolve-/u, "tiene que caer en el temporal del banco");
+
+  const despues = existsSync(realDiscoveryPath) ? await readFile(realDiscoveryPath, "utf8") : null;
+  assert.equal(despues, antes, "el descubrimiento real del usuario tiene que quedar intacto");
 });
 
 test("con Sincro Studio cerrado el panel lo dice y no deja transcribir", { skip: hayElectron ? false : "Electron no está descargado en esta máquina" }, async () => {
