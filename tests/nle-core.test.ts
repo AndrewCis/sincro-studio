@@ -5,6 +5,8 @@ import test from "node:test";
 const require = createRequire(import.meta.url);
 const {
   classifyTrackName,
+  collectionEntries,
+  dictionaryCandidates,
   recommendTrackSelection,
   selectDictionaryValue,
   sanitizeTimelineName,
@@ -12,6 +14,9 @@ const {
   timecodeOffsetMs
 } = require("../plugins/shared/nle-core.cjs") as {
   classifyTrackName(name: string): "dialogue" | "music" | "effects" | "unknown";
+  /** `unknown` a propósito: el punto de la función es aceptar lo que Resolve mande, sea lo que sea. */
+  collectionEntries(value: unknown): Array<[string, string]>;
+  dictionaryCandidates(dictionary: unknown, pattern: RegExp, includeAll?: boolean): string[];
   recommendTrackSelection(tracks: Array<{ index: number; name: string; enabled: boolean; itemCount: number }>): number[];
   selectDictionaryValue(dictionary: Record<string, string>, pattern: RegExp): string | null;
   sanitizeTimelineName(value: string): string;
@@ -52,4 +57,41 @@ test("calcula la posición del cabezal con timecode normal y drop-frame", () => 
   assert.equal(timecodeOffsetMs("01:00:00:00", "01:00:10:12", 24), 10_500);
   assert.equal(timecodeToFrames("01:00:00;00", 29.97), 107_892);
   assert.equal(timecodeOffsetMs("01:00:00;00", "01:01:00;02", 29.97), 60_060);
+});
+
+test("las colecciones de Resolve se recorren venga como venga la forma", () => {
+  // Éste es el fallo real del 15 de agosto de 2026, y el motivo de que la lectura sea tolerante:
+  // «No se pudo configurar la salida WAV» **sin un solo intento listado**. `Object.entries` sobre
+  // cualquier cosa que no sea un objeto plano devuelve la lista vacía SIN LANZAR, así que una
+  // colección con otra forma era indistinguible de «Resolve no tiene WAV». Resolve 20.1 pasó a APIs
+  // asíncronas y su registro de cambios menciona haber tocado el manejo de colecciones, así que en
+  // vez de apostar por una forma se aceptan las plausibles.
+  const esperado = [["Wave", "wav"], ["QuickTime", "mov"]];
+
+  assert.deepEqual(collectionEntries({ Wave: "wav", QuickTime: "mov" }), esperado);
+  assert.deepEqual(collectionEntries(new Map([["Wave", "wav"], ["QuickTime", "mov"]])), esperado);
+  assert.deepEqual(collectionEntries([["Wave", "wav"], ["QuickTime", "mov"]]), esperado);
+  // Una lista de cadenas sueltas no trae nombre: el índice hace de clave y el valor es el
+  // identificador, que es lo único que necesita `SetCurrentRenderFormatAndCodec`.
+  assert.deepEqual(collectionEntries(["wav", "mov"]), [["0", "wav"], ["1", "mov"]]);
+  // Un objeto del puente nativo puede heredar sus claves en vez de tenerlas propias.
+  assert.deepEqual(collectionEntries(Object.create({ Wave: "wav" })), [["Wave", "wav"]]);
+
+  for (const vacio of [null, undefined, 42, "wav"]) {
+    assert.deepEqual(collectionEntries(vacio), [], String(vacio));
+  }
+});
+
+test("el formato WAV se encuentra en las cuatro formas, no sólo en un objeto plano", () => {
+  // La consecuencia de lo anterior sobre el caso que importa: dar con el identificador de WAV.
+  for (const formatos of [
+    { Wave: "wav", QuickTime: "mov" },
+    new Map([["Wave", "wav"], ["QuickTime", "mov"]]),
+    [["Wave", "wav"], ["QuickTime", "mov"]],
+    ["wav", "mov"]
+  ]) {
+    assert.ok(dictionaryCandidates(formatos, /wav|wave/iu).includes("wav"), JSON.stringify(String(formatos)));
+  }
+  // Y no se inventa un formato cuando de verdad no hay ninguno: eso volvería a esconder el fallo.
+  assert.deepEqual(dictionaryCandidates({ QuickTime: "mov" }, /wav|wave/iu), []);
 });

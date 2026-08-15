@@ -24,6 +24,9 @@ try {
 
 const {
   classifyTrackName,
+  collectionEntries,
+  describeCollection,
+  dictionaryCandidates,
   recommendTrackSelection,
   sanitizeTimelineName,
   timecodeOffsetMs
@@ -188,30 +191,30 @@ async function findRenderedWav(directory, baseName) {
   return candidates[0].filePath;
 }
 
-function dictionaryCandidates(dictionary, pattern, includeAll = false) {
-  const entries = Object.entries(dictionary || {});
-  const matching = entries.filter(([key, value]) => pattern.test(String(key)) || pattern.test(String(value)));
-  const selected = matching.length > 0 ? matching : (includeAll ? entries : []);
-  return [...new Set(selected.flatMap(([key, value]) => [String(value), String(key)]))];
-}
-
 async function configureWaveRender(project) {
-  const formats = await project.GetRenderFormats() || {};
+  const formats = await project.GetRenderFormats();
+  // Se registra la FORMA además del contenido: el fallo real fue «No se pudo configurar la salida
+  // WAV» sin un solo intento listado, lo que sólo puede pasar si esta colección no se pudo recorrer.
+  // Saber si llega como objeto, Map o lista es la diferencia entre arreglarlo y adivinar.
+  log.info("formatos de render", { forma: describeCollection(formats), entradas: collectionEntries(formats) });
   const formatCandidates = dictionaryCandidates(formats, /wav|wave/iu);
   const attempts = [];
   for (const formatId of formatCandidates) {
     let codecs;
     try {
-      codecs = await project.GetRenderCodecs(formatId) || {};
-    } catch {
+      codecs = await project.GetRenderCodecs(formatId);
+    } catch (error) {
       attempts.push(`${formatId}/sin códecs`);
+      log.error(`GetRenderCodecs(${formatId}) lanzó`, error);
       continue;
     }
+    log.info(`códecs de ${formatId}`, { forma: describeCollection(codecs), entradas: collectionEntries(codecs) });
     const codecCandidates = dictionaryCandidates(codecs, /pcm|wave|linear/iu, true);
     for (const codecId of codecCandidates) {
       attempts.push(`${formatId}/${codecId}`);
       try {
         if (await project.SetCurrentRenderFormatAndCodec(formatId, codecId)) {
+          log.info(`salida configurada: ${formatId}/${codecId}`);
           return { formatId, codecId };
         }
       } catch {
@@ -219,7 +222,15 @@ async function configureWaveRender(project) {
       }
     }
   }
-  throw new Error(`No se pudo configurar la salida WAV${attempts.length ? ` (${attempts.join(", ")})` : ""}.`);
+  // El mensaje enumera lo que Resolve SÍ ofreció. Un «no se pudo» a secas obliga a otra vuelta
+  // entera para averiguar contra qué se intentó.
+  const ofrecidos = collectionEntries(formats).map(([clave, valor]) => `${clave}=${valor}`).join(", ");
+  throw new Error(
+    `No se pudo configurar la salida WAV. ${attempts.length
+      ? `Intentos: ${attempts.join(", ")}.`
+      : `Resolve no ofreció ningún formato con «wav» en el nombre.`} `
+    + `Formatos disponibles: ${ofrecidos || "ninguno"}.`
+  );
 }
 
 async function renderSelectedAudio(selectedTrackIndexes) {

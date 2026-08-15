@@ -82,8 +82,65 @@ function timecodeOffsetMs(startTimecode, currentTimecode, frameRate) {
   return Math.max(0, Math.round(frameOffset / fps * 1000));
 }
 
+/**
+ * Convierte en pares clave/valor lo que devuelva Resolve, **sea lo que sea**.
+ *
+ * `Object.entries` era la única lectura, y sobre cualquier cosa que no sea un objeto plano devuelve
+ * la lista vacía **sin lanzar**. Ése es exactamente el fallo observado: «No se pudo configurar la
+ * salida WAV» sin un solo intento listado, es decir, la colección de formatos no se pudo recorrer y
+ * el código lo interpretó como «Resolve no tiene WAV».
+ *
+ * No es una hipótesis gratuita: Resolve 20.1 cambió a APIs asíncronas basadas en promesas y su
+ * registro de cambios menciona «improved handling of large lists and data collections», así que la
+ * forma de estas colecciones es justo lo que esa versión tocó. En vez de apostar por una, se
+ * aceptan las cuatro plausibles —objeto, `Map`, lista de pares y lista de cadenas— porque el coste
+ * de admitirlas todas es menor que el de acertar.
+ */
+function collectionEntries(value) {
+  if (!value) return [];
+  if (value instanceof Map) return [...value.entries()].map(([key, item]) => [String(key), String(item)]);
+  if (Array.isArray(value)) {
+    return value.map((item, index) => (
+      Array.isArray(item) && item.length >= 2
+        ? [String(item[0]), String(item[1])]
+        : [String(index), String(item)]
+    ));
+  }
+  if (typeof value === "object") {
+    const own = Object.entries(value);
+    if (own.length > 0) return own.map(([key, item]) => [String(key), String(item)]);
+    // Un objeto envuelto por el puente nativo puede no tener propiedades propias enumerables y sí
+    // heredarlas; `Object.entries` las ignora y `for...in` no.
+    const inherited = [];
+    for (const key in value) {
+      const item = value[key];
+      if (typeof item !== "function") inherited.push([String(key), String(item)]);
+    }
+    return inherited;
+  }
+  return [];
+}
+
+/** Qué llegó, para el registro: sin esto un fallo de forma es indistinguible de una lista vacía. */
+function describeCollection(value) {
+  if (value === null || value === undefined) return String(value);
+  if (value instanceof Map) return `Map(${value.size})`;
+  if (Array.isArray(value)) return `Array(${value.length})`;
+  return `${typeof value}:${value?.constructor?.name ?? "sin constructor"}`;
+}
+
+function dictionaryCandidates(dictionary, pattern, includeAll = false) {
+  const entries = collectionEntries(dictionary);
+  const matching = entries.filter(([key, value]) => pattern.test(String(key)) || pattern.test(String(value)));
+  const selected = matching.length > 0 ? matching : (includeAll ? entries : []);
+  return [...new Set(selected.flatMap(([key, value]) => [String(value), String(key)]))];
+}
+
 const api = {
   classifyTrackName,
+  collectionEntries,
+  describeCollection,
+  dictionaryCandidates,
   recommendTrackSelection,
   sanitizeTimelineName,
   trackRoleLabel,
