@@ -323,14 +323,31 @@ function markClearAttempts() {
  */
 function chooseSubtitleTrack(pistas) {
   const lista = Array.isArray(pistas) ? pistas : [];
-  const vacia = lista.find((pista) => Number(pista.itemCount) === 0);
-  if (vacia) return { index: Number(vacia.index), crear: false, motivo: `la pista de subtítulos ${vacia.index} está vacía` };
+  if (lista.length === 0) return { index: 1, crear: true, motivo: "no hay ninguna pista de subtítulos" };
+
+  /**
+   * **Sólo la pista 1, o ninguna.** Y no es una preferencia: es lo único que Resolve permite.
+   *
+   * Medido el 16 de agosto de 2026 sobre Resolve Studio 20.2.1. Se creó una pista 2 vacía y se pidió
+   * colocar ahí con `trackIndex: 2`; el registro dice literalmente
+   * `{"pistaDestino":2, "crecimiento":"pista 1: +16, pista 2: +0"}`. **`trackIndex` se ignora para un
+   * clip de subtítulo**, igual que `recordFrame`: los 16 cues fueron a parar a la pista 1.
+   *
+   * Por eso crear una pista vacía más abajo no sirve de nada —se queda vacía y el subtítulo cae
+   * igualmente en la primera— y por eso, cuando la pista 1 tiene cues, **no se coloca**. Esa pista es
+   * el trabajo del usuario: en el equipo de prueba tenía 481 cues de un programa montado. Meter ahí
+   * dieciséis cues sueltos en una posición que tampoco se controla no es una función, es ensuciarle
+   * el proyecto. El SRT queda en el Media Pool y el panel dice por qué.
+   */
+  const primera = lista.reduce((menor, pista) => (Number(pista.index) < Number(menor.index) ? pista : menor), lista[0]);
+  if (Number(primera.itemCount) === 0) {
+    return { index: Number(primera.index), crear: false, motivo: `la pista de subtítulos ${primera.index} está vacía` };
+  }
   return {
     index: null,
-    crear: true,
-    motivo: lista.length === 0
-      ? "no hay ninguna pista de subtítulos"
-      : `las ${lista.length} pistas de subtítulos que hay ya tienen cues, y colocar encima podría reemplazarlos`
+    crear: false,
+    motivo: `la pista de subtítulos ${primera.index} ya tiene ${primera.itemCount} cues y Resolve ignora la pista `
+      + "que se le pida: colocar ahí mezclaría los subtítulos nuevos con los tuyos"
   };
 }
 

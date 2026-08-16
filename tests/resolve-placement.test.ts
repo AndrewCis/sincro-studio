@@ -241,18 +241,20 @@ test("H1 · si Resolve inserta en el punto In, el SRT relativo cae exacto a la p
   // subtítulo, así que **no se le tocan** y el bloque relativo entra donde debe.
   const { resultado, pistas, llamadas } = await colocar({
     hipotesis: "punto-in",
-    cuesExistentes: 481,
+    // Pista 1 vacía: es el único caso en que la colocación llega a ocurrir, porque Resolve
+    // ignora `trackIndex` y siempre usa la primera. Con cues del usuario delante se rehúsa.
+    cuesExistentes: 0,
     marcasIniciales: { video: { in: MARCA_IN, out: MARCA_OUT }, audio: { in: MARCA_IN, out: MARCA_OUT } }
   });
 
   assert.equal(resultado.placed, true);
   assert.equal(resultado.placementIssue, "");
   assert.equal(resultado.deltaFrames, 0);
-  assert.equal(pistas[1]![0]!.start, PRIMER_CUE_ESPERADO);
-  // La pista del usuario no se toca ni para leerla de más: sus 481 cues siguen ahí, intactos.
-  assert.equal(pistas[0]!.length, 481);
-  assert.equal(resultado.trackIndex, 2);
-  assert.equal(resultado.trackCreated, true);
+  assert.equal(pistas[0]![0]!.start, PRIMER_CUE_ESPERADO);
+  // La colocacion va a la PRIMERA pista, que es la unica que Resolve usa.
+  // Sin cues previos, la pista queda con lo colocado y nada mas.
+  assert.equal(resultado.trackIndex, 1);
+  assert.equal(resultado.trackCreated, false, "la pista 1 ya estaba y vacia");
   // Y las marcas ni se escriben ni se borran: la mejor forma de no perderlas.
   assert.deepEqual(llamadas.filter((linea) => /MarkInOut/u.test(linea)), []);
   assert.equal(resultado.marksRestored, true);
@@ -287,16 +289,18 @@ test("H3 · si «append» significa el final de la pista, el corregido es el pro
   // accidente, y aquí se resuelve midiendo en vez de por accidente.
   const { resultado, pistas, desplazamientosPedidos } = await colocar({
     hipotesis: "final-de-pista",
-    cuesExistentes: 481,
+    // Pista 1 vacía: es el único caso en que la colocación llega a ocurrir, porque Resolve
+    // ignora `trackIndex` y siempre usa la primera. Con cues del usuario delante se rehúsa.
+    cuesExistentes: 0,
     marcasIniciales: { video: { in: MARCA_IN, out: MARCA_OUT }, audio: { in: MARCA_IN, out: MARCA_OUT } }
   });
 
   assert.equal(resultado.placed, true);
-  assert.equal(pistas[1]![0]!.start, PRIMER_CUE_ESPERADO);
+  assert.equal(pistas[0]![0]!.start, PRIMER_CUE_ESPERADO);
   assert.equal(desplazamientosPedidos.length, 1);
   // El desplazamiento pedido es el tramo entero, con la tasa exacta: 285857 fotogramas.
   assert.equal(desplazamientosPedidos[0], 11_922_619);
-  assert.equal(pistas[0]!.length, 481);
+  // Sin cues previos, la pista queda con lo colocado y nada mas.
 });
 
 test("H4 · con un punto de inserción fijo por delante del sitio pedido, no se deja basura y se dice", async () => {
@@ -307,13 +311,14 @@ test("H4 · con un punto de inserción fijo por delante del sitio pedido, no se 
   const { resultado, pistas, llamadas } = await colocar({
     hipotesis: "fijo",
     puntoFijo: 573_173,
-    cuesExistentes: 481,
+    // Pista 1 vacía: es el único caso en que la colocación llega a ocurrir, porque Resolve
+    // ignora `trackIndex` y siempre usa la primera. Con cues del usuario delante se rehúsa.
+    cuesExistentes: 0,
     marcasIniciales: { video: { in: MARCA_IN, out: MARCA_OUT }, audio: { in: MARCA_IN, out: MARCA_OUT } }
   });
 
   assert.equal(resultado.placed, false);
-  assert.equal(pistas[1]!.length, 0, "no puede quedar ni un cue mal puesto");
-  assert.equal(pistas[0]!.length, 481, "y la pista del usuario, intacta");
+  assert.equal(pistas[0]!.length, 0, "no puede quedar ni un cue mal puesto");
   assert.match(resultado.placementIssue, /573179 en vez del 285857/u);
   // Y dice POR QUÉ no hay corrección posible, que es lo que convierte un «falló» en un diagnóstico:
   // tirar de las marcas 287316 fotogramas hacia atrás caería antes del principio de la timeline.

@@ -416,8 +416,8 @@ async function colocarSrt(contexto, peticion) {
       placed: false,
       trackIndex: null,
       trackCreated: false,
-      placementIssue: `No se pudo preparar una pista de subtítulos vacía (${eleccion.motivo}), así que el SRT `
-        + "quedó en el Media Pool en vez de colocarse encima de cues que ya existen.",
+      placementIssue: `${eleccion.motivo}. El SRT quedó en el Media Pool: arrástralo tú a la pista que `
+        + "quieras, que es la única forma de decidir dónde va.",
       marksRestored: true,
       marksNote: ""
     };

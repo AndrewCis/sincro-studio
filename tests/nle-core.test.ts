@@ -603,17 +603,27 @@ test("quitar las marcas se intenta de varias formas porque la documentada LANZÓ
   assert.equal(variantes[0]!.etiqueta, "ClearMarkInOut()");
 });
 
-test("sólo se coloca en una pista de subtítulos vacía, y «no se pudo leer» no es vacía", () => {
-  // Con 481 cues del usuario delante no se puede saber cuáles son los nuestros para retirarlos, y
-  // nadie ha comprobado que AppendToTimeline no reemplace lo que ya está en ese sitio.
-  assert.deepEqual(chooseSubtitleTrack([{ index: 1, itemCount: 481 }, { index: 2, itemCount: 0 }]), {
-    index: 2, crear: false, motivo: "la pista de subtítulos 2 está vacía"
-  });
-  assert.equal(chooseSubtitleTrack([{ index: 1, itemCount: 481 }]).crear, true);
+test("sólo se coloca en la PRIMERA pista de subtítulos, y «no se pudo leer» no es vacía", () => {
+  // Esta prueba decía antes que con la pista 1 ocupada se elige una pista 2 vacía. **Está medido que
+  // eso no funciona**: el 16 de agosto de 2026, sobre Resolve Studio 20.2.1, se creó una pista 2
+  // vacía y se pidió colocar ahí con `trackIndex: 2`. El registro dice
+  // `{"pistaDestino":2,"crecimiento":"pista 1: +16, pista 2: +0"}`. `trackIndex` se ignora para un
+  // clip de subtítulo, igual que `recordFrame`: los dieciséis cues fueron a la pista 1, encima del
+  // trabajo del usuario.
   assert.equal(chooseSubtitleTrack([]).crear, true);
   assert.match(chooseSubtitleTrack([]).motivo, /no hay ninguna pista/u);
-  // -1 es «GetItemListInTrack no devolvió una lista». Tratarlo como vacía sería colocar a ciegas.
-  assert.equal(chooseSubtitleTrack([{ index: 1, itemCount: -1 }]).crear, true);
+  assert.equal(chooseSubtitleTrack([{ index: 1, itemCount: 0 }]).index, 1);
+
+  // Con la primera ocupada no se coloca, y **no se crea otra**: sería una pista vacía inútil, porque
+  // Resolve seguiría colocando en la primera.
+  const ocupada = chooseSubtitleTrack([{ index: 1, itemCount: 481 }, { index: 2, itemCount: 0 }]);
+  assert.equal(ocupada.index, null, "la pista 2 vacía es un espejismo: Resolve no la usa");
+  assert.equal(ocupada.crear, false);
+  assert.match(ocupada.motivo, /481 cues/u);
+
+  // -1 es «GetItemListInTrack no devolvió una lista». Tratarlo como vacía sería colocar a ciegas
+  // sobre una pista cuyo contenido no se conoce.
+  assert.equal(chooseSubtitleTrack([{ index: 1, itemCount: -1 }]).index, null);
 });
 
 test("el fotograma objetivo dice de qué numeración salió, y avisa cuando no se puede saber", () => {
@@ -705,4 +715,35 @@ test("un desfase se dice en tiempo, que es como lo ve el usuario", () => {
   assert.equal(describeFrameGap(2, 23.976), "2 fotogramas (0.08 s)");
   assert.equal(describeFrameGap(-1_457, 23.976), "1457 fotogramas (1 min 1 s)");
   assert.match(describeFrameGap(287_316, 23.976), /^287316 fotogramas \(3 h 19 min \d+ s\)$/u);
+});
+
+test("sólo se coloca en la primera pista de subtítulos, y sólo si está vacía", () => {
+  // Medido el 16 de agosto de 2026 en Resolve Studio 20.2.1: se creó una pista 2 vacía y se pidió
+  // colocar ahí con `trackIndex: 2`. El registro dice
+  // `{"pistaDestino":2,"crecimiento":"pista 1: +16, pista 2: +0"}`. **`trackIndex` se ignora para un
+  // clip de subtítulo**, igual que `recordFrame`.
+  //
+  // De ahí las dos reglas: crear una pista más abajo no sirve —se queda vacía— y si la primera tiene
+  // cues no se coloca, porque esos cues son el trabajo del usuario. En el equipo de prueba eran 481
+  // de un programa montado, y cada intento le dejaba dieciséis sueltos dentro.
+
+  // Sin pistas: se crea una, que será la 1 y estará vacía.
+  assert.deepEqual(
+    chooseSubtitleTrack([]),
+    { index: 1, crear: true, motivo: "no hay ninguna pista de subtítulos" }
+  );
+
+  // Primera vacía: se usa.
+  assert.equal(chooseSubtitleTrack([{ index: 1, itemCount: 0 }]).index, 1);
+  assert.equal(chooseSubtitleTrack([{ index: 1, itemCount: 0 }, { index: 2, itemCount: 40 }]).index, 1);
+
+  // Primera con cues: NO se coloca, y **no se crea otra pista**, porque Resolve no la usaría.
+  const ocupada = chooseSubtitleTrack([{ index: 1, itemCount: 481 }]);
+  assert.equal(ocupada.index, null, "no hay dónde colocar sin mezclarse con su trabajo");
+  assert.equal(ocupada.crear, false, "crear una pista 2 vacía no sirve: Resolve coloca en la 1");
+  assert.match(ocupada.motivo, /481 cues/u);
+
+  // Y da igual que exista una pista 2 vacía: sigue mandando la primera.
+  const conVaciaDetras = chooseSubtitleTrack([{ index: 1, itemCount: 481 }, { index: 2, itemCount: 0 }]);
+  assert.equal(conVaciaDetras.index, null, "la pista 2 vacía es un espejismo: Resolve no la usa");
 });
