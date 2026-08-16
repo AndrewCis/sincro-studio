@@ -178,3 +178,24 @@ test("Premiere plugin targets UXP 25.6 and isolates only selected audio tracks",
   assert.match(script, /setMute\(previousMuteStates\[index\]\)/u);
   assert.match(script, /project\.importFiles\(\[srtPath\]/u);
 });
+
+test("cuando Resolve rechaza los ajustes, el plugin averigua qué clave sobra", async () => {
+  // `SetRenderSettings` es de todo o nada: una sola clave que no le guste tumba la llamada entera y
+  // devuelve `false` **sin decir cuál**. Adivinarla cuesta una vuelta del usuario por intento —abrir
+  // Resolve, pulsar, leer— así que el plugin la busca solo.
+  const codigo = codigoSinComentarios(await source("plugins/resolve/main.js"));
+
+  // Primero lo imprescindible, y si eso entra, cada clave opcional por separado.
+  assert.match(codigo, /const minimo = \{ TargetDir: directory, CustomName: baseName \}/u);
+  assert.match(codigo, /for \(const \[clave, valor\] of Object\.entries\(ajustesEsenciales\)\)/u);
+  assert.match(codigo, /SetRenderSettings\(\{ \[clave\]: valor \}\)/u);
+  assert.match(codigo, /resultado del descarte/u);
+
+  // El mensaje decía «los ajustes exactos están en el registro» y NO se escribían: prometía un dato
+  // que no existía, que es peor que no prometer nada. Ahora se registran antes de enviarlos.
+  assert.match(codigo, /log\.info\("ajustes esenciales que se van a enviar", ajustesEsenciales\)/u);
+
+  // Un rango rechazado sí aborta: renderizar la timeline entera transcribiría mucho más de lo pedido
+  // y se comería la GPU sin que nadie lo haya pedido.
+  assert.match(codigo, /Mark\(In\|Out\)=/u);
+});

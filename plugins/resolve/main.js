@@ -790,6 +790,11 @@ async function renderSelectedAudio(selectedTrackIndexes) {
       ...(salida.audioCodecObligatorio && salida.audioCodec ? { AudioCodec: salida.audioCodec } : {}),
       ReplaceExistingFilesInPlace: false
     };
+    // **Se registra lo que se va a mandar ANTES de mandarlo.** El mensaje de error decía «los
+    // ajustes exactos están en el registro» y era falso: no se escribían, así que el fallo llegaba
+    // sin el único dato que lo explica. Un mensaje que promete información que no existe es peor que
+    // uno que no promete nada.
+    log.info("ajustes esenciales que se van a enviar", ajustesEsenciales);
     const configured = await project.SetRenderSettings(ajustesEsenciales);
     log.info("ajustes esenciales de render", {
       rango: usaRango ? `${placement.markIn}-${placement.markOut}` : "cabezal al final",
@@ -797,11 +802,50 @@ async function renderSelectedAudio(selectedTrackIndexes) {
       audioCodec: salida.audioCodecObligatorio ? salida.audioCodec : "(no obligatorio)",
       devuelto: describeValue(configured)
     });
+
     if (!configured) {
-      throw new Error(
-        "Resolve rechazó los ajustes de render de audio (TargetDir, nombre, rango y ExportAudio) pese a haber "
-        + `aceptado el formato ${salida.formatId}. Los ajustes exactos están en el registro del plugin.`
-      );
+      // `SetRenderSettings` es de todo o nada: una sola clave que no le guste tumba la llamada
+      // entera y devuelve `false` **sin decir cuál**. Adivinar cuál sobra cuesta una vuelta del
+      // usuario por intento, así que se averigua aquí: primero lo imprescindible, y luego cada clave
+      // opcional por separado, quedándose con las que acepta.
+      //
+      // Es lo que convierte un «no se pudo» en un diagnóstico. Y si el mínimo entra, el trabajo sigue
+      // con lo que Resolve sí admitió en vez de morir por una clave secundaria.
+      const minimo = { TargetDir: directory, CustomName: baseName };
+      const conMinimo = await callResolve("SetRenderSettings(mínimo)", () => project.SetRenderSettings(minimo));
+      log.info("ajustes mínimos", { enviado: minimo, devuelto: describeValue(conMinimo.value), ok: conMinimo.ok });
+
+      if (!conMinimo.ok || !conMinimo.value) {
+        throw new Error(
+          `Resolve rechazó incluso la carpeta y el nombre de salida (${describeValue(conMinimo.value)}). `
+          + "No es un problema de memoria: SetRenderSettings sólo valida, no reserva nada. "
+          + "El registro del plugin lleva lo que se envió."
+        );
+      }
+
+      const rechazadas = [];
+      const aceptadas = [];
+      for (const [clave, valor] of Object.entries(ajustesEsenciales)) {
+        if (clave in minimo) continue;
+        const suelta = await callResolve(`SetRenderSettings({${clave}})`, () => project.SetRenderSettings({ [clave]: valor }));
+        const admitida = suelta.ok && Boolean(suelta.value);
+        (admitida ? aceptadas : rechazadas).push(`${clave}=${describeValue(valor)}`);
+        log.info(`ajuste suelto ${clave}`, { valor: describeValue(valor), devuelto: describeValue(suelta.value), admitida });
+      }
+      log.info("resultado del descarte", { aceptadas, rechazadas });
+
+      if (rechazadas.length > 0) {
+        emitProgress("rendering", 0.06, `Resolve no admitió: ${rechazadas.join(", ")}`);
+      }
+      // Con la carpeta y el nombre puestos ya se puede renderizar; lo que Resolve rechazó queda
+      // dicho, en el panel y en el registro, en vez de tumbar el trabajo entero.
+      if (usaRango && rechazadas.some((clave) => /^Mark(In|Out)=/u.test(clave))) {
+        throw new Error(
+          `Resolve no admitió el rango marcado (${rechazadas.join(", ")}), así que renderizaría la timeline `
+          + "entera y transcribiría mucho más de lo pedido. Quita las marcas In/Out y usa el cabezal, o "
+          + "revisa el registro del plugin."
+        );
+      }
     }
 
     // Los refinamientos van en una segunda llamada y su fallo NO aborta nada: si Resolve rechazara
