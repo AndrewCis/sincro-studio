@@ -233,11 +233,17 @@ async function transcribe() {
     // La precisión va en el mensaje final y no sólo en el progreso: el progreso se borra y el
     // mensaje se queda, que es lo que alguien mira antes de entregar el SRT.
     const precisionSalida = precisionSummary(result, precision, provider);
-    setMessage((result.imported
-      ? `${result.cueCount} subtítulos listos en el Media Pool. `
-        + `Arrástralos a la pista de subtítulos${result.subtitleTrackReady ? " que ya está creada" : ""}: `
-        + "Resolve no permite colocarlos desde un plugin."
-      : `${result.cueCount} subtítulos alineados y listos.`) + aviso + precisionSalida, "success");
+    // Tres desenlaces distintos, y sólo el primero puede decir que están puestos. `placed` no es lo
+    // que devolvió Resolve: es que la pista de subtítulos tenga un elemento más que antes. Anunciar
+    // una colocación que no ocurrió haría que el usuario cerrara el panel sin arrastrar nada y
+    // entregara una timeline sin subtítulos.
+    setMessage((result.placed
+      ? `${result.cueCount} subtítulos colocados en la pista de subtítulos.`
+      : result.imported
+        ? `${result.cueCount} subtítulos listos en el Media Pool. `
+          + `Arrástralos a la pista de subtítulos${result.subtitleTrackReady ? " que ya está creada" : ""}: `
+          + "la API de Resolve no permite colocarlos desde un plugin."
+        : `${result.cueCount} subtítulos alineados y listos.`) + aviso + precisionSalida, "success");
     $("#open-output").hidden = false;
   } catch (error) {
     setMessage(readableError(error), "error");

@@ -934,21 +934,77 @@ async function renderSelectedAudio(selectedTrackIndexes) {
  * hay ninguna**, para que el único paso manual que queda sea un arrastre a una pista que ya existe y
  * está a la vista, en vez de dos pasos y una búsqueda.
  */
+/** Cuántos elementos hay en la pista de subtítulos. Es la única prueba de que algo se colocó. */
+async function subtitleItemCount(timeline, trackIndex) {
+  const items = await timeline.GetItemListInTrack("subtitle", trackIndex).catch(() => null);
+  return Array.isArray(items) ? items.length : 0;
+}
+
+/**
+ * Intenta colocar el SRT en la pista de subtítulos, y si no puede lo deja en el Media Pool.
+ *
+ * **Por qué se intenta pese a que la documentación no lo contemple.** `AppendToTimeline` acepta un
+ * `clipInfo` cuyo `mediaType` es **opcional** —1 vídeo, 2 audio, y nada para «lo que sea el clip»—,
+ * así que un elemento de subtítulo podría enrutarse solo. No está documentado ni hay ejemplo, y por
+ * eso no se anuncia como función: se prueba, **se comprueba contando los elementos de la pista antes
+ * y después**, y se dice lo que de verdad pasó. Un `AppendToTimeline` que devuelve algo no prueba
+ * nada; que la pista tenga un elemento más, sí.
+ *
+ * Lo que sigue sin existir es una API para **crear cues**: `ImportIntoTimeline` sólo acepta AAF y
+ * `CreateSubtitlesFromAudio` transcribe con el motor de Resolve en vez de importar el nuestro. Si
+ * los intentos fallan, el arrastre manual sigue siendo la única vía y el panel lo dice.
+ */
 async function importSrt(srtPath) {
   const { project, timeline } = await getProjectAndTimeline();
   const mediaPool = await project.GetMediaPool();
   const imported = mediaPool && await mediaPool.ImportMedia([srtPath]);
+  const item = Array.isArray(imported) ? imported[0] : null;
 
   let subtitleTrackReady = false;
+  let trackIndex = 0;
   try {
     const existing = Number(await timeline.GetTrackCount("subtitle")) || 0;
     subtitleTrackReady = existing > 0 || Boolean(await timeline.AddTrack("subtitle"));
-    log.info(`pista de subtítulos: ${existing > 0 ? "ya existía" : subtitleTrackReady ? "creada" : "no se pudo crear"}`);
+    trackIndex = Math.max(1, Number(await timeline.GetTrackCount("subtitle")) || 0);
+    log.info(`pista de subtítulos: ${existing > 0 ? "ya existía" : subtitleTrackReady ? "creada" : "no se pudo crear"}`, { trackIndex });
   } catch (error) {
     log.error("no se pudo preparar la pista de subtítulos", error);
   }
 
-  return { imported: Boolean(imported && imported.length > 0), subtitleTrackReady };
+  let placed = false;
+  if (item && subtitleTrackReady) {
+    const antes = await subtitleItemCount(timeline, trackIndex);
+    // Tres formas de la misma llamada, de la más específica a la más simple. La documentación las
+    // describe todas para clips normales; cuál de ellas acepta un subtítulo —si alguna— es lo que se
+    // está averiguando.
+    const intentos = [
+      ["clipInfo con pista", () => mediaPool.AppendToTimeline([{ mediaPoolItem: item, trackIndex }])],
+      ["clipInfo sin pista", () => mediaPool.AppendToTimeline([{ mediaPoolItem: item }])],
+      ["lista simple", () => mediaPool.AppendToTimeline([item])]
+    ];
+    for (const [nombre, ejecutar] of intentos) {
+      let devuelto = null;
+      try {
+        devuelto = await ejecutar();
+      } catch (error) {
+        log.error(`AppendToTimeline (${nombre}) lanzó`, error);
+        continue;
+      }
+      const despues = await subtitleItemCount(timeline, trackIndex);
+      log.info(`AppendToTimeline (${nombre})`, {
+        devuelto: Array.isArray(devuelto) ? `${devuelto.length} elemento(s)` : describeValue(devuelto),
+        elementosEnPista: `${antes} → ${despues}`
+      });
+      if (despues > antes) {
+        placed = true;
+        log.info(`el SRT quedó colocado en la pista de subtítulos ${trackIndex} con «${nombre}»`);
+        break;
+      }
+    }
+    if (!placed) log.info("ninguna forma de AppendToTimeline colocó el subtítulo; queda el arrastre manual");
+  }
+
+  return { imported: Boolean(imported && imported.length > 0), subtitleTrackReady, placed };
 }
 
 async function transcribe(_event, request) {
@@ -983,12 +1039,14 @@ async function transcribe(_event, request) {
     const snapshot = await bridgeRequest(`/v1/jobs/${started.id}`);
     if (snapshot.state === "error") throw new Error(snapshot.error || "La transcripción falló.");
     if (snapshot.state === "complete") {
-      const { imported, subtitleTrackReady } = await importSrt(snapshot.result.srtPath);
-      emitProgress("complete", 1, imported ? "SRT en el Media Pool" : "SRT listo para importar");
+      const { imported, subtitleTrackReady, placed } = await importSrt(snapshot.result.srtPath);
+      emitProgress("complete", 1, placed ? "SRT en la pista de subtítulos" : imported ? "SRT en el Media Pool" : "SRT listo para importar");
       return {
         ...snapshot.result,
         imported,
         subtitleTrackReady,
+        /** Verdadero sólo si la pista de subtítulos tiene un elemento más que antes de intentarlo. */
+        placed,
         rangeSource: rendered.rangeSource,
         // Si hubo que renunciar al WAV, el panel lo dice. Un respaldo silencioso es una mentira
         // pequeña que se descubre tarde, cuando alguien busca el .wav intermedio y no está.

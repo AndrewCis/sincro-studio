@@ -412,3 +412,25 @@ test("el panel de Resolve dice con qué precisión salió el SRT, y dice cuándo
   const azure = await runResolvePanel({ precision: "float16", provider: "azure" });
   assert.doesNotMatch(azure.message, /recisión/u);
 });
+
+test("colocar el subtítulo en la pista se intenta, se comprueba contando, y no se anuncia si no ocurrió", async () => {
+  // La API de Resolve no documenta ninguna forma de crear cues en una pista de subtítulos, pero
+  // `AppendToTimeline` acepta un `clipInfo` cuyo `mediaType` es OPCIONAL, así que un elemento de
+  // subtítulo podría enrutarse solo. No está documentado ni hay ejemplo: por eso se intenta, se
+  // verifica y se dice lo que pasó, en vez de anunciarlo como función.
+  const codigo = codigoSinComentarios(await source("plugins/resolve/main.js"));
+
+  assert.match(codigo, /AppendToTimeline\(\[\{ mediaPoolItem: item, trackIndex \}\]\)/u);
+  assert.match(codigo, /AppendToTimeline\(\[item\]\)/u);
+  // **La prueba de que se colocó es la pista, no el valor de retorno.** Un AppendToTimeline que
+  // devuelve algo no demuestra nada; que la pista tenga un elemento más, sí.
+  assert.match(codigo, /const antes = await subtitleItemCount\(timeline, trackIndex\)/u);
+  assert.match(codigo, /if \(despues > antes\)/u);
+  assert.match(codigo, /GetItemListInTrack\("subtitle", trackIndex\)/u);
+
+  // Y el panel sólo puede decir «colocados» cuando eso ocurrió: anunciar una colocación falsa haría
+  // que el usuario cerrara el panel sin arrastrar nada y entregara una timeline sin subtítulos.
+  const panel = codigoSinComentarios(await source("plugins/resolve/renderer.js"));
+  assert.match(panel, /result\.placed[\s\S]{0,120}colocados en la pista de subtítulos/u);
+  assert.match(panel, /result\.imported[\s\S]{0,200}Arrástralos a la pista de subtítulos/u);
+});
