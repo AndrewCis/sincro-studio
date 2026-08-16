@@ -420,8 +420,18 @@ test("colocar el subtítulo en la pista se intenta, se comprueba contando, y no 
   // verifica y se dice lo que pasó, en vez de anunciarlo como función.
   const codigo = codigoSinComentarios(await source("plugins/resolve/main.js"));
 
-  assert.match(codigo, /AppendToTimeline\(\[\{ mediaPoolItem: item, trackIndex \}\]\)/u);
+  assert.match(codigo, /AppendToTimeline\(\[\{ mediaPoolItem: item, trackIndex, recordFrame: primerFotograma \}\]\)/u);
   assert.match(codigo, /AppendToTimeline\(\[item\]\)/u);
+
+  // `recordFrame` es lo que faltaba en el primer intento: sin él, `AppendToTimeline` **añade** —deja
+  // el clip al final de lo que haya o donde esté el cabezal— y el subtítulo aparecía colocado pero en
+  // el sitio equivocado. El valor es el primer fotograma de la timeline y no cero, porque una
+  // timeline numera desde su timecode de inicio: 90.000 a 25 fps si empieza en 01:00:00:00.
+  assert.match(codigo, /GetStartFrame\(\)/u);
+  // Y se lee dónde cayó DE VERDAD: un `recordFrame` que Resolve ignore se ve exactamente igual que
+  // uno que respeta —colocado— y sin esta lectura no se distingue una cosa de la otra.
+  assert.match(codigo, /colocado\.GetStart\(\)/u);
+  assert.match(codigo, /desplazamiento:/u);
   // **La prueba de que se colocó es la pista, no el valor de retorno.** Un AppendToTimeline que
   // devuelve algo no demuestra nada; que la pista tenga un elemento más, sí.
   assert.match(codigo, /const antes = await subtitleItemCount\(timeline, trackIndex\)/u);

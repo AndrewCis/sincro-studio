@@ -974,12 +974,29 @@ async function importSrt(srtPath) {
   let placed = false;
   if (item && subtitleTrackReady) {
     const antes = await subtitleItemCount(timeline, trackIndex);
+
+    /**
+     * Dónde va el subtítulo en la timeline, que es lo que faltaba.
+     *
+     * Sin `recordFrame`, `AppendToTimeline` **añade**: deja el clip al final de lo que haya o donde
+     * esté el cabezal, no donde le corresponde. Colocado sí, pero en el sitio equivocado.
+     *
+     * El valor correcto es el **primer fotograma de la timeline**, y no la marca de entrada, porque
+     * el SRT que llega aquí ya viene con tiempos absolutos: `nle-bridge` lo desplaza por
+     * `placementOffsetMs` antes de devolverlo. Sumarle además la marca lo movería dos veces. Y se usa
+     * `GetStartFrame()` y no cero porque una timeline numera desde su timecode de inicio —90.000 a
+     * 25 fps si empieza en 01:00:00:00—, así que cero caería una hora antes del principio.
+     */
+    const primerFotograma = Number(await timeline.GetStartFrame().catch(() => 0)) || 0;
+    log.info("colocación del subtítulo", { primerFotograma, trackIndex });
+
     // Tres formas de la misma llamada, de la más específica a la más simple. La documentación las
     // describe todas para clips normales; cuál de ellas acepta un subtítulo —si alguna— es lo que se
     // está averiguando.
     const intentos = [
+      ["clipInfo con pista y posición", () => mediaPool.AppendToTimeline([{ mediaPoolItem: item, trackIndex, recordFrame: primerFotograma }])],
+      ["clipInfo con posición", () => mediaPool.AppendToTimeline([{ mediaPoolItem: item, recordFrame: primerFotograma }])],
       ["clipInfo con pista", () => mediaPool.AppendToTimeline([{ mediaPoolItem: item, trackIndex }])],
-      ["clipInfo sin pista", () => mediaPool.AppendToTimeline([{ mediaPoolItem: item }])],
       ["lista simple", () => mediaPool.AppendToTimeline([item])]
     ];
     for (const [nombre, ejecutar] of intentos) {
@@ -991,9 +1008,17 @@ async function importSrt(srtPath) {
         continue;
       }
       const despues = await subtitleItemCount(timeline, trackIndex);
+      // Dónde cayó DE VERDAD, no dónde se le pidió: la primera vez se colocó pero en el sitio
+      // equivocado, y el registro no lo dijo porque nadie preguntaba. Un `recordFrame` que Resolve
+      // ignora se ve exactamente así —colocado y desplazado— y sin esta lectura no se distingue.
+      const colocado = Array.isArray(devuelto) ? devuelto[0] : null;
+      const inicioReal = colocado ? Number(await colocado.GetStart().catch(() => Number.NaN)) : Number.NaN;
       log.info(`AppendToTimeline (${nombre})`, {
         devuelto: Array.isArray(devuelto) ? `${devuelto.length} elemento(s)` : describeValue(devuelto),
-        elementosEnPista: `${antes} → ${despues}`
+        elementosEnPista: `${antes} → ${despues}`,
+        pedido: primerFotograma,
+        quedoEn: Number.isFinite(inicioReal) ? inicioReal : "(no se pudo leer)",
+        desplazamiento: Number.isFinite(inicioReal) ? inicioReal - primerFotograma : "(desconocido)"
       });
       if (despues > antes) {
         placed = true;
