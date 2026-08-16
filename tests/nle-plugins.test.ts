@@ -46,6 +46,64 @@ test("Resolve plugin stays compact, dark, and restores track state", async () =>
   assert.match(main, /SetTrackEnable\("audio", index, previousTrackStates\[index - 1\]\)/u);
 });
 
+test("la salida de audio se configura con una escalera que deja constancia de cada intento", async () => {
+  // El fallo del 16 de agosto de 2026: `SetCurrentRenderFormatAndCodec("wav", "")` no lanzaba y no
+  // aplicaba, el código sólo capturaba excepciones y el mensaje decía «Intentos: wav/(sin códec)»
+  // sin contar qué quedó puesto. Como nadie puede probar contra Resolve salvo el usuario pulsando el
+  // botón, lo que se exige aquí es que el próximo intento sea CONCLUYENTE gane o pierda.
+  const main = await source("plugins/resolve/main.js");
+  const codigo = codigoSinComentarios(main);
+
+  // Una escalera de estrategias, y la lógica que decide vive en el módulo compartido porque main.js
+  // requiere electron y la suite no puede cargarlo. Ésa es la razón de que esto llevara tanto roto.
+  assert.match(codigo, /climbRenderLadder\(escalera/u);
+  assert.match(codigo, /buildRenderLadder/u);
+  // Cada peldaño se relee: el booleano de retorno ya demostró que puede mentir.
+  assert.match(codigo, /readCurrent: \(\) => callResolve\("GetCurrentRenderFormatAndCodec\(\)"/u);
+  // El origen de cada idea queda anotado, para que una conjetura no se lea como un hallazgo. La
+  // etiqueta de `lpcm` dice «escrito-por-resolve» y no «ejemplo-real» a propósito: lo verificado es
+  // que ése es el subtipo que el propio Resolve guarda en sus 85 trabajos WAV de este equipo, no que
+  // ninguna documentación ni ningún ejemplo lo pasen a esta API. La diferencia importa porque el
+  // literal viaja al registro y a la tabla del error, y ahí decide cuánto se fía el que lo lea.
+  assert.match(codigo, /origen: "escrito-por-resolve"/u);
+  assert.match(codigo, /origen: "conjetura"/u);
+  assert.doesNotMatch(codigo, /origen: "ejemplo-real"/u, "ninguna documentación respalda ese argumento");
+
+  // Las sondas que faltaban, incluida la GetRenderPresets() obsoleta: puede traer el literal exacto
+  // que espera LoadRenderPreset, que no se puede deducir de ninguna documentación.
+  assert.match(codigo, /GetRenderPresetList\(\)/u);
+  assert.match(codigo, /GetRenderPresets\(\)/u);
+  assert.match(codigo, /LoadRenderPreset\(nombre\)/u);
+
+  // Tope por llamada y cronómetro propio: hay una llamada que tardó 10,5 s y nadie sabe por qué.
+  assert.match(codigo, /process\.hrtime\.bigint\(\)/u);
+  assert.match(codigo, /Promise\.race/u);
+  assert.match(codigo, /RESOLVE_CALL_TIMEOUT_MS/u);
+  assert.match(codigo, /RENDER_LADDER_BUDGET_MS/u);
+  assert.match(codigo, /SetAPITimeout\(0\)/u, "el tope global se apaga al salir de la escalera");
+  // Y progreso entre peldaños, o el panel es indistinguible de uno colgado.
+  assert.match(codigo, /emitProgress\("rendering", 0\.03 \+ 0\.005 \* indice/u);
+
+  // Si todo falla, el mensaje lleva la tabla entera, no sólo la lista de pares intentados.
+  assert.match(codigo, /formatLadderReport\(tabla, " \| "\)/u);
+
+  // Un archivo por corte era un fallo silencioso: se pone el modo «Single clip» y se verifica.
+  assert.match(codigo, /SetCurrentRenderMode\(1\)/u);
+  assert.match(codigo, /GetCurrentRenderMode\(\)/u);
+
+  // Ya no se ata el resultado a la extensión .wav —aguas abajo se reextrae PCM con FFmpeg igual—,
+  // pero sí se sigue exigiendo que no venga comprimido con pérdida (invariante 2).
+  assert.doesNotMatch(codigo, /\/\\\.wav\$\/iu/u, "el filtro por extensión .wav era el único que exigía WAV");
+  assert.match(codigo, /chooseRenderedAudio/u);
+  assert.match(codigo, /eleccion\.lossy\.length > 0/u, "un archivo con pérdida tiene que dar error, no transcribirse");
+  assert.match(main, /invariante 2/u, "y el porqué queda escrito, que es lo que impide que alguien lo relaje");
+
+  // Restaurar el formato anterior ya no exige que hubiera códec: un formato de audio no tiene, así
+  // que con Wave puesto de antes el plugin no se lo devolvía al usuario.
+  assert.match(codigo, /previousFormat\.format, previousFormat\.codec \?\? ""/u);
+  assert.doesNotMatch(codigo, /previousFormat\?\.format && previousFormat\?\.codec/u);
+});
+
 test("el panel de Resolve no inventa datos cuando el puente no está", async () => {
   // Aquí vivía un `mockContext` de diseño —proyecto «Kakao», cuatro pistas— y una transcripción
   // simulada que devolvía una ruta inventada con barra de progreso. Cuando el preload no cargaba, el

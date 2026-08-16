@@ -24,12 +24,20 @@ try {
 }
 
 const {
+  audioPresetCandidates,
+  chooseRenderedAudio,
   classifyTrackName,
+  climbRenderLadder,
   collectionEntries,
   describeCollection,
+  describeValue,
   dictionaryCandidates,
+  formatLadderReport,
+  losslessContainerCandidates,
   markRange,
+  presetNames,
   recommendTrackSelection,
+  renderOutputVerdict,
   sanitizeTimelineName,
   timecodeOffsetMs,
   timecodeToFrames
@@ -54,7 +62,22 @@ async function getResolve() {
   }
   const initialized = await WorkflowIntegration.Initialize(PLUGIN_ID);
   if (!initialized) throw new Error("Resolve no pudo inicializar Sincro Studio.");
-  resolveObject = await WorkflowIntegration.GetResolve();
+  // **`GetResolvePromise` y no `GetResolve`**, y esto decide si los topes de tiempo sirven de algo.
+  //
+  // El README de Workflow Integrations las distingue: la variante de promesas devuelve un objeto
+  // cuyas llamadas **todas** devuelven promesas. `GetResolve()` devuelve la variante bloqueante, y
+  // ahí `await` no espera nada: la llamada retiene el hilo hasta que Resolve conteste. Con eso, el
+  // `Promise.race` que envuelve cada peldaño de la escalera **no puede dispararse jamás** —el
+  // temporizador ni siquiera corre mientras el hilo está bloqueado—, así que el tope existía sobre
+  // el papel y no en los hechos. Es lo que explica que una llamada se comiera 10,5 segundos sin que
+  // nada la interrumpiera.
+  //
+  // Se cae a la variante vieja si no existe, porque una versión anterior de Resolve no la trae y es
+  // preferible funcionar sin tope que no funcionar.
+  resolveObject = typeof WorkflowIntegration.GetResolvePromise === "function"
+    ? await WorkflowIntegration.GetResolvePromise()
+    : await WorkflowIntegration.GetResolve();
+  log.info(`interfaz obtenida con ${typeof WorkflowIntegration.GetResolvePromise === "function" ? "GetResolvePromise" : "GetResolve (sin promesas: los topes de tiempo no podrán interrumpir)"}`);
   if (!resolveObject) throw new Error("No se pudo conectar con DaVinci Resolve.");
   log.info("interfaz de Resolve inicializada");
   return resolveObject;
@@ -287,78 +310,367 @@ async function getContext() {
   };
 }
 
-async function findRenderedWav(directory, baseName) {
+/**
+ * El archivo de audio que dejó Resolve, o un error que dice exactamente qué había en la carpeta.
+ *
+ * Ya no exige `.wav`. La razón está comprobada leyendo el resto del programa: `validateJobRequest`
+ * (apps/desktop/src/nle-bridge.ts) sólo mira que la ruta sea absoluta y que el archivo pese más de
+ * 44 bytes, y `buildPrepareAudioArgs` (packages/media-core/src/index.ts) **siempre** reextrae con
+ * `-map 0:a:N -vn -sn -dn -ac 1 -ar 16000 -c:a pcm_s16le`. Al motor le da igual la caja mientras
+ * FFmpeg la lea; el que exigía WAV era este filtro y nada más. Lo que sí se sigue exigiendo es que
+ * no venga comprimido con pérdida, que es el invariante 2.
+ */
+async function findRenderedAudio(directory, baseName) {
   const files = await readdir(directory);
-  const candidates = [];
+  const entries = [];
   for (const filename of files) {
-    if (!/\.wav$/iu.test(filename)) continue;
-    const filePath = path.join(directory, filename);
-    const metadata = await stat(filePath);
-    candidates.push({ filePath, metadata, preferred: filename.toLowerCase().startsWith(baseName.toLowerCase()) });
+    const metadata = await stat(path.join(directory, filename)).catch(() => null);
+    if (!metadata?.isFile()) continue;
+    entries.push({ filename, size: metadata.size, mtimeMs: metadata.mtimeMs });
   }
-  candidates.sort((left, right) => Number(right.preferred) - Number(left.preferred) || right.metadata.mtimeMs - left.metadata.mtimeMs);
-  if (!candidates[0] || candidates[0].metadata.size < 44) throw new Error("Resolve no produjo un WAV utilizable.");
-  return candidates[0].filePath;
+  const eleccion = chooseRenderedAudio(entries, baseName);
+  const inventario = entries.map((entrada) => `${entrada.filename} (${entrada.size} B)`).join(", ") || "nada";
+  log.info("archivos que dejó Resolve", { inventario, elegido: eleccion.chosen?.filename ?? null });
+
+  if (!eleccion.chosen) {
+    if (eleccion.lossy.length > 0) {
+      throw new Error(
+        `Resolve escribió ${eleccion.lossy.map((entrada) => entrada.filename).join(", ")}, que está comprimido `
+        + "con pérdida. Transcribir eso metería una generación con pérdida en el camino del subtítulo, así que "
+        + "se prefiere fallar. Revisa el formato de la página Deliver."
+      );
+    }
+    throw new Error(`Resolve no dejó ningún archivo de audio utilizable. En la carpeta había: ${inventario}.`);
+  }
+  if (eleccion.extras.length > 0) {
+    // Callar esto era el fallo silencioso más caro posible: un SRT completo en apariencia, hecho con
+    // el audio de un solo corte de la timeline.
+    throw new Error(
+      `Resolve dividió la salida en ${eleccion.extras.length + 1} archivos `
+      + `(${[eleccion.chosen, ...eleccion.extras].map((entrada) => entrada.filename).join(", ")}). `
+      + "Eso pasa cuando el modo de render quedó en «Individual clips»: transcribir sólo el primero daría un "
+      + "subtítulo incompleto sin avisar."
+    );
+  }
+  return path.join(directory, eleccion.chosen.filename);
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Dejar Resolve configurado para escupir audio sin pérdida.
+ *
+ * **El fallo, medido sobre Resolve Studio 20.2.1 en este equipo.** `GetRenderFormats()` sí ofrece
+ * `Wave → wav`, pero `GetRenderCodecs("wav")` devuelve `{}` y
+ * `SetCurrentRenderFormatAndCodec("wav", "")` **no lanza y no aplica**: al releer con
+ * `GetCurrentRenderFormatAndCodec()` el formato seguía sin ser WAV. Lo mismo con `"Wave"`. Entre las
+ * dos llamadas pasaron 10,5 segundos, y eso sigue sin explicación (ver el comentario de
+ * `callResolve`).
+ *
+ * **Por qué esto es una escalera y no un arreglo.** Nadie puede probar contra Resolve salvo el
+ * usuario, abriendo el plugin desde el menú y pulsando el botón; cada vuelta le cuesta una sesión
+ * entera. Así que en lugar de apostar por la hipótesis más probable, se intentan todas en una sola
+ * pulsación, de la mejor respaldada a la más desesperada, **releyendo el estado después de cada
+ * una** y anotando la fila correspondiente. Gane o pierda, el registro y el mensaje de error salen
+ * con la tabla completa y la próxima decisión se toma con datos y no con conjeturas.
+ * ---------------------------------------------------------------------------------------------- */
+
+/** Tope por llamada. Con una llamada que tardó 10,5 s, el doble es holgado y sigue siendo finito. */
+const RESOLVE_CALL_TIMEOUT_MS = 20_000;
+/** Tope de la escalera entera, para que el panel no se quede en silencio varios minutos. */
+const RENDER_LADDER_BUDGET_MS = 120_000;
+/** Cuántos presets con pinta de audio se llegan a probar. Más allá del segundo ya son adivinanzas. */
+const MAXIMUM_AUDIO_PRESETS = 2;
+
+function elapsedMs(start) {
+  return Math.round(Number(process.hrtime.bigint() - start) / 1e5) / 10;
 }
 
 /**
- * Deja a Resolve configurado para escupir un WAV, y lo comprueba releyendo.
+ * Una llamada a Resolve, cronometrada y con tope de espera.
  *
- * **El fallo que esto arregla, medido sobre Resolve Studio 20.2.1:** `GetRenderFormats()` sí ofrece
- * `Wave → wav`, pero `GetRenderCodecs("wav")` devuelve `{}`. No es un error: WAV es PCM sin
- * comprimir y no hay familia de códecs que elegir. El código anterior exigía un códec para dar el
- * formato por bueno, así que **descartaba el único formato que servía** y acababa diciendo que
- * Resolve no ofrecía WAV, con la lista de formatos delante enseñando que sí.
+ * Se mide con `process.hrtime.bigint()` y no con `Date.now()` porque lo que interesa es la duración
+ * y no la hora: un ajuste del reloj del sistema en mitad de un render falsearía la resta.
  *
- * De ahí que un formato sin códecs se intente igual, con la cadena vacía. Y de ahí, sobre todo, que
- * el resultado **se relea con `GetCurrentRenderFormatAndCodec`** en vez de creerle al valor de
- * retorno: un `true` optimista con el formato sin aplicar habría producido un MP4 donde se espera un
- * WAV, y eso no se descubre hasta que el render termina y no aparece el archivo.
+ * **Lo que este tope hace y lo que NO hace, dicho claro:** `Promise.race` deja de esperar, pero no
+ * cancela nada. Si la llamada nativa está de verdad bloqueada dentro de Resolve, sigue viva y puede
+ * resolverse después; lo único que se gana es que el panel no se quede colgado sin decir nada. Para
+ * que el bloqueo termine también del lado de Resolve está `WorkflowIntegration.SetAPITimeout`, que
+ * su documentación describe con «By default, apis dont timeout» y que se activa sólo mientras dura
+ * la escalera.
  */
-async function configureWaveRender(project) {
-  const formats = await project.GetRenderFormats();
-  log.info("formatos de render", { entradas: collectionEntries(formats) });
-  const formatCandidates = dictionaryCandidates(formats, /wav|wave/iu);
-  const attempts = [];
+async function callResolve(label, action, limitMs = RESOLVE_CALL_TIMEOUT_MS) {
+  const start = process.hrtime.bigint();
+  let timer = null;
+  try {
+    const value = await Promise.race([
+      (async () => action())(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`no respondió en ${Math.round(limitMs / 1_000)} s`)), limitMs);
+      })
+    ]);
+    return { label, ok: true, value, error: null, ms: elapsedMs(start) };
+  } catch (error) {
+    return { label, ok: false, value: undefined, error, ms: elapsedMs(start) };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
-  for (const formatId of formatCandidates) {
-    let codecs = null;
-    try {
-      codecs = await project.GetRenderCodecs(formatId);
-    } catch (error) {
-      log.error(`GetRenderCodecs(${formatId}) lanzó`, error);
-    }
-    const disponibles = collectionEntries(codecs);
-    log.info(`códecs de ${formatId}`, { entradas: disponibles });
+function errorText(error) {
+  return String(error?.message ?? error ?? "error sin mensaje");
+}
 
-    // La cadena vacía va SIEMPRE al final: si Resolve declara códecs, se prefiere uno suyo; sólo
-    // cuando no declara ninguno —el caso de WAV— se pide el formato a secas.
-    const codecCandidates = [...dictionaryCandidates(codecs, /pcm|wave|linear/iu, true), ""];
-    for (const codecId of codecCandidates) {
-      attempts.push(`${formatId}/${codecId || "(sin códec)"}`);
-      try {
-        await project.SetCurrentRenderFormatAndCodec(formatId, codecId);
-      } catch {
-        continue; // Resolve rechaza el par; se prueba el siguiente.
-      }
-      // Se comprueba lo que quedó puesto, no lo que dijo que hizo.
-      const actual = await project.GetCurrentRenderFormatAndCodec().catch(() => null);
-      const puesto = String(actual?.format ?? "");
-      if (/wav|wave/iu.test(puesto)) {
-        log.info(`salida configurada: ${puesto}/${actual?.codec ?? ""}`);
-        return { formatId: puesto, codecId: String(actual?.codec ?? "") };
-      }
-    }
+/**
+ * Todo lo que Resolve sabe decir de su estado de render, antes de tocar nada.
+ *
+ * Son lecturas: no cambian nada y valen para la próxima vuelta aunque la escalera entera falle.
+ * Entre ellas va `GetRenderPresets()`, que la documentación marca como obsoleta pero que devuelve un
+ * diccionario en vez de una lista y puede traer el literal exacto que `LoadRenderPreset` espera —el
+ * dato que hoy no se registra y que decide si el primer peldaño puede existir siquiera—.
+ */
+async function surveyRenderState(project) {
+  const lecturas = [
+    ["formatos", "GetRenderFormats()", () => project.GetRenderFormats()],
+    ["presetList", "GetRenderPresetList()", () => project.GetRenderPresetList()],
+    ["presetDict", "GetRenderPresets()", () => project.GetRenderPresets()],
+    ["quickExport", "GetQuickExportRenderPresets()", () => project.GetQuickExportRenderPresets()],
+    ["modo", "GetCurrentRenderMode()", () => project.GetCurrentRenderMode()],
+    ["actual", "GetCurrentRenderFormatAndCodec()", () => project.GetCurrentRenderFormatAndCodec()]
+  ];
+  const survey = {};
+  for (const [indice, [clave, etiqueta, accion]] of lecturas.entries()) {
+    // Se avisa ANTES de cada lectura, no después: con seis llamadas que pueden bloquearse, el panel
+    // pasaba hasta dos minutos mudo tras «Aislando pistas de diálogo» y era indistinguible de uno
+    // colgado. Decir qué se está preguntando cuesta una línea y cambia por completo lo que se ve.
+    emitProgress("rendering", 0.03 + 0.002 * indice, `Consultando a Resolve · ${etiqueta}`);
+    const lectura = await callResolve(etiqueta, accion);
+    survey[clave] = lectura;
+    const entradas = collectionEntries(lectura.value);
+    log.info(`sonda ${etiqueta}`, {
+      ms: lectura.ms,
+      forma: describeCollection(lectura.value),
+      // El valor crudo sólo cuando no es una colección recorrible: si no, se duplicaría entero y el
+      // registro se rotaría solo, tirando justo la información que se vino a buscar.
+      valor: entradas.length > 0 ? undefined : describeValue(lectura.value),
+      entradas,
+      error: lectura.ok ? undefined : errorText(lectura.error)
+    });
+  }
+  return survey;
+}
+
+async function applyFormatAndCodec(project, formatId, codecId) {
+  return project.SetCurrentRenderFormatAndCodec(formatId, codecId);
+}
+
+/**
+ * Los peldaños, en orden, con el origen de cada idea anotado para que nadie confunda un hallazgo con
+ * una corazonada.
+ *
+ * - `ejemplo-real`: sale de código o de datos que existen y funcionan (ejemplos oficiales de
+ *   Blackmagic, o los propios trabajos de render que Resolve escribió en este equipo).
+ * - `documentado`: está en el README del SDK instalado en la máquina.
+ * - `conjetura`: es razonable y nadie la ha visto funcionar. Va marcada así también en el registro.
+ */
+function buildRenderLadder(project, { formats, presets }) {
+  const escalera = [];
+  const waveIds = dictionaryCandidates(formats, /wav|wave/iu);
+
+  for (const nombre of presets.slice(0, MAXIMUM_AUDIO_PRESETS)) {
+    escalera.push({
+      // Es el camino que usan los dos proyectos vivos que hacen justo esto —renderizar el audio de
+      // una timeline de Resolve para transcribirlo—: AutoSubs y StoryToolkitAI cargan el preset de
+      // sólo audio y NO llaman a SetCurrentRenderFormatAndCodec. Coincide con el ejemplo oficial
+      // RenderTimelineWithFCPXML.js, que también carga un preset y no toca el formato.
+      llamada: `LoadRenderPreset(${JSON.stringify(nombre)})`,
+      origen: "escrito-por-resolve",
+      exigeWave: true,
+      audioCodec: null,
+      audioCodecObligatorio: false,
+      extraSettings: {},
+      ejecutar: () => project.LoadRenderPreset(nombre)
+    });
   }
 
-  // El mensaje enumera lo que Resolve SÍ ofreció. Un «no se pudo» a secas obliga a otra vuelta
-  // entera para averiguar contra qué se intentó.
-  const ofrecidos = collectionEntries(formats).map(([clave, valor]) => `${clave}=${valor}`).join(", ");
+  for (const [posicion, formatId] of waveIds.entries()) {
+    // «lpcm» no es un identificador inventado: es el que Resolve escribe en sus propios registros de
+    // render. En este equipo hay 1822 trabajos guardados bajo ...\Batch Renders\*.xml y 85 son WAV;
+    // los 85, sin una sola excepción, llevan <RecordFormatType>wav</RecordFormatType> con
+    // <RecordFormatSubType>lpcm</RecordFormatSubType> y aud_codec=lpcm. Verificado leyéndolos.
+    escalera.push({
+      llamada: `SetCurrentRenderFormatAndCodec(${JSON.stringify(formatId)}, "lpcm")`,
+      origen: posicion === 0 ? "escrito-por-resolve" : "conjetura",
+      exigeWave: true,
+      audioCodec: "lpcm",
+      audioCodecObligatorio: false,
+      extraSettings: {},
+      ejecutar: () => applyFormatAndCodec(project, formatId, "lpcm")
+    });
+  }
+
+  const primerWave = waveIds[0];
+  if (primerWave) {
+    escalera.push({
+      // CONJETURA, y se marca como tal: en la interfaz de Deliver el desplegable «Wave» vive en la
+      // pestaña Audio, que sólo tiene sentido con «Export Video» apagado. Quizá por eso el formato
+      // no se aplicaba. Invierte el orden del ejemplo oficial, así que va después de lo respaldado.
+      // El resondeo de códecs cuesta una llamada y, salga lo que salga, responde de una vez si la
+      // lista vacía de GetRenderCodecs("wav") dependía del vídeo.
+      llamada: `SetRenderSettings({ExportVideo:false}) → GetRenderCodecs(${JSON.stringify(primerWave)}) → SetCurrentRenderFormatAndCodec`,
+      origen: "conjetura",
+      exigeWave: true,
+      audioCodec: "lpcm",
+      audioCodecObligatorio: false,
+      extraSettings: {},
+      async ejecutar() {
+        const apagado = await project.SetRenderSettings({ ExportVideo: false, ExportAudio: true });
+        const codecs = await project.GetRenderCodecs(primerWave);
+        const entradas = collectionEntries(codecs);
+        log.info(`códecs de ${primerWave} con el vídeo ya apagado`, {
+          apagado: describeValue(apagado),
+          forma: describeCollection(codecs),
+          entradas
+        });
+        const codecId = entradas[0]?.[1] ?? "lpcm";
+        const aplicado = await applyFormatAndCodec(project, primerWave, codecId);
+        return `ExportVideo:false=${describeValue(apagado)}, códecs=${entradas.length}, `
+          + `Set(${primerWave},${codecId})=${describeValue(aplicado)}`;
+      }
+    });
+
+    escalera.push({
+      // CONJETURA. «Linear PCM» es la etiqueta que el binario de Resolve tiene en el bloque de
+      // códecs de audio del render (junto a «aac»), leída en Resolve.exe de este equipo. Nadie ha
+      // visto que SetCurrentRenderFormatAndCodec la acepte.
+      llamada: `SetCurrentRenderFormatAndCodec(${JSON.stringify(primerWave)}, "Linear PCM")`,
+      origen: "conjetura",
+      exigeWave: true,
+      audioCodec: "lpcm",
+      audioCodecObligatorio: false,
+      extraSettings: {},
+      ejecutar: () => applyFormatAndCodec(project, primerWave, "Linear PCM")
+    });
+  }
+
+  const contenedores = losslessContainerCandidates(formats);
+  if (contenedores.length > 0) {
+    escalera.push({
+      /**
+       * ÚLTIMO PELDAÑO, y el único que renuncia al WAV. **Qué se pierde al usarlo:** el archivo que
+       * entrega Resolve no es un `.wav` sino un contenedor de vídeo sin vídeo (normalmente `.mov`)
+       * con el audio en Linear PCM dentro.
+       *
+       * **Qué NO se pierde:** ni una muestra. PCM en una caja distinta es la misma PCM, y el motor
+       * reextrae igual con FFmpeg a 16 kHz mono. Por eso este peldaño es honesto y no un apaño: da
+       * un audio utilizable en vez de un error, sin mentir sobre lo que hizo —el aviso viaja hasta
+       * el panel y queda en el registro—.
+       *
+       * MP4 queda fuera a propósito: en Resolve significa AAC, y eso sí rompería el invariante 2.
+       */
+      llamada: `SetCurrentRenderFormatAndCodec(<contenedor sin pérdida de ${contenedores.slice(0, 3).join("/")}>) con AudioCodec "lpcm"`,
+      origen: "conjetura",
+      exigeWave: false,
+      audioCodec: "lpcm",
+      // Obligatorio aquí: un MOV admite AAC, así que si Resolve no acepta el códec de audio hay que
+      // fallar en vez de arriesgarse a transcribir una mezcla comprimida.
+      audioCodecObligatorio: true,
+      // Red de seguridad por si «ExportVideo:false» no se respetara en un contenedor de vídeo: que
+      // el vídeo inútil sea diminuto en vez de un master. Son claves documentadas del README.
+      extraSettings: { FormatWidth: 256, FormatHeight: 144 },
+      async ejecutar() {
+        const probados = [];
+        for (const formatId of contenedores.slice(0, 3)) {
+          const codecs = await project.GetRenderCodecs(formatId);
+          const entradas = collectionEntries(codecs);
+          log.info(`códecs de ${formatId}`, { forma: describeCollection(codecs), entradas });
+          if (entradas.length === 0) {
+            probados.push(`${formatId}=sin códecs`);
+            continue;
+          }
+          // El códec de vídeo da igual —el vídeo va apagado— pero el parámetro hay que rellenarlo.
+          const codecId = entradas[0][1];
+          await project.SetRenderSettings({ ExportVideo: false, ExportAudio: true });
+          const aplicado = await applyFormatAndCodec(project, formatId, codecId);
+          // Se relee aquí dentro, y no sólo fuera, para poder pasar al siguiente contenedor cuando
+          // éste no cuaje. Fiarse del booleano sería repetir el error que trajo hasta aquí.
+          const actual = await project.GetCurrentRenderFormatAndCodec();
+          const veredicto = renderOutputVerdict(actual?.format);
+          probados.push(`Set(${formatId},${codecId})=${describeValue(aplicado)} → ${describeValue(actual?.format)}`);
+          if (veredicto.kind === "wave" || veredicto.kind === "sin-perdida") break;
+        }
+        return probados.join(", ") || "ningún contenedor ofrecido";
+      }
+    });
+  }
+
+  return escalera;
+}
+
+/**
+ * Sube la escalera y devuelve el primer peldaño que **de verdad** dejó puesto algo utilizable.
+ *
+ * No se cree el booleano de retorno de ninguna llamada: ya se midió que `SetCurrentRenderFormatAndCodec`
+ * puede no lanzar y no aplicar. La única fuente de verdad es `GetCurrentRenderFormatAndCodec()`
+ * después de cada intento.
+ */
+async function configureAudioRender(project) {
+  const survey = await surveyRenderState(project);
+  const formats = survey.formatos.value;
+  const presets = [
+    ...audioPresetCandidates(survey.presetList.value),
+    ...audioPresetCandidates(survey.presetDict.value)
+  ].filter((nombre, indice, todos) => todos.indexOf(nombre) === indice);
+  log.info("presets con pinta de sólo audio", { presets });
+
+  const escalera = buildRenderLadder(project, { formats, presets });
+  const inicio = process.hrtime.bigint();
+  const { accepted, rows: tabla } = await climbRenderLadder(escalera, {
+    budgetMs: RENDER_LADDER_BUDGET_MS,
+    elapsed: () => elapsedMs(inicio),
+    runStep: (peldano, indice, total) => {
+      // El progreso se emite antes de llamar: con un peldaño que puede tardar 20 s, un panel mudo es
+      // indistinguible de un panel colgado.
+      emitProgress("rendering", 0.03 + 0.005 * indice, `Configurando la salida de audio · ${indice + 1}/${total}`);
+      return callResolve(peldano.llamada, () => peldano.ejecutar());
+    },
+    readCurrent: () => callResolve("GetCurrentRenderFormatAndCodec()", () => project.GetCurrentRenderFormatAndCodec()),
+    // Cada fila se escribe en cuanto ocurre y no al final: si Resolve se cuelga en el peldaño
+    // siguiente, lo aprendido hasta ahí ya está en el disco.
+    onRow: (fila, indice, total) => log.info(`peldaño ${indice + 1}/${total}`, fila)
+  });
+
+  if (accepted) {
+    const esWave = accepted.verdict.kind === "wave";
+    return {
+      formatId: accepted.format,
+      codecId: accepted.codec,
+      esWave,
+      audioCodec: accepted.step.audioCodec,
+      audioCodecObligatorio: accepted.step.audioCodecObligatorio,
+      extraSettings: accepted.step.extraSettings,
+      // Lo que se perdió al llegar hasta aquí, dicho tal cual y sin adornos.
+      aviso: esWave
+        ? null
+        : `Resolve no dejó seleccionar el formato Wave, así que el audio sale en «${accepted.format}» con PCM `
+          + "dentro. No se pierde calidad —es la misma PCM en otra caja y el motor la reextrae igual— pero el "
+          + "archivo intermedio no es un .wav.",
+      tabla
+    };
+  }
+
+  const ofrecidos = survey.formatos.ok
+    ? collectionEntries(formats).map(([clave, valor]) => `${clave}=${valor}`).join(", ")
+    : `GetRenderFormats() falló (${errorText(survey.formatos.error)})`;
+  const presetsVistos = survey.presetList.ok
+    ? presetNames(survey.presetList.value).join(", ")
+    : `GetRenderPresetList() falló (${errorText(survey.presetList.error)})`;
+  log.error("la escalera de configuración de salida falló entera", { tabla: formatLadderReport(tabla) });
   throw new Error(
-    `No se pudo configurar la salida WAV. ${attempts.length
-      ? `Intentos: ${attempts.join(", ")}.`
-      : "Resolve no ofreció ningún formato con «wav» en el nombre."} `
-    + `Formatos disponibles: ${ofrecidos || "ninguno"}.`
+    "No se pudo dejar Resolve configurado para entregar audio sin pérdida. Esto es lo que se intentó, con lo que "
+    + "quedó puesto tras releer cada intento: "
+    + `${formatLadderReport(tabla, " | ") || "no había ni un peldaño que intentar"}. `
+    + `Formatos que ofreció Resolve: ${ofrecidos || "ninguno"}. `
+    + `Presets que enumeró: ${presetsVistos || "ninguno"}. `
+    + "El detalle completo, con tiempos por llamada, está en el registro del plugin (resolve-plugin.log)."
   );
 }
 
@@ -377,11 +689,16 @@ async function renderSelectedAudio(selectedTrackIndexes) {
     previousTrackStates.push(Boolean(await timeline.GetIsTrackEnabled("audio", index)));
   }
   const previousFormat = await project.GetCurrentRenderFormatAndCodec();
+  // Se lee con la envoltura tolerante porque no todas las versiones tienen que devolver una promesa
+  // aquí, y perder el trabajo entero por no poder leer un entero que sólo sirve para restaurar sería
+  // absurdo.
+  const previousRenderMode = (await callResolve("GetCurrentRenderMode()", () => project.GetCurrentRenderMode())).value;
   const previousPage = await resolve.GetCurrentPage();
   const directory = path.join(app.getPath("temp"), "Sincro Studio", "Resolve", randomUUID());
   const baseName = sanitizeTimelineName(await timeline.GetName());
   await mkdir(directory, { recursive: true });
   let jobId = null;
+  let timeoutActivado = false;
 
   try {
     emitProgress("rendering", 0.03, "Aislando pistas de diálogo");
@@ -394,30 +711,111 @@ async function renderSelectedAudio(selectedTrackIndexes) {
     if (!await resolve.OpenPage("deliver")) {
       throw new Error("Resolve no pudo abrir la página Deliver para preparar el audio.");
     }
-    const { codecId } = await configureWaveRender(project);
+
+    // Mientras dura la escalera, que una llamada bloqueada falle en vez de esperar para siempre. La
+    // documentación del módulo lo dice literalmente: «By default, apis dont timeout». Se pone algo
+    // por encima del tope propio para que gane el nuestro y el mensaje sea el que explica el peldaño.
+    try {
+      timeoutActivado = Boolean(await WorkflowIntegration?.SetAPITimeout(Math.round(RESOLVE_CALL_TIMEOUT_MS / 1_000) + 5));
+      log.info("SetAPITimeout activado", { activado: timeoutActivado });
+    } catch (error) {
+      log.error("SetAPITimeout no está disponible en esta versión", error);
+    }
+
+    const salida = await configureAudioRender(project);
+    if (salida.aviso) {
+      log.info("la salida de audio no es WAV", { formato: salida.formatId, aviso: salida.aviso });
+      emitProgress("rendering", 0.05, "Resolve no aceptó Wave; se usa un contenedor sin pérdida");
+    }
+
+    // Un solo archivo continuo. Sin esto, un proyecto que quedó en «Individual clips» escribe un
+    // archivo por corte y la transcripción saldría de un fragmento. Está documentado: 0 = Individual
+    // clips, 1 = Single clip.
+    const modoPuesto = await callResolve("SetCurrentRenderMode(1)", () => project.SetCurrentRenderMode(1));
+    const modoLeido = await callResolve("GetCurrentRenderMode()", () => project.GetCurrentRenderMode());
+    log.info("modo de render", {
+      anterior: describeValue(previousRenderMode),
+      devuelto: modoPuesto.ok ? describeValue(modoPuesto.value) : `lanzó (${errorText(modoPuesto.error)})`,
+      leido: modoLeido.ok ? describeValue(modoLeido.value) : `lanzó (${errorText(modoLeido.error)})`,
+      ms: Math.round(modoPuesto.ms + modoLeido.ms)
+    });
+    // Si se pudo leer un número y no es 1, se sabe que va a partir la salida y se para aquí.
+    //
+    // **`ok` significa «no lanzó», no «se pudo leer».** Un `GetCurrentRenderMode()` que devuelva
+    // `undefined` sin lanzar dejaba `ok` en cierto, `Number(undefined)` es `NaN`, `NaN !== 1` es
+    // cierto, y la transcripción entera moría por un entero que sólo sirve de garantía. Si no hay
+    // número no se aborta: el caso malo lo caza igual `findRenderedAudio` al encontrar varios
+    // archivos, y tirar una vuelta entera del usuario por una lectura ausente no lo compensa.
+    // **El tope global se apaga aquí, no en el `finally`.** Cubría la escalera —que es para lo que se
+    // puso— pero seguía puesto durante `AddRenderJob`, `StartRendering` y todo el sondeo del render,
+    // que tardan legítimamente minutos. Un tope de 30 s sobre eso convierte un render normal en un
+    // fallo. La escalera termina en la línea de arriba; el tope tiene que terminar con ella.
+    if (timeoutActivado) {
+      try {
+        await WorkflowIntegration?.SetAPITimeout(0);
+        timeoutActivado = false;
+        log.info("SetAPITimeout desactivado al terminar la escalera");
+      } catch (error) {
+        log.error("no se pudo desactivar SetAPITimeout", error);
+      }
+    }
+
+    const modoNumero = Number(modoLeido.value);
+    if (modoLeido.ok && Number.isFinite(modoNumero) && modoNumero !== 1) {
+      throw new Error(
+        `Resolve no se dejó poner en modo «Single clip» (quedó en ${describeValue(modoLeido.value)}). En modo `
+        + "«Individual clips» escribe un archivo por corte y la transcripción saldría de un fragmento."
+      );
+    }
+
     // `SelectAllFrames` en cierto hace que Resolve **ignore MarkIn y MarkOut** —lo dice su propia
     // documentación—, así que con las marcas puestas tiene que ir en falso o se renderiza la
     // timeline entera y se transcribe media hora de más.
     const usaRango = placement.rangeSource === "in-out";
-    const configured = await project.SetRenderSettings({
+    const ajustesEsenciales = {
       TargetDir: directory,
       CustomName: baseName,
       SelectAllFrames: !usaRango,
       ...(usaRango ? { MarkIn: placement.markIn, MarkOut: placement.markOut } : {}),
       ExportVideo: false,
       ExportAudio: true,
-      // Sólo se manda el códec cuando Resolve declaró uno: WAV no tiene familia de códecs y
-      // mandarle la cadena vacía aquí hace que rechace la configuración entera.
-      ...(codecId ? { AudioCodec: codecId } : {}),
-      AudioBitDepth: 16,
-      AudioSampleRate: 48000,
+      // Sólo va aquí cuando el contenedor admite audio con pérdida: entonces es la única garantía de
+      // que la mezcla salga en PCM, y su rechazo tiene que abortar el trabajo.
+      ...(salida.audioCodecObligatorio && salida.audioCodec ? { AudioCodec: salida.audioCodec } : {}),
       ReplaceExistingFilesInPlace: false
-    });
-    log.info("ajustes de render", {
+    };
+    const configured = await project.SetRenderSettings(ajustesEsenciales);
+    log.info("ajustes esenciales de render", {
       rango: usaRango ? `${placement.markIn}-${placement.markOut}` : "cabezal al final",
-      codec: codecId || "(ninguno)"
+      formato: `${salida.formatId}/${salida.codecId || "(sin códec)"}`,
+      audioCodec: salida.audioCodecObligatorio ? salida.audioCodec : "(no obligatorio)",
+      devuelto: describeValue(configured)
     });
-    if (!configured) throw new Error("Resolve rechazó la configuración de audio.");
+    if (!configured) {
+      throw new Error(
+        "Resolve rechazó los ajustes de render de audio (TargetDir, nombre, rango y ExportAudio) pese a haber "
+        + `aceptado el formato ${salida.formatId}. Los ajustes exactos están en el registro del plugin.`
+      );
+    }
+
+    // Los refinamientos van en una segunda llamada y su fallo NO aborta nada: si Resolve rechazara
+    // una sola de estas claves, perder la vuelta entera por la profundidad de bits sería absurdo
+    // cuando el audio ya iba a salir correcto sin ellas. La documentación describe SetRenderSettings
+    // como «sets given settings», y los ejemplos oficiales le pasan subconjuntos distintos, así que
+    // fusiona en vez de reemplazar.
+    const ajustesOpcionales = {
+      ...(salida.audioCodec && !salida.audioCodecObligatorio ? { AudioCodec: salida.audioCodec } : {}),
+      AudioBitDepth: 16,
+      AudioSampleRate: 48_000,
+      ...salida.extraSettings
+    };
+    const refinado = await callResolve("SetRenderSettings(refinamientos)", () => project.SetRenderSettings(ajustesOpcionales));
+    log.info("ajustes opcionales de render", {
+      ajustes: ajustesOpcionales,
+      devuelto: refinado.ok ? describeValue(refinado.value) : `lanzó (${errorText(refinado.error)})`,
+      ms: refinado.ms
+    });
+
     jobId = await project.AddRenderJob();
     if (!jobId || !await project.StartRendering(jobId)) throw new Error("Resolve no pudo iniciar el render de audio.");
 
@@ -432,19 +830,37 @@ async function renderSelectedAudio(selectedTrackIndexes) {
       throw new Error(`El render de audio terminó con estado: ${status.JobStatus || "desconocido"}.`);
     }
     return {
-      audioPath: await findRenderedWav(directory, baseName),
+      audioPath: await findRenderedAudio(directory, baseName),
       currentTimecode: placement.currentTimecode,
+      // Se devuelve porque `transcribe` lo reenvía al panel: antes lo leía de este objeto y no estaba,
+      // así que el resultado viajaba con `rangeSource: undefined` y el panel no podía decir de dónde
+      // salió el tramo.
+      rangeSource: placement.rangeSource,
+      renderedFormat: salida.formatId,
+      renderWarning: salida.aviso,
       placementOffsetMs: placement.placementOffsetMs
     };
   } finally {
+    if (timeoutActivado) {
+      // Se apaga en cuanto acaba la escalera: dejarlo puesto le pondría un tope a llamadas que sí
+      // pueden tardar legítimamente. Un 0 lo desactiva, según la documentación del módulo.
+      try { await WorkflowIntegration?.SetAPITimeout(0); } catch { /* Resolve puede haberse ido. */ }
+    }
     if (jobId) {
       try { await project.DeleteRenderJob(jobId); } catch {}
     }
     for (let index = 1; index <= trackCount; index += 1) {
       try { await timeline.SetTrackEnable("audio", index, previousTrackStates[index - 1]); } catch {}
     }
-    if (previousFormat?.format && previousFormat?.codec) {
-      try { await project.SetCurrentRenderFormatAndCodec(previousFormat.format, previousFormat.codec); } catch {}
+    if (Number.isInteger(previousRenderMode)) {
+      try { await project.SetCurrentRenderMode(previousRenderMode); } catch {}
+    }
+    // La condición anterior exigía también un códec no vacío, y un formato de audio no tiene: si el
+    // usuario ya tenía Wave puesto, el plugin no se lo devolvía. Lo que no se puede restaurar por API
+    // es el resto de la página Deliver (destino, nombre, rango): no hay ninguna llamada que lea los
+    // ajustes actuales para volver a ponerlos, así que queda dicho aquí en vez de fingir que sí.
+    if (previousFormat?.format) {
+      try { await project.SetCurrentRenderFormatAndCodec(previousFormat.format, previousFormat.codec ?? ""); } catch {}
     }
     if (previousPage && String(previousPage).toLowerCase() !== "deliver") {
       try { await resolve.OpenPage(previousPage); } catch {}
@@ -502,7 +918,11 @@ async function transcribe(_event, request) {
       timelineName: request.timelineName,
       provider: request.provider,
       locale: request.locale,
-      placementOffsetMs: rendered.placementOffsetMs
+      placementOffsetMs: rendered.placementOffsetMs,
+      // Con marcas In/Out, Resolve entrega el audio ya recortado desde la marca de entrada, así que
+      // el motor **no** debe volver a saltar ese offset dentro del archivo: se comería el principio
+      // del tramo. Sin marcas el render trae la timeline entera y el salto sigue haciendo falta.
+      audioStartsAtPlacement: rendered.rangeSource === "in-out"
     })
   });
   while (true) {
@@ -516,6 +936,10 @@ async function transcribe(_event, request) {
         imported,
         subtitleTrackReady,
         rangeSource: rendered.rangeSource,
+        // Si hubo que renunciar al WAV, el panel lo dice. Un respaldo silencioso es una mentira
+        // pequeña que se descubre tarde, cuando alguien busca el .wav intermedio y no está.
+        renderWarning: rendered.renderWarning,
+        renderedFormat: rendered.renderedFormat,
         placementTimecode: rendered.currentTimecode
       };
     }

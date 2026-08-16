@@ -6,7 +6,7 @@
 
 ```text
 pnpm check         PASS
-pnpm test          PASS — 458/459 TypeScript (1 saltada)
+pnpm test          PASS — 474/475 TypeScript (1 saltada)
 pnpm test:python   PASS — 75/75 Python (20 + 48 + 7 en tres grupos)
 pnpm build         PASS
 ```

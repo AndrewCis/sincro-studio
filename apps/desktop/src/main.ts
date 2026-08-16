@@ -541,7 +541,20 @@ async function executeNleJob(
   onProgress: (progress: DesktopJobProgress) => void
 ) {
   const inspection = await inspectForDesktop(request.audioPath);
-  const startSeconds = request.placementOffsetMs / 1_000;
+  /**
+   * `placementOffsetMs` sirve para **dos cosas distintas** y sólo una de ellas depende de esto.
+   *
+   * Siempre dice dónde va el SRT en la timeline, y eso lo aplica `nle-bridge` al desplazar los
+   * tiempos. Lo que aquí se decide es otra cosa: por dónde **empezar a escuchar el archivo**.
+   *
+   * Con marcas In/Out, Resolve ya entrega el audio recortado desde la marca de entrada, así que
+   * saltar otra vez ese mismo offset dentro del archivo se lo comería por delante: un tramo marcado
+   * en el minuto 10 empezaría a transcribirse en el minuto 20 del material y saldría vacío o
+   * desplazado. Con el cabezal, en cambio, el render trae la timeline entera y hay que saltar.
+   *
+   * Ausente significa «cliente anterior a las marcas», y ahí se conserva el salto de siempre.
+   */
+  const startSeconds = request.audioStartsAtPlacement === true ? 0 : request.placementOffsetMs / 1_000;
   const availableSeconds = Math.max(0, inspection.durationMs / 1_000 - startSeconds);
   if (availableSeconds < 1) throw new Error("El cabezal está demasiado cerca del final de la timeline.");
   return executeDesktopJob({

@@ -15,6 +15,17 @@ export interface NleBridgeJobRequest {
   provider: StartLocalJobRequest["provider"];
   locale: StartLocalJobRequest["locale"];
   placementOffsetMs: number;
+  /**
+   * El audio que llega **ya empieza** en `placementOffsetMs`, porque el NLE lo recortó al renderizar.
+   *
+   * Existe porque ese milisegundaje significa dos cosas a la vez: dónde colocar el SRT en la
+   * timeline —que se aplica siempre— y por dónde empezar a escuchar el archivo, que sólo aplica
+   * cuando el archivo trae la timeline entera. Con un rango In/Out marcado, saltar el offset dentro
+   * de un archivo que ya viene recortado se come el principio del tramo.
+   *
+   * Ausente es «cliente anterior a las marcas»: se conserva el salto de siempre.
+   */
+  audioStartsAtPlacement?: boolean;
 }
 
 export interface NleBridgeJobSnapshot {
@@ -128,7 +139,13 @@ async function validateJobRequest(value: unknown): Promise<NleBridgeJobRequest> 
   if (!Number.isFinite(placementOffsetMs) || placementOffsetMs < 0 || placementOffsetMs > 86_400_000) {
     throw new Error("La posición del cabezal no es válida.");
   }
-  return { ...(request as NleBridgeJobRequest), placementOffsetMs: Math.round(placementOffsetMs) };
+  return {
+    ...(request as NleBridgeJobRequest),
+    placementOffsetMs: Math.round(placementOffsetMs),
+    // Sólo cierto explícito cuenta: cualquier otra cosa que llegue por el puente —ausente, cadena,
+    // número— se trata como el comportamiento de siempre, que es el que no pierde audio.
+    audioStartsAtPlacement: (request as NleBridgeJobRequest).audioStartsAtPlacement === true
+  };
 }
 
 export class NleBridge {

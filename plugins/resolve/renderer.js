@@ -175,11 +175,15 @@ async function transcribe() {
     updateProgress({ fraction: 1, detail: result.imported ? "SRT en el Media Pool" : "SRT listo" });
     // Se dice el paso que queda, y se dice por qué queda: la API de Resolve no permite meter cues en
     // una pista de subtítulos, así que callarlo dejaría al usuario esperando algo que no va a pasar.
-    setMessage(result.imported
+    // Y si Resolve no aceptó el formato Wave y hubo que usar otro contenedor, se dice aquí mismo. El
+    // resultado es igual de bueno —dentro va la misma PCM— pero callarlo sería contar a medias lo
+    // que el plugin acaba de hacer con el proyecto del usuario.
+    const aviso = result.renderWarning ? ` ${result.renderWarning}` : "";
+    setMessage((result.imported
       ? `${result.cueCount} subtítulos listos en el Media Pool. `
         + `Arrástralos a la pista de subtítulos${result.subtitleTrackReady ? " que ya está creada" : ""}: `
         + "Resolve no permite colocarlos desde un plugin."
-      : `${result.cueCount} subtítulos alineados y listos.`, "success");
+      : `${result.cueCount} subtítulos alineados y listos.`) + aviso, "success");
     $("#open-output").hidden = false;
   } catch (error) {
     setMessage(readableError(error), "error");

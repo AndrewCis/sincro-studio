@@ -3,28 +3,95 @@ import { createRequire } from "node:module";
 import test from "node:test";
 
 const require = createRequire(import.meta.url);
+
+interface RenderedEntry { filename: string; size: number; mtimeMs: number }
+interface LadderRow {
+  peldano: number;
+  llamada: string;
+  origen: string;
+  devuelto: string;
+  relectura: string;
+  ms: number;
+  msLlamada?: number;
+  msRelectura?: number;
+  veredicto: string;
+}
+
+interface LadderStep {
+  llamada: string;
+  origen: string;
+  exigeWave: boolean;
+}
+interface LadderCall { ok: boolean; value?: unknown; error?: Error | null; ms: number }
+
 const {
+  audioPresetCandidates,
+  chooseRenderedAudio,
   classifyTrackName,
+  climbRenderLadder,
   collectionEntries,
+  describeValue,
   dictionaryCandidates,
+  formatLadderReport,
+  losslessContainerCandidates,
   markRange,
+  presetNames,
   recommendTrackSelection,
+  renderOutputVerdict,
   selectDictionaryValue,
   sanitizeTimelineName,
   timecodeToFrames,
   timecodeOffsetMs
 } = require("../plugins/shared/nle-core.cjs") as {
+  audioPresetCandidates(value: unknown): string[];
+  chooseRenderedAudio(entries: RenderedEntry[], baseName: string): {
+    chosen: RenderedEntry | null;
+    extras: RenderedEntry[];
+    lossy: RenderedEntry[];
+    empty: RenderedEntry[];
+    all: RenderedEntry[];
+  };
   classifyTrackName(name: string): "dialogue" | "music" | "effects" | "unknown";
+  climbRenderLadder(steps: LadderStep[], options: {
+    runStep(step: LadderStep, index: number, total: number): Promise<LadderCall>;
+    readCurrent(): Promise<LadderCall>;
+    onRow?(row: LadderRow, index: number, total: number): void;
+    budgetMs?: number;
+    elapsed?(): number;
+  }): Promise<{ accepted: { step: LadderStep; format: string; codec: string; verdict: { kind: string } } | null; rows: LadderRow[] }>;
   /** `unknown` a propósito: el punto de la función es aceptar lo que Resolve mande, sea lo que sea. */
   collectionEntries(value: unknown): Array<[string, string]>;
+  describeValue(value: unknown): string;
   dictionaryCandidates(dictionary: unknown, pattern: RegExp, includeAll?: boolean): string[];
+  formatLadderReport(rows: LadderRow[], separator?: string): string;
+  losslessContainerCandidates(formats: unknown): string[];
   markRange(marks: unknown): { in: number; out: number } | null;
+  presetNames(value: unknown): string[];
   recommendTrackSelection(tracks: Array<{ index: number; name: string; enabled: boolean; itemCount: number }>): number[];
+  renderOutputVerdict(format: unknown): { kind: "wave" | "sin-perdida" | "con-perdida" | "desconocido"; id: string };
   selectDictionaryValue(dictionary: Record<string, string>, pattern: RegExp): string | null;
   sanitizeTimelineName(value: string): string;
   timecodeToFrames(timecode: string, frameRate: number): number;
   timecodeOffsetMs(start: string, current: string, frameRate: number): number;
 };
+
+/**
+ * Formatos de `GetRenderFormats()` en Resolve Studio 20.2.1, sobre el equipo del usuario.
+ *
+ * **Es un subconjunto, no la lista entera.** La medición devolvió 22 entradas y de ellas sólo se
+ * anotaron textualmente estas siete; el resto no se copia porque inventarlas para que la prueba
+ * quede bonita convertiría un dato medido en un adorno. Con estas siete basta para lo que se
+ * comprueba: que Wave se encuentra y que hay contenedores sin pérdida a los que caer.
+ */
+const FORMATOS_MEDIDOS = {
+  AVI: "avi",
+  MKV: "mkv",
+  MP4: "mp4",
+  "MXF OP1A": "mxf_op1a",
+  QuickTime: "mov",
+  "TIFF Sequence": "tif",
+  Wave: "wav"
+} as const;
 
 test("clasifica diálogo, música y efectos por nombres habituales de NLE", () => {
   assert.equal(classifyTrackName("A1 · Diálogo Boom"), "dialogue");
@@ -96,6 +163,265 @@ test("el formato WAV se encuentra en las cuatro formas, no sólo en un objeto pl
   }
   // Y no se inventa un formato cuando de verdad no hay ninguno: eso volvería a esconder el fallo.
   assert.deepEqual(dictionaryCandidates({ QuickTime: "mov" }, /wav|wave/iu), []);
+});
+
+test("los nombres de preset se leen venga la lista como venga, y nunca se inventan", () => {
+  // `GetRenderPresetList()` está documentada como «a list of presets and their information», que no
+  // dice si son cadenas o registros. Y el nombre NO se puede deducir: el único ejemplo oficial de
+  // Blackmagic carga «FCP - Final Cut Pro X», que no coincide con el identificador interno del
+  // binario («fcp_final cut pro x») ni con lo que se ve en la interfaz. Hay que preguntarlo.
+  assert.deepEqual(presetNames(["Audio Only", "H.264 Master"]), ["Audio Only", "H.264 Master"]);
+  assert.deepEqual(presetNames([{ Name: "Audio Only" }, { name: "Reel" }]), ["Audio Only", "Reel"]);
+  assert.deepEqual(presetNames({ "Audio Only": { format: "wav" }, Reel: { format: "mp4" } }), ["Audio Only", "Reel"]);
+  assert.deepEqual(presetNames(new Map([["0", "Audio Only"]])), ["Audio Only"]);
+  // Un objeto del puente nativo puede heredar sus claves en vez de tenerlas propias.
+  assert.deepEqual(presetNames(Object.create({ "Audio Only": {} })), ["Audio Only"]);
+
+  for (const vacio of [null, undefined, 42, "Audio Only"]) {
+    assert.deepEqual(presetNames(vacio), [], String(vacio));
+  }
+});
+
+test("el preset de sólo audio se elige por parecido, del más literal al más dudoso", () => {
+  // En Resolve.exe 20.2.1 de este equipo están los dos literales: `AudioOnly` en la tabla de presets
+  // de fábrica de Deliver y el par `Audio Only`/`audio only`. No se sabe cuál acepta
+  // `LoadRenderPreset`, así que se prueban en orden de parecido en vez de apostar por uno.
+  assert.deepEqual(
+    audioPresetCandidates(["H.264 Master", "Mezcla de audio final", "AudioOnly", "Audio Only"]),
+    ["AudioOnly", "Audio Only", "Mezcla de audio final"]
+  );
+  // Sin nada que suene a audio no se devuelve un preset cualquiera: cargar uno de vídeo sería peor
+  // que no cargar ninguno.
+  assert.deepEqual(audioPresetCandidates(["H.264 Master", "ProRes 422 HQ"]), []);
+});
+
+test("una salida con pérdida se rechaza aunque Resolve la acepte, y una caja sin pérdida vale", () => {
+  // Invariante 2: la mezcla que pide el plugin no es el medio original, pero si sale en AAC ya se
+  // perdió información antes de transcribir.
+  assert.equal(renderOutputVerdict("Wave").kind, "wave");
+  assert.equal(renderOutputVerdict("wav").kind, "wave");
+  assert.equal(renderOutputVerdict("MP4").kind, "con-perdida");
+  assert.equal(renderOutputVerdict("mp3").kind, "con-perdida");
+  assert.equal(renderOutputVerdict("QuickTime").kind, "sin-perdida");
+  // El guion bajo no puede esconder el contenedor: `mxf_op1a` y `MXF OP1A` son el mismo.
+  assert.equal(renderOutputVerdict("mxf_op1a").kind, "sin-perdida");
+  assert.equal(renderOutputVerdict("MXF OP1A").kind, "sin-perdida");
+  // Lo que no se reconoce se rechaza: no se puede afirmar que no comprima.
+  assert.equal(renderOutputVerdict("TIFF Sequence").kind, "desconocido");
+  assert.equal(renderOutputVerdict("").kind, "desconocido");
+  assert.equal(renderOutputVerdict(null).kind, "desconocido");
+});
+
+test("el respaldo elige contenedores sin pérdida y deja MP4 fuera", () => {
+  const contenedores = losslessContainerCandidates(FORMATOS_MEDIDOS);
+  // QuickTime primero: en este equipo hay 8 trabajos de render reales de sólo audio en .mov con
+  // subtipo lpcm, así que es la combinación que Resolve ya escribió aquí.
+  assert.equal(contenedores[0], "mov");
+  assert.deepEqual(contenedores, ["mov", "mxf_op1a", "avi", "mkv"]);
+  assert.ok(!contenedores.includes("mp4"), "MP4 en Resolve es AAC: rompería el invariante 2");
+  assert.ok(!contenedores.includes("tif"), "una secuencia de imágenes no lleva audio");
+  assert.deepEqual(losslessContainerCandidates({ MP4: "mp4" }), []);
+});
+
+test("Wave se sigue encontrando en la lista real de formatos medida en Resolve 20.2.1", () => {
+  assert.ok(dictionaryCandidates(FORMATOS_MEDIDOS, /wav|wave/iu).includes("wav"));
+});
+
+test("de la carpeta del render sale un archivo, y varios son un error en voz alta", () => {
+  const base = "Secuencia";
+  const uno = chooseRenderedAudio([
+    { filename: "Secuencia.mov", size: 2_048, mtimeMs: 20 },
+    { filename: "otra cosa.txt", size: 10, mtimeMs: 30 }
+  ], base);
+  // Ya no se exige `.wav`: aguas abajo se reextrae con FFmpeg y da igual la caja.
+  assert.equal(uno.chosen?.filename, "Secuencia.mov");
+  assert.deepEqual(uno.extras, []);
+
+  // El caso que antes se transcribía a medias en silencio: modo «Individual clips», un archivo por
+  // corte. Quien llama tiene que poder fallar en vez de quedarse con el primero.
+  const varios = chooseRenderedAudio([
+    { filename: "Secuencia_01.wav", size: 2_048, mtimeMs: 10 },
+    { filename: "Secuencia_02.wav", size: 2_048, mtimeMs: 20 }
+  ], base);
+  assert.equal(varios.extras.length, 1);
+
+  // Un WAV de 44 bytes es sólo la cabecera: ni una muestra dentro.
+  const vacio = chooseRenderedAudio([{ filename: "Secuencia.wav", size: 20, mtimeMs: 10 }], base);
+  assert.equal(vacio.chosen, null);
+  assert.equal(vacio.empty.length, 1);
+
+  // Y si lo único que hay está comprimido con pérdida, se ve como tal y no como «no hay nada».
+  const conPerdida = chooseRenderedAudio([{ filename: "Secuencia.mp4", size: 9_000, mtimeMs: 10 }], base);
+  assert.equal(conPerdida.chosen, null);
+  assert.equal(conPerdida.lossy.length, 1);
+
+  assert.equal(chooseRenderedAudio([], base).chosen, null);
+});
+
+/** Un doble de Resolve para la escalera: se le dice qué formato queda puesto tras cada peldaño. */
+function escaleraDePrueba(resultados: Array<{ devuelto: unknown; queda: { format: string; codec: string } | null }>) {
+  const intentados: string[] = [];
+  let paso = -1;
+  return {
+    intentados,
+    runStep: async (step: LadderStep): Promise<LadderCall> => {
+      paso += 1;
+      intentados.push(step.llamada);
+      return { ok: true, value: resultados[paso]?.devuelto, error: null, ms: 5 };
+    },
+    readCurrent: async (): Promise<LadderCall> => ({
+      ok: true,
+      value: resultados[paso]?.queda ?? { format: "MP4", codec: "H.264" },
+      error: null,
+      ms: 3
+    })
+  };
+}
+
+const PELDANO_WAVE: LadderStep = { llamada: 'SetCurrentRenderFormatAndCodec("wav", "lpcm")', origen: "ejemplo-real", exigeWave: true };
+const PELDANO_PRESET: LadderStep = { llamada: 'LoadRenderPreset("Audio Only")', origen: "ejemplo-real", exigeWave: true };
+const PELDANO_CONTENEDOR: LadderStep = { llamada: "SetCurrentRenderFormatAndCodec(<contenedor sin pérdida>)", origen: "conjetura", exigeWave: false };
+
+test("la escalera no se cree el valor de retorno: manda lo que dice la relectura", async () => {
+  // Éste es EL fallo medido: la llamada devolvió sin lanzar y el formato no se aplicó. Un peldaño que
+  // dice «true» y deja MP4 puesto tiene que quedar rechazado.
+  const doble = escaleraDePrueba([{ devuelto: true, queda: { format: "MP4", codec: "H.264" } }]);
+  const resultado = await climbRenderLadder([PELDANO_WAVE], doble);
+
+  assert.equal(resultado.accepted, null, "un true mentiroso no puede dar el peldaño por bueno");
+  assert.match(resultado.rows[0]!.devuelto, /true/u);
+  assert.match(resultado.rows[0]!.relectura, /MP4/u);
+  assert.match(resultado.rows[0]!.veredicto, /rechazado/u);
+
+  // Los dos tiempos van separados a propósito: la medición dejó un hueco de 10,5 s sin explicar y
+  // sumarlos volvería a esconder cuál de las dos llamadas se lo comió.
+  assert.equal(resultado.rows[0]!.msLlamada, 5);
+  assert.equal(resultado.rows[0]!.msRelectura, 3);
+  assert.equal(resultado.rows[0]!.ms, 8);
+});
+
+test("la escalera acepta el primer peldaño que deja WAV puesto y no sigue subiendo", async () => {
+  const doble = escaleraDePrueba([
+    { devuelto: false, queda: { format: "MP4", codec: "H.264" } },
+    { devuelto: true, queda: { format: "Wave", codec: "" } }
+  ]);
+  const resultado = await climbRenderLadder([PELDANO_PRESET, PELDANO_WAVE, PELDANO_CONTENEDOR], doble);
+
+  assert.equal(resultado.accepted?.format, "Wave");
+  assert.equal(resultado.accepted?.step, PELDANO_WAVE);
+  assert.equal(resultado.rows.length, 2, "el tercer peldaño ya no hacía falta");
+  assert.deepEqual(doble.intentados, [PELDANO_PRESET.llamada, PELDANO_WAVE.llamada]);
+});
+
+test("sólo el último peldaño puede renunciar al WAV, y jamás a costa del invariante 2", async () => {
+  // Un contenedor sin pérdida sirve: dentro va la misma PCM y el motor la reextrae igual. Pero un
+  // peldaño que exige WAV no puede darse por bueno con un .mov, o el respaldo dejaría de ser el
+  // último recurso y se usaría sin que nadie lo decidiera.
+  const conWave = await climbRenderLadder([PELDANO_WAVE], escaleraDePrueba([
+    { devuelto: true, queda: { format: "QuickTime", codec: "Apple ProRes 422 HQ" } }
+  ]));
+  assert.equal(conWave.accepted, null);
+
+  const conRespaldo = await climbRenderLadder([PELDANO_CONTENEDOR], escaleraDePrueba([
+    { devuelto: true, queda: { format: "QuickTime", codec: "Apple ProRes 422 HQ" } }
+  ]));
+  assert.equal(conRespaldo.accepted?.verdict.kind, "sin-perdida");
+
+  // Y con pérdida no se acepta ni en el último peldaño, por mucho que Resolve lo hubiera aceptado.
+  const conPerdida = await climbRenderLadder([PELDANO_CONTENEDOR], escaleraDePrueba([
+    { devuelto: true, queda: { format: "MP4", codec: "H.264" } }
+  ]));
+  assert.equal(conPerdida.accepted, null);
+  assert.match(conPerdida.rows[0]!.veredicto, /invariante 2/u);
+});
+
+test("un peldaño que no se puede releer se rechaza, no se da por bueno", async () => {
+  const resultado = await climbRenderLadder([PELDANO_WAVE], {
+    runStep: async () => ({ ok: true, value: true, error: null, ms: 1 }),
+    readCurrent: async () => ({ ok: false, value: undefined, error: new Error("no respondió en 20 s"), ms: 20_000 })
+  });
+  assert.equal(resultado.accepted, null);
+  assert.match(resultado.rows[0]!.relectura, /no respondió en 20 s/u);
+  assert.match(resultado.rows[0]!.veredicto, /no se pudo comprobar/u);
+});
+
+test("un peldaño que lanza no rompe la escalera: se anota y se sigue", async () => {
+  let leido = 0;
+  const resultado = await climbRenderLadder([PELDANO_WAVE, PELDANO_CONTENEDOR], {
+    runStep: async (step) => step === PELDANO_WAVE
+      ? { ok: false, value: undefined, error: new Error("Resolve dijo que no"), ms: 7 }
+      : { ok: true, value: "Set(mov,ProRes)=true", error: null, ms: 9 },
+    readCurrent: async () => {
+      leido += 1;
+      return { ok: true, value: leido === 1 ? { format: "MP4", codec: "H.264" } : { format: "QuickTime", codec: "ProRes" }, error: null, ms: 2 };
+    }
+  });
+  assert.match(resultado.rows[0]!.devuelto, /lanzó \(Resolve dijo que no\)/u);
+  assert.equal(resultado.accepted?.format, "QuickTime");
+});
+
+test("el tope de tiempo corta la escalera y deja escrito qué peldaños no se llegaron a probar", async () => {
+  // Con una llamada que tardó 10,5 s medidos, ocho peldaños pueden dejar el panel mudo más de un
+  // minuto. Lo que no se intentó tiene que salir en la tabla como «saltado», no desaparecer.
+  let reloj = 0;
+  const resultado = await climbRenderLadder([PELDANO_PRESET, PELDANO_WAVE, PELDANO_CONTENEDOR], {
+    budgetMs: 30_000,
+    elapsed: () => reloj,
+    runStep: async () => {
+      reloj += 25_000;
+      return { ok: true, value: true, error: null, ms: 25_000 };
+    },
+    readCurrent: async () => ({ ok: true, value: { format: "MP4", codec: "H.264" }, error: null, ms: 10 })
+  });
+
+  assert.equal(resultado.accepted, null);
+  assert.equal(resultado.rows.length, 3, "los saltados también son información");
+  assert.match(resultado.rows[0]!.veredicto, /rechazado/u);
+  assert.match(resultado.rows[2]!.veredicto, /saltado/u);
+  assert.equal(resultado.rows[2]!.relectura, "(no se leyó)");
+});
+
+test("cada fila se entrega en cuanto ocurre, para que un cuelgue no se lleve lo aprendido", async () => {
+  const entregadas: number[] = [];
+  await climbRenderLadder([PELDANO_WAVE, PELDANO_CONTENEDOR], {
+    ...escaleraDePrueba([
+      { devuelto: true, queda: { format: "MP4", codec: "H.264" } },
+      { devuelto: true, queda: { format: "MP4", codec: "H.264" } }
+    ]),
+    onRow: (fila) => entregadas.push(fila.peldano)
+  });
+  assert.deepEqual(entregadas, [1, 2]);
+});
+
+test("la tabla de intentos dice qué quedó puesto, que es el dato que faltaba", () => {
+  // El mensaje anterior era «Intentos: wav/(sin códec)» y se callaba la relectura, justo cuando el
+  // fallo medido consistía en que la llamada no lanzaba y no aplicaba.
+  const informe = formatLadderReport([
+    {
+      peldano: 1,
+      llamada: 'SetCurrentRenderFormatAndCodec("wav", "lpcm")',
+      origen: "ejemplo-real",
+      devuelto: "false",
+      relectura: "MP4/H.264",
+      ms: 10_500,
+      veredicto: "rechazado: quedó «MP4», que no es WAV"
+    }
+  ], " | ");
+  assert.match(informe, /SetCurrentRenderFormatAndCodec\("wav", "lpcm"\)/u);
+  assert.match(informe, /origen=ejemplo-real/u);
+  assert.match(informe, /devolvió=false/u);
+  assert.match(informe, /quedó=MP4\/H\.264/u, "sin la relectura la tabla no sirve de nada");
+  assert.match(informe, /10500 ms/u, "los tiempos importan: hay una llamada que tarda 10,5 s");
+  assert.equal(formatLadderReport([]), "");
+});
+
+test("un false, un undefined y una cadena vacía no pueden parecer lo mismo en el registro", () => {
+  // El síntoma medido fue exactamente éste: la llamada devolvía algo que nadie miraba.
+  assert.equal(describeValue(false), "false");
+  assert.equal(describeValue(undefined), "undefined");
+  assert.equal(describeValue(null), "null");
+  assert.equal(describeValue(""), "(cadena vacía)");
+  assert.equal(describeValue({ format: "wav", codec: "" }), '{"format":"wav","codec":""}');
 });
 
 test("el rango In/Out manda sobre el cabezal, y una marca imposible se descarta", () => {
