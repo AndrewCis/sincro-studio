@@ -188,6 +188,41 @@ function precisionSummary(result, requested, provider) {
     : ` Precisión ${salida}.`;
 }
 
+/**
+ * Qué pasó con la colocación, dicho sin adornos.
+ *
+ * **Un «listo» que el usuario descubre falso al mirar la timeline es peor que un error.** El caso
+ * medido: el panel anunció «subtítulos colocados en la pista de subtítulos» y estaban a tres horas
+ * de distancia. Por eso hay cuatro desenlaces distintos y sólo el primero puede decir que están
+ * puestos:
+ *
+ * 1. Colocados en el fotograma pedido —comprobado leyendo `GetStart()`, no creyendo a la API—.
+ * 2. Se colocaron mal y se han quitado: se dice dónde cayeron, dónde debían caer y por qué no se
+ *    pudo corregir.
+ * 3. No se pudo colocar: queda el arrastre manual desde el Media Pool.
+ * 4. Las marcas In/Out del usuario no volvieron a su sitio: eso se dice **siempre**, gane o pierda
+ *    la colocación, porque es trabajo suyo.
+ */
+function placementSummary(result) {
+  const pista = result.trackIndex
+    ? ` en la pista de subtítulos ${result.trackIndex}${result.trackCreated ? ", recién creada porque las que había ya tenían cues" : ""}`
+    : "";
+  const marcas = result.marksNote ? ` ${result.marksNote}` : "";
+
+  if (result.placed) {
+    return `${result.cueCount} subtítulos colocados${pista}, en el fotograma ${result.targetFrame}.${marcas}`;
+  }
+  if (result.placementIssue) {
+    return `${result.placementIssue} El SRT alineado está listo${result.imported ? " y en el Media Pool" : ""}.${marcas}`;
+  }
+  if (result.imported) {
+    return `${result.cueCount} subtítulos listos en el Media Pool. `
+      + `Arrástralos a la pista de subtítulos${result.subtitleTrackReady ? " que ya está creada" : ""}: `
+      + `la API de Resolve no permite colocarlos desde un plugin.${marcas}`;
+  }
+  return `${result.cueCount} subtítulos alineados y listos.${marcas}`;
+}
+
 function updateProgress(progress) {
   const fraction = Math.max(0, Math.min(1, Number(progress.fraction || 0)));
   $("#progress-card").hidden = false;
@@ -233,17 +268,11 @@ async function transcribe() {
     // La precisión va en el mensaje final y no sólo en el progreso: el progreso se borra y el
     // mensaje se queda, que es lo que alguien mira antes de entregar el SRT.
     const precisionSalida = precisionSummary(result, precision, provider);
-    // Tres desenlaces distintos, y sólo el primero puede decir que están puestos. `placed` no es lo
-    // que devolvió Resolve: es que la pista de subtítulos tenga un elemento más que antes. Anunciar
-    // una colocación que no ocurrió haría que el usuario cerrara el panel sin arrastrar nada y
-    // entregara una timeline sin subtítulos.
-    setMessage((result.placed
-      ? `${result.cueCount} subtítulos colocados en la pista de subtítulos.`
-      : result.imported
-        ? `${result.cueCount} subtítulos listos en el Media Pool. `
-          + `Arrástralos a la pista de subtítulos${result.subtitleTrackReady ? " que ya está creada" : ""}: `
-          + "la API de Resolve no permite colocarlos desde un plugin."
-        : `${result.cueCount} subtítulos alineados y listos.`) + aviso + precisionSalida, "success");
+    // `placed` no es lo que devolvió Resolve: es que los cues estén en la pista **y** en el fotograma
+    // que se pidió, leído con `GetStart()`. Un aviso de colocación se marca como aviso y no como
+    // éxito: el usuario tiene que mirar la timeline antes de entregar nada.
+    const problema = Boolean(result.placementIssue) || result.marksRestored === false;
+    setMessage(placementSummary(result) + aviso + precisionSalida, problema ? "error" : "success");
     $("#open-output").hidden = false;
   } catch (error) {
     setMessage(readableError(error), "error");

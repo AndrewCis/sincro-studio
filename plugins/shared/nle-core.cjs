@@ -76,10 +76,57 @@ function timecodeToFrames(timecode, frameRate) {
   return totalFrames;
 }
 
+/* ------------------------------------------------------------------------------------------------
+ * La tasa exacta. Es un error pequeño, y se dice de qué tamaño es exactamente.
+ *
+ * `GetSetting("timelineFrameRate")` devuelve la cadena «23.976», pero Resolve trabaja a 24000/1001 =
+ * 23,976023976… Dividir por la cadena redondeada arrastra un error proporcional a la posición:
+ *
+ *     285857 fotogramas ÷ 23.976      → 11 922 631 ms
+ *     285857 fotogramas ÷ 24000/1001  → 11 922 619 ms
+ *
+ * **12 ms —0,29 fotogramas— en un punto de entrada a 3 h 18 min.** Ni de lejos explica el subtítulo
+ * que aparecía a 6 h 38 min; esa causa era otra (ver `importSrt`). Queda escrito con su tamaño real
+ * porque el informe que motivó el arreglo decía «casi 6 fotogramas», y sale de dividir mal: 11 922
+ * 865 ms no es 285857/23,976. Se corrige igualmente —cuesta cero y crece con la duración— pero un
+ * arreglo no puede venderse por más de lo que es.
+ *
+ * Sólo se corrigen las tasas NTSC, y sólo cuando la diferencia es menor que 0,01: 24 dista 0,024 de
+ * 23,976, así que una timeline a 24 exactos no se toca. `timecodeToFrames` sigue usando la tasa
+ * NOMINAL redondeada a propósito —el timecode cuenta fotogramas enteros, no tiempo— y por eso no
+ * comparte esta función.
+ * ---------------------------------------------------------------------------------------------- */
+
+/** Nominales cuyas variantes NTSC existen: 23,976 · 29,97 · 47,952 · 59,94 · 119,88. */
+const NTSC_NOMINAL_RATES = [24, 30, 48, 60, 120];
+
+function exactFrameRate(rate) {
+  const valor = Number(rate);
+  if (!Number.isFinite(valor) || valor <= 0) return Number.NaN;
+  for (const nominal of NTSC_NOMINAL_RATES) {
+    const exacta = nominal * 1000 / 1001;
+    if (Math.abs(valor - exacta) < 0.01) return exacta;
+  }
+  return valor;
+}
+
+function framesToMs(frames, frameRate) {
+  const fps = exactFrameRate(frameRate);
+  const total = Number(frames);
+  if (!Number.isFinite(fps) || fps <= 0 || !Number.isFinite(total)) throw new Error("Frame rate o fotograma no válido.");
+  return Math.round(total * 1_000 / fps);
+}
+
+function msToFrames(milliseconds, frameRate) {
+  const fps = exactFrameRate(frameRate);
+  const total = Number(milliseconds);
+  if (!Number.isFinite(fps) || fps <= 0 || !Number.isFinite(total)) throw new Error("Frame rate o milisegundos no válidos.");
+  return Math.round(total * fps / 1_000);
+}
+
 function timecodeOffsetMs(startTimecode, currentTimecode, frameRate) {
-  const fps = Number(frameRate);
-  const frameOffset = timecodeToFrames(currentTimecode, fps) - timecodeToFrames(startTimecode, fps);
-  return Math.max(0, Math.round(frameOffset / fps * 1000));
+  const frameOffset = timecodeToFrames(currentTimecode, frameRate) - timecodeToFrames(startTimecode, frameRate);
+  return Math.max(0, framesToMs(frameOffset, frameRate));
 }
 
 /**
@@ -160,6 +207,271 @@ function markRange(marks) {
     return { in: entrada, out: salida };
   }
   return null;
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Las marcas In/Out son trabajo del usuario. Todo lo de aquí existe para devolverlas EXACTAMENTE
+ * como estaban, y para saber cuándo no se pudo.
+ *
+ * **Medido el 16 de agosto de 2026 en el registro del plugin, no deducido:** `ClearMarkInOut("all")`
+ * no devolvió `false`; **lanzó**:
+ *
+ *     Error: ClearMarkInOut: Error response (errorStr:Clearing marks failed) (errorCode:3)
+ *
+ * El `limpiado:false` del registro salía del `.catch()`, no de Resolve. Es decir: quitar las marcas
+ * puede fallar de verdad, y un plugin que las quita para trabajar tiene que contar con no poder
+ * devolver el estado «sin marcas». Por eso `markState` conserva los dos tipos por separado en vez de
+ * colapsarlos como hace `markRange`: restaurar bien exige saber si había marca de vídeo, de audio o
+ * de las dos.
+ * ---------------------------------------------------------------------------------------------- */
+
+/** El diccionario de `GetMarkInOut()` normalizado, sin juzgar si el rango es utilizable. */
+function markState(marks) {
+  const leer = (valor) => {
+    if (!valor || typeof valor !== "object") return null;
+    const entrada = Number(valor.in);
+    const salida = Number(valor.out);
+    if (!Number.isInteger(entrada) || !Number.isInteger(salida)) return null;
+    return { in: entrada, out: salida };
+  };
+  const fuente = marks && typeof marks === "object" ? marks : {};
+  const video = leer(fuente.video);
+  const audio = leer(fuente.audio);
+  return { video, audio, vacio: !video && !audio };
+}
+
+function sameRange(izquierda, derecha) {
+  if (!izquierda || !derecha) return izquierda === derecha || (!izquierda && !derecha);
+  return izquierda.in === derecha.in && izquierda.out === derecha.out;
+}
+
+/** ¿Están las marcas como estaban? Se usa para comprobar la restauración leyendo, no creyendo. */
+function marksEqual(izquierda, derecha) {
+  const a = markState(izquierda);
+  const b = markState(derecha);
+  return sameRange(a.video, b.video) && sameRange(a.audio, b.audio);
+}
+
+/** Las marcas, para el registro. Un `{}` y un fallo de lectura no pueden parecer lo mismo. */
+function describeMarks(marks) {
+  if (marks === null || marks === undefined) return describeValue(marks);
+  const estado = markState(marks);
+  if (estado.vacio) return "sin marcas";
+  return [
+    estado.video ? `vídeo ${estado.video.in}-${estado.video.out}` : null,
+    estado.audio ? `audio ${estado.audio.in}-${estado.audio.out}` : null
+  ].filter(Boolean).join(" · ");
+}
+
+/**
+ * Cómo devolver las marcas exactamente como estaban, en orden.
+ *
+ * Cuando sólo había una de las dos, hay que limpiar primero: dejar puesta la que el plugin añadió
+ * sería cambiarle el estado al usuario tanto como perderle la suya.
+ */
+function planMarkRestore(previo) {
+  const estado = markState(previo);
+  if (estado.vacio) return [{ accion: "clear" }];
+  if (estado.video && estado.audio && sameRange(estado.video, estado.audio)) {
+    return [{ accion: "set", tipo: "all", in: estado.video.in, out: estado.video.out }];
+  }
+  const pasos = [{ accion: "clear" }];
+  if (estado.video) pasos.push({ accion: "set", tipo: "video", in: estado.video.in, out: estado.video.out });
+  if (estado.audio) pasos.push({ accion: "set", tipo: "audio", in: estado.audio.in, out: estado.audio.out });
+  return pasos;
+}
+
+/**
+ * Las formas de pedir que se quiten las marcas, en el orden en que vale la pena intentarlas.
+ *
+ * El README documenta `ClearMarkInOut(type="all")` **con valor por defecto**, así que omitir el
+ * argumento es tan literal como pasarlo, y no se sabe si el enlace de JavaScript aplica el valor por
+ * defecto de C++. Se prueban las dos, y luego por tipo, porque un tipo que no existe podría ser la
+ * causa del error. Quien llame tiene que **releer `GetMarkInOut()` después de cada intento**: el
+ * valor de retorno ya demostró no ser fiable en este mismo plugin.
+ */
+function markClearAttempts() {
+  return [
+    { etiqueta: "ClearMarkInOut()", argumentos: [] },
+    { etiqueta: 'ClearMarkInOut("all")', argumentos: ["all"] },
+    { etiqueta: 'ClearMarkInOut("video")', argumentos: ["video"] },
+    { etiqueta: 'ClearMarkInOut("audio")', argumentos: ["audio"] }
+  ];
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Colocar el SRT: elegir pista, medir dónde cayó y decidir el siguiente movimiento.
+ * ---------------------------------------------------------------------------------------------- */
+
+/**
+ * En qué pista de subtítulos se puede colocar sin arriesgar el trabajo del usuario.
+ *
+ * **Sólo una pista vacía.** No es prudencia genérica: la timeline del usuario tiene 481 cues en su
+ * pista de subtítulos, y nadie ha comprobado qué hace `AppendToTimeline` cuando el sitio ya está
+ * ocupado —puede reemplazar—. Además, en una pista vacía **todo lo que haya después de colocar es
+ * nuestro**, así que un intento fallido se puede deshacer entero sin adivinar cuál era de quién. Con
+ * 481 elementos ajenos delante, identificar los propios cuesta mil llamadas y una conjetura sobre el
+ * orden de `GetItemListInTrack`; con la pista vacía, cero.
+ *
+ * `itemCount` negativo significa «no se pudo leer», y eso NO es una pista vacía.
+ *
+ * **Lo que cuesta:** una pista nueva por transcripción, porque la anterior deja de estar vacía. Es
+ * visible y el panel lo dice, que es mejor que lo invisible: reutilizar una pista con cues exigiría
+ * comprobar que el tramo nuevo no pisa a los que ya están, y eso son cientos de llamadas y una
+ * conjetura sobre el orden de `GetItemListInTrack`. Si algún día molesta, la vía es recordar dentro
+ * de la sesión qué pistas creó el plugin y en qué tramos, no adivinar sobre las del usuario.
+ */
+function chooseSubtitleTrack(pistas) {
+  const lista = Array.isArray(pistas) ? pistas : [];
+  const vacia = lista.find((pista) => Number(pista.itemCount) === 0);
+  if (vacia) return { index: Number(vacia.index), crear: false, motivo: `la pista de subtítulos ${vacia.index} está vacía` };
+  return {
+    index: null,
+    crear: true,
+    motivo: lista.length === 0
+      ? "no hay ninguna pista de subtítulos"
+      : `las ${lista.length} pistas de subtítulos que hay ya tienen cues, y colocar encima podría reemplazarlos`
+  };
+}
+
+/**
+ * Cómo interpretar el fotograma objetivo cuando la timeline no empieza en cero.
+ *
+ * `GetMarkInOut()` devuelve fotogramas y `GetStart()` de un TimelineItem también, pero **nadie ha
+ * comprobado que sea la misma numeración**: una timeline que empieza en 01:00:00:00 numera desde
+ * 90.000 a 25 fps, y las marcas podrían venir relativas al inicio o absolutas. En el equipo del
+ * usuario `GetStartFrame()` devolvió 0, así que las dos coinciden y el caso no se distingue; aquí se
+ * elige la que caiga dentro de la timeline y se avisa cuando las dos caben.
+ *
+ * No es un problema fatal aunque se acierte mal: la colocación se mide después y la corrección lo
+ * arregla. Lo que no se puede hacer es callarlo.
+ */
+function interpretTargetFrame({ startFrame, endFrame, offsetFrames }) {
+  const inicio = Number(startFrame) || 0;
+  const fin = Number(endFrame);
+  const desplazamiento = Number(offsetFrames) || 0;
+  const relativa = inicio + desplazamiento;
+  const absoluta = desplazamiento;
+  if (inicio === 0) return { objetivo: relativa, interpretacion: "coinciden", alternativa: null, ambiguo: false };
+  const dentro = (fotograma) => fotograma >= inicio && (!Number.isFinite(fin) || fin <= 0 || fotograma <= fin);
+  if (dentro(relativa) && !dentro(absoluta)) return { objetivo: relativa, interpretacion: "relativa", alternativa: absoluta, ambiguo: false };
+  if (dentro(absoluta) && !dentro(relativa)) return { objetivo: absoluta, interpretacion: "absoluta", alternativa: relativa, ambiguo: false };
+  return { objetivo: relativa, interpretacion: "relativa", alternativa: absoluta, ambiguo: true };
+}
+
+/** Margen aceptable entre lo pedido y lo colocado. Dos fotogramas son 83 ms a 24 fps. */
+const PLACEMENT_TOLERANCE_FRAMES = 2;
+
+/**
+ * Qué hacer con lo que se acaba de medir: darlo por bueno, reintentar de otra forma, o rendirse
+ * diciendo por qué.
+ *
+ * **Por qué esto es una corrección y no una apuesta.** Nadie sabe qué decide el punto de inserción de
+ * `AppendToTimeline` —el README documenta que `recordFrame` existe y nada más, y no hay un solo
+ * ejemplo oficial que coloque en una posición concreta—. Hay tres hipótesis vivas y las tres encajan
+ * con los números medidos: el punto In, el punto Out, y el final del contenido de la pista. En vez de
+ * elegir una, se coloca, **se mide dónde cayó de verdad** y se corrige con la diferencia:
+ *
+ * - Cayó DESPUÉS de lo pedido → sólo se puede corregir tirando de las marcas hacia atrás. Si el punto
+ *   de inserción depende de ellas, el siguiente intento cae exacto; si no depende, el siguiente
+ *   intento cae en el mismo sitio y **eso mismo lo demuestra** y se deja de insistir.
+ * - Cayó ANTES → se empuja el propio SRT ese tanto. Funciona valga lo que valga el punto de
+ *   inserción, porque los tiempos del archivo son lo único que Resolve no puede ignorar.
+ * - Cayó antes de lo pedido y ya no queda margen, o el punto de inserción no se mueve → se dice.
+ *
+ * Todo en fotogramas de la numeración de `GetStart()`.
+ */
+function planPlacementCorrection(estado) {
+  const {
+    intento = 1,
+    maximoIntentos = 3,
+    frameRate,
+    objetivo,
+    aterrizaje,
+    offsetSrtMs = 0,
+    puntoInsercion,
+    puntoInsercionPrevio = null,
+    marcas = null,
+    inicioTimeline = 0,
+    tolerancia = PLACEMENT_TOLERANCE_FRAMES
+  } = estado || {};
+
+  const delta = Math.round(Number(aterrizaje) - Number(objetivo));
+  if (!Number.isFinite(delta)) {
+    return { estado: "rendirse", delta: null, motivo: "no se pudo leer dónde quedó el subtítulo" };
+  }
+  if (Math.abs(delta) <= tolerancia) return { estado: "colocado", delta };
+
+  if (intento >= maximoIntentos) {
+    return { estado: "rendirse", delta, motivo: `se agotaron los ${maximoIntentos} intentos de colocación` };
+  }
+  if (puntoInsercionPrevio !== null && Number(puntoInsercion) === Number(puntoInsercionPrevio)) {
+    return {
+      estado: "rendirse",
+      delta,
+      motivo: "Resolve insertó en el mismo fotograma con marcas distintas, así que el punto de inserción "
+        + "no depende de las marcas In/Out y desde el plugin no hay nada más que mover"
+    };
+  }
+
+  if (delta < 0) {
+    // Cayó antes: se empuja el archivo. `offsetSrtMs` es lo que ya llevaba aplicado, así que se suma.
+    return {
+      estado: "reintentar",
+      via: "srt",
+      delta,
+      offsetMs: Math.max(0, Math.round(Number(offsetSrtMs) + framesToMs(-delta, frameRate))),
+      motivo: `cayó ${-delta} fotogramas antes de lo pedido; se desplaza el propio SRT`
+    };
+  }
+
+  if (!marcas) {
+    return {
+      estado: "rendirse",
+      delta,
+      motivo: `cayó ${delta} fotogramas después de lo pedido y no había marcas In/Out que mover hacia atrás`
+    };
+  }
+  const nuevoIn = Number(marcas.in) - delta;
+  if (!Number.isFinite(nuevoIn) || nuevoIn < Number(inicioTimeline)) {
+    return {
+      estado: "rendirse",
+      delta,
+      motivo: `cayó ${delta} fotogramas después de lo pedido y corregirlo exigiría marcar antes del inicio de la timeline`
+    };
+  }
+  return {
+    estado: "reintentar",
+    via: "marcas",
+    delta,
+    marcas: { in: nuevoIn, out: Number(marcas.out) - delta },
+    motivo: `cayó ${delta} fotogramas después de lo pedido; se tiran las marcas ese tanto hacia atrás`
+  };
+}
+
+/**
+ * Un desfase en fotogramas dicho en tiempo, para que quepa en una frase del panel.
+ *
+ * El usuario no piensa en fotogramas: «4 min 00 s más tarde» le dice de un vistazo lo que «287.316
+ * fotogramas» no le dice nunca.
+ */
+function describeFrameGap(frames, frameRate) {
+  const total = Math.abs(Math.round(Number(frames)));
+  if (!Number.isFinite(total)) return "una diferencia que no se pudo calcular";
+  let segundos;
+  try {
+    segundos = Math.abs(framesToMs(total, frameRate)) / 1_000;
+  } catch {
+    return `${total} fotogramas`;
+  }
+  const horas = Math.floor(segundos / 3_600);
+  const minutos = Math.floor(segundos % 3_600 / 60);
+  const resto = segundos % 60;
+  const partes = [];
+  if (horas > 0) partes.push(`${horas} h`);
+  if (minutos > 0) partes.push(`${minutos} min`);
+  partes.push(`${resto.toFixed(resto < 10 && horas === 0 && minutos === 0 ? 2 : 0)} s`);
+  return `${total} fotogramas (${partes.join(" ")})`;
 }
 
 /* ------------------------------------------------------------------------------------------------
@@ -500,16 +812,28 @@ function formatLadderReport(rows, separator = "\n") {
 const api = {
   audioPresetCandidates,
   chooseRenderedAudio,
+  chooseSubtitleTrack,
   classifyTrackName,
   climbRenderLadder,
   collectionEntries,
   describeCollection,
+  describeFrameGap,
+  describeMarks,
   describeValue,
   dictionaryCandidates,
+  exactFrameRate,
   formatLadderReport,
+  framesToMs,
+  interpretTargetFrame,
   losslessContainerCandidates,
+  markClearAttempts,
   markRange,
+  markState,
+  marksEqual,
+  msToFrames,
   normalizeRenderId,
+  planMarkRestore,
+  planPlacementCorrection,
   presetNames,
   recommendTrackSelection,
   renderOutputVerdict,
@@ -517,7 +841,8 @@ const api = {
   trackRoleLabel,
   selectDictionaryValue,
   timecodeToFrames,
-  timecodeOffsetMs
+  timecodeOffsetMs,
+  PLACEMENT_TOLERANCE_FRAMES
 };
 
 if (typeof module !== "undefined" && module.exports) module.exports = api;

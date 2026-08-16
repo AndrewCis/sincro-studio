@@ -33,15 +33,20 @@ const {
   describeValue,
   dictionaryCandidates,
   formatLadderReport,
+  framesToMs,
+  interpretTargetFrame,
   losslessContainerCandidates,
   markRange,
   presetNames,
   recommendTrackSelection,
   renderOutputVerdict,
   sanitizeTimelineName,
-  timecodeOffsetMs,
   timecodeToFrames
 } = require("./shared/nle-core.cjs");
+const { createSubtitlePlacer } = require("./shared/nle-placement.cjs");
+
+// El motor de colocación se ata al registro del plugin una sola vez, al cargar.
+const colocador = createSubtitlePlacer(log);
 
 const PLUGIN_ID = "com.sincrostudio.resolve";
 const DISCOVERY_PATH = path.join(app.getPath("appData"), "Sincro Studio", "nle-bridge.json");
@@ -122,21 +127,50 @@ async function getTimelinePlacement(timeline) {
   // diálogo manda la de audio, y si sólo hay de vídeo se usa ésa antes que rendirse.
   const range = markRange(marks);
 
+  // Los dos extremos de la numeración de fotogramas de la timeline. Hacen falta para saber en qué
+  // fotograma de `GetStart()` tiene que caer el subtítulo: una timeline que empieza en 01:00:00:00
+  // no numera desde cero. Se leen con red porque su ausencia no puede tumbar una transcripción.
+  const startFrameCrudo = await Promise.resolve(timeline.GetStartFrame?.()).catch(() => undefined);
+  const endFrameCrudo = await Promise.resolve(timeline.GetEndFrame?.()).catch(() => undefined);
+  const startFrame = Number.isFinite(Number(startFrameCrudo)) ? Number(startFrameCrudo) : 0;
+  const endFrame = Number.isFinite(Number(endFrameCrudo)) ? Number(endFrameCrudo) : 0;
+
   try {
     const headOffsetFrames = timecodeToFrames(currentTimecode, frameRate) - timecodeToFrames(startTimecode, frameRate);
     const offsetFrames = range ? range.in : headOffsetFrames;
-    const framesToMs = (frames) => Math.round(frames * 1_000 / frameRate);
+    const objetivo = interpretTargetFrame({ startFrame, endFrame, offsetFrames });
     return {
       startTimecode,
       currentTimecode,
       frameRate,
+      startFrame,
+      endFrame,
+      /**
+       * Qué devolvieron de verdad `GetStartFrame()`/`GetEndFrame()`, sin normalizar.
+       *
+       * Medido: el registro anterior anotó `primerFotograma: 0` y eso podía significar dos cosas
+       * distintas —que la timeline empieza en cero o que la llamada devolvió `undefined` y
+       * `Number(undefined) || 0` lo convirtió en cero—. Un dato que no distingue esas dos cosas no
+       * sirve para decidir nada.
+       */
+      startFrameCrudo: describeValue(startFrameCrudo),
+      endFrameCrudo: describeValue(endFrameCrudo),
       /** De dónde salió el tramo. La interfaz lo dice para que nadie transcriba media hora sin querer. */
       rangeSource: range ? "in-out" : "playhead",
       markIn: range ? range.in : null,
       markOut: range ? range.out : null,
+      offsetFrames,
+      /** El fotograma de `GetStart()` donde tiene que empezar el tramo colocado. */
+      targetFrame: objetivo.objetivo,
+      targetFrameInterpretacion: objetivo.interpretacion,
+      targetFrameAlternativa: objetivo.alternativa,
+      targetFrameAmbiguo: objetivo.ambiguo,
       /** Duración del tramo, o null cuando va del cabezal al final y todavía no se sabe. */
-      rangeDurationMs: range ? framesToMs(range.out - range.in + 1) : null,
-      placementOffsetMs: framesToMs(offsetFrames)
+      rangeDurationMs: range ? framesToMs(range.out - range.in + 1, frameRate) : null,
+      rangeDurationFrames: range ? range.out - range.in + 1 : null,
+      // Con la tasa EXACTA: a 23,976 declarados y 24000/1001 reales, un In a 3 h 18 min se iba casi
+      // seis fotogramas tarde. Ver `exactFrameRate` en nle-core.
+      placementOffsetMs: framesToMs(offsetFrames, frameRate)
     };
   } catch {
     throw new Error("Resolve no pudo convertir la posición actual del cabezal.");
@@ -888,7 +922,11 @@ async function renderSelectedAudio(selectedTrackIndexes) {
       rangeSource: placement.rangeSource,
       renderedFormat: salida.formatId,
       renderWarning: salida.aviso,
-      placementOffsetMs: placement.placementOffsetMs
+      placementOffsetMs: placement.placementOffsetMs,
+      // La colocación necesita el mismo tramo con el que se renderizó, no el que haya cuando termine:
+      // entre el render y la colocación pasan minutos y el usuario puede haber movido el cabezal o
+      // las marcas. Lo que se transcribió es esto y aquí va entero.
+      placement
     };
   } finally {
     if (timeoutActivado) {
@@ -919,151 +957,17 @@ async function renderSelectedAudio(selectedTrackIndexes) {
 }
 
 /**
- * Deja el SRT lo más cerca posible de la pista de subtítulos.
+ * Coloca el SRT en la pista de subtítulos.
  *
- * **Lo que la API no permite, y conviene que quede escrito para que nadie lo busque otra vez:** no
- * hay forma de crear los cues de una pista de subtítulos desde un script. Se revisaron las tres
- * vías del SDK de Resolve 20.2 —`ImportIntoTimeline` sólo acepta AAF, `ImportMedia` deja el archivo
- * en el Media Pool, y `AppendToTimeline` admite `mediaType` de vídeo o audio pero no de subtítulo—.
- * `CreateSubtitlesFromAudio` existe, pero transcribe con el motor de Resolve: no importa el nuestro.
- *
- * Automatizar el arrastre con el ratón está prohibido por el invariante 12, y con razón: se rompe en
- * cuanto cambia el tema, la resolución o el idioma de la interfaz.
- *
- * Así que se hace lo único honesto: importar al Media Pool y **crear la pista de subtítulos si no
- * hay ninguna**, para que el único paso manual que queda sea un arrastre a una pista que ya existe y
- * está a la vista, en vez de dos pasos y una búsqueda.
+ * El motor vive en `plugins/shared/nle-placement.cjs` y no aquí por la misma razón que la escalera
+ * de render: este archivo requiere `electron` y la suite no puede cargarlo. Lo que queda en el
+ * plugin es lo único que no se puede probar sin Resolve —conseguir el proyecto, la timeline y el
+ * Media Pool—; el motor entero se ejercita contra un doble en `tests/resolve-placement.test.ts`.
  */
-/** Cuántos elementos hay en la pista de subtítulos. Es la única prueba de que algo se colocó. */
-async function subtitleItemCount(timeline, trackIndex) {
-  const items = await timeline.GetItemListInTrack("subtitle", trackIndex).catch(() => null);
-  return Array.isArray(items) ? items.length : 0;
-}
-
-/**
- * Intenta colocar el SRT en la pista de subtítulos, y si no puede lo deja en el Media Pool.
- *
- * **Por qué se intenta pese a que la documentación no lo contemple.** `AppendToTimeline` acepta un
- * `clipInfo` cuyo `mediaType` es **opcional** —1 vídeo, 2 audio, y nada para «lo que sea el clip»—,
- * así que un elemento de subtítulo podría enrutarse solo. No está documentado ni hay ejemplo, y por
- * eso no se anuncia como función: se prueba, **se comprueba contando los elementos de la pista antes
- * y después**, y se dice lo que de verdad pasó. Un `AppendToTimeline` que devuelve algo no prueba
- * nada; que la pista tenga un elemento más, sí.
- *
- * Lo que sigue sin existir es una API para **crear cues**: `ImportIntoTimeline` sólo acepta AAF y
- * `CreateSubtitlesFromAudio` transcribe con el motor de Resolve en vez de importar el nuestro. Si
- * los intentos fallan, el arrastre manual sigue siendo la única vía y el panel lo dice.
- */
-async function importSrt(srtPath) {
-  const { project, timeline } = await getProjectAndTimeline();
+async function importSrt(peticion) {
+  const { resolve, project, timeline } = await getProjectAndTimeline();
   const mediaPool = await project.GetMediaPool();
-  const imported = mediaPool && await mediaPool.ImportMedia([srtPath]);
-  const item = Array.isArray(imported) ? imported[0] : null;
-
-  let subtitleTrackReady = false;
-  let trackIndex = 0;
-  try {
-    const existing = Number(await timeline.GetTrackCount("subtitle")) || 0;
-    subtitleTrackReady = existing > 0 || Boolean(await timeline.AddTrack("subtitle"));
-    trackIndex = Math.max(1, Number(await timeline.GetTrackCount("subtitle")) || 0);
-    log.info(`pista de subtítulos: ${existing > 0 ? "ya existía" : subtitleTrackReady ? "creada" : "no se pudo crear"}`, { trackIndex });
-  } catch (error) {
-    log.error("no se pudo preparar la pista de subtítulos", error);
-  }
-
-  let placed = false;
-  if (item && subtitleTrackReady) {
-    const antes = await subtitleItemCount(timeline, trackIndex);
-
-    /**
-     * Dónde va el subtítulo en la timeline, que es lo que faltaba.
-     *
-     * Sin `recordFrame`, `AppendToTimeline` **añade**: deja el clip al final de lo que haya o donde
-     * esté el cabezal, no donde le corresponde. Colocado sí, pero en el sitio equivocado.
-     *
-     * El valor correcto es el **primer fotograma de la timeline**, y no la marca de entrada, porque
-     * el SRT que llega aquí ya viene con tiempos absolutos: `nle-bridge` lo desplaza por
-     * `placementOffsetMs` antes de devolverlo. Sumarle además la marca lo movería dos veces. Y se usa
-     * `GetStartFrame()` y no cero porque una timeline numera desde su timecode de inicio —90.000 a
-     * 25 fps si empieza en 01:00:00:00—, así que cero caería una hora antes del principio.
-     */
-    const primerFotograma = Number(await timeline.GetStartFrame().catch(() => 0)) || 0;
-
-    /**
-     * **Las marcas In/Out se quitan antes de colocar, y se devuelven después.**
-     *
-     * Una sola causa explicaba los dos síntomas que se vieron: el subtítulo caía al doble de su
-     * posición —3:18 marcados, colocado hacia 6:38— y las marcas desaparecían de la timeline.
-     * `AppendToTimeline` inserta **en el punto In cuando hay marcas**, ignorando `recordFrame`, y de
-     * paso las consume. Como el SRT ya viene con tiempos absolutos, insertarlo en el In le suma el
-     * offset por segunda vez: 198 s de marca + 198 s ya dentro del archivo dan los ~396 observados.
-     *
-     * Se restauran en el `finally` porque son trabajo del usuario: marcó ese tramo a mano y perderlo
-     * por una operación nuestra es peor que no colocar el subtítulo.
-     */
-    const marcasPrevias = await timeline.GetMarkInOut().catch(() => null);
-    const rangoPrevio = markRange(marcasPrevias);
-    if (rangoPrevio) {
-      const limpiado = await timeline.ClearMarkInOut("all").catch((error) => {
-        log.error("no se pudieron quitar las marcas antes de colocar", error);
-        return false;
-      });
-      log.info("marcas apartadas para colocar", { rango: `${rangoPrevio.in}-${rangoPrevio.out}`, limpiado: Boolean(limpiado) });
-    }
-    log.info("colocación del subtítulo", { primerFotograma, trackIndex, teniaMarcas: Boolean(rangoPrevio) });
-
-    // Tres formas de la misma llamada, de la más específica a la más simple. La documentación las
-    // describe todas para clips normales; cuál de ellas acepta un subtítulo —si alguna— es lo que se
-    // está averiguando.
-    const intentos = [
-      ["clipInfo con pista y posición", () => mediaPool.AppendToTimeline([{ mediaPoolItem: item, trackIndex, recordFrame: primerFotograma }])],
-      ["clipInfo con posición", () => mediaPool.AppendToTimeline([{ mediaPoolItem: item, recordFrame: primerFotograma }])],
-      ["clipInfo con pista", () => mediaPool.AppendToTimeline([{ mediaPoolItem: item, trackIndex }])],
-      ["lista simple", () => mediaPool.AppendToTimeline([item])]
-    ];
-    try {
-    for (const [nombre, ejecutar] of intentos) {
-      let devuelto = null;
-      try {
-        devuelto = await ejecutar();
-      } catch (error) {
-        log.error(`AppendToTimeline (${nombre}) lanzó`, error);
-        continue;
-      }
-      const despues = await subtitleItemCount(timeline, trackIndex);
-      // Dónde cayó DE VERDAD, no dónde se le pidió: la primera vez se colocó pero en el sitio
-      // equivocado, y el registro no lo dijo porque nadie preguntaba. Un `recordFrame` que Resolve
-      // ignora se ve exactamente así —colocado y desplazado— y sin esta lectura no se distingue.
-      const colocado = Array.isArray(devuelto) ? devuelto[0] : null;
-      const inicioReal = colocado ? Number(await colocado.GetStart().catch(() => Number.NaN)) : Number.NaN;
-      log.info(`AppendToTimeline (${nombre})`, {
-        devuelto: Array.isArray(devuelto) ? `${devuelto.length} elemento(s)` : describeValue(devuelto),
-        elementosEnPista: `${antes} → ${despues}`,
-        pedido: primerFotograma,
-        quedoEn: Number.isFinite(inicioReal) ? inicioReal : "(no se pudo leer)",
-        desplazamiento: Number.isFinite(inicioReal) ? inicioReal - primerFotograma : "(desconocido)"
-      });
-      if (despues > antes) {
-        placed = true;
-        log.info(`el SRT quedó colocado en la pista de subtítulos ${trackIndex} con «${nombre}»`);
-        break;
-      }
-    }
-    } finally {
-      // El tramo lo marcó el usuario a mano. Perderlo por una operación nuestra es peor que no
-      // colocar el subtítulo, así que se devuelve pase lo que pase: acierte, falle o lance.
-      if (rangoPrevio) {
-        const devueltas = await timeline.SetMarkInOut(rangoPrevio.in, rangoPrevio.out, "all").catch((error) => {
-          log.error("no se pudieron devolver las marcas In/Out", error);
-          return false;
-        });
-        log.info("marcas devueltas", { rango: `${rangoPrevio.in}-${rangoPrevio.out}`, ok: Boolean(devueltas) });
-      }
-    }
-    if (!placed) log.info("ninguna forma de AppendToTimeline colocó el subtítulo; queda el arrastre manual");
-  }
-
-  return { imported: Boolean(imported && imported.length > 0), subtitleTrackReady, placed };
+  return colocador.colocarSrt({ resolve, timeline, mediaPool }, peticion);
 }
 
 async function transcribe(_event, request) {
@@ -1098,14 +1002,25 @@ async function transcribe(_event, request) {
     const snapshot = await bridgeRequest(`/v1/jobs/${started.id}`);
     if (snapshot.state === "error") throw new Error(snapshot.error || "La transcripción falló.");
     if (snapshot.state === "complete") {
-      const { imported, subtitleTrackReady, placed } = await importSrt(snapshot.result.srtPath);
+      const colocacion = await importSrt({
+        // El que se ENTREGA sigue siendo el absoluto: fuera de Resolve es el único que sirve.
+        srtAbsoluto: snapshot.result.srtPath,
+        // El que se COLOCA es el relativo. Un puente anterior a este campo no lo manda, y entonces se
+        // cae al de siempre en vez de romperse; el registro dirá que se colocó el absoluto.
+        srtRelativo: snapshot.result.relativeSrtPath || snapshot.result.srtPath,
+        primerCueMs: Number(snapshot.result.firstCueMs) || 0,
+        placement: rendered.placement,
+        pedirSrtDesplazado: (offsetMs) => bridgeRequest(`/v1/jobs/${started.id}/srt?offsetMs=${Math.round(offsetMs)}`)
+      });
+      const { imported, subtitleTrackReady, placed } = colocacion;
       emitProgress("complete", 1, placed ? "SRT en la pista de subtítulos" : imported ? "SRT en el Media Pool" : "SRT listo para importar");
       return {
         ...snapshot.result,
+        ...colocacion,
+        /** Verdadero sólo si los cues quedaron en la pista **y** en el fotograma pedido. */
+        placed,
         imported,
         subtitleTrackReady,
-        /** Verdadero sólo si la pista de subtítulos tiene un elemento más que antes de intentarlo. */
-        placed,
         rangeSource: rendered.rangeSource,
         // Si hubo que renunciar al WAV, el panel lo dice. Un respaldo silencioso es una mentira
         // pequeña que se descubre tarde, cuando alguien busca el .wav intermedio y no está.

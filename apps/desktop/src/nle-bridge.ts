@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import {
   isTranscriptionPrecision,
@@ -47,7 +48,33 @@ export interface NleBridgeJobSnapshot {
   state: "queued" | "running" | "complete" | "error";
   progress: DesktopJobProgress | null;
   result: {
+    /**
+     * El SRT **absoluto**, con los tiempos ya desplazados a la posición de la timeline.
+     *
+     * Es el que se le entrega al usuario y el que abre el botón del panel: fuera del NLE es el único
+     * que sirve, porque lleva escrito dónde va cada cue dentro del programa montado.
+     */
     srtPath: string;
+    /**
+     * El mismo SRT **relativo**: los tiempos empiezan en cero, al principio del tramo renderizado.
+     *
+     * Existe porque colocar el absoluto dentro de Resolve produce un clip que dura desde el
+     * fotograma cero hasta el último cue —más de tres horas, con tres horas de vacío delante— y
+     * colocado en cualquier sitio que no sea el principio exacto sale catastróficamente desplazado.
+     * El relativo dura lo que dura el tramo. **No sustituye a `srtPath`**: es sólo para colocar.
+     *
+     * Con `placementOffsetMs` en cero los dos son el mismo archivo, y eso es correcto: no hay nada
+     * que desplazar.
+     */
+    relativeSrtPath: string;
+    /**
+     * Dónde empieza el primer cue dentro del SRT relativo.
+     *
+     * Sin este dato no se puede comprobar una colocación: lo que se lee de Resolve es dónde empezó el
+     * primer cue, que es el punto de inserción **más** este hueco. Confundirlos hace fallar la
+     * verificación por un margen que no es un error.
+     */
+    firstCueMs: number;
     outputDirectory: string;
     cueCount: number;
     warningCount: number;
@@ -129,6 +156,43 @@ async function createAlignedSrt(sourcePath: string, offsetMs: number): Promise<s
   const shifted = offsetSrtTimestamps(await readFile(sourcePath, "utf8"), offsetMs);
   await writeFile(alignedPath, shifted, "utf8");
   return alignedPath;
+}
+
+/**
+ * Dónde empieza el primer cue. Cero si el SRT no trae ninguno reconocible.
+ *
+ * No lanza a propósito: es un dato de apoyo para colocar, y perder un trabajo entero porque un SRT
+ * raro no deja leer su primer timestamp sería absurdo cuando lo único que se pierde es precisión en
+ * la comprobación.
+ */
+export function firstCueStartMs(srt: string): number {
+  const match = /^(\d{2,}:[0-5]\d:[0-5]\d,\d{3}) --> /mu.exec(srt);
+  if (!match) return 0;
+  try {
+    return parseSrtTimestamp(match[1]!);
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Un SRT desplazado a petición del plugin, para corregir una colocación que no cayó donde debía.
+ *
+ * Vive en el puente y no en el plugin **porque el desplazamiento ya está aquí y ya está probado**.
+ * Duplicar `offsetSrtTimestamps` dentro de `plugins/resolve/main.js` sería duplicar la única parte
+ * del camino que hoy no falla, y en un archivo que ninguna prueba puede cargar porque requiere
+ * Electron.
+ *
+ * Se escribe en el temporal del sistema y no junto al SRT entregado: es un artefacto de colocación,
+ * no un resultado. La carpeta de salida del usuario no tiene por qué llenarse de variantes.
+ */
+async function createShiftedSrt(sourcePath: string, offsetMs: number, jobId: string): Promise<string> {
+  if (offsetMs === 0) return sourcePath;
+  const directory = join(tmpdir(), "Sincro Studio", "nle");
+  await mkdir(directory, { recursive: true });
+  const shiftedPath = join(directory, `${jobId}.${offsetMs}ms.srt`);
+  await writeFile(shiftedPath, offsetSrtTimestamps(await readFile(sourcePath, "utf8"), offsetMs), "utf8");
+  return shiftedPath;
 }
 
 async function readJsonBody(request: IncomingMessage): Promise<unknown> {
@@ -266,6 +330,25 @@ export class NleBridge {
       json(response, 200, snapshot);
       return;
     }
+    // El SRT del trabajo desplazado N milisegundos, para que el plugin pueda corregir una colocación
+    // que Resolve no dejó caer donde se pidió. Siempre se parte del RELATIVO: encadenar
+    // desplazamientos sobre un archivo ya desplazado sumaría el offset dos veces.
+    const shiftMatch = /^\/v1\/jobs\/([0-9a-f-]+)\/srt$/iu.exec(url.pathname);
+    if (request.method === "GET" && shiftMatch) {
+      const id = shiftMatch[1]!;
+      const snapshot = this.#jobs.get(id);
+      if (!snapshot?.result) {
+        json(response, 404, { error: "Trabajo de plugin no encontrado o todavía sin SRT." });
+        return;
+      }
+      const offsetMs = Math.round(Number(url.searchParams.get("offsetMs") ?? "0"));
+      if (!Number.isFinite(offsetMs) || offsetMs < 0 || offsetMs > 86_400_000) {
+        json(response, 400, { error: "El desplazamiento pedido para el SRT no es válido." });
+        return;
+      }
+      json(response, 200, { srtPath: await createShiftedSrt(snapshot.result.relativeSrtPath, offsetMs, id), offsetMs });
+      return;
+    }
     json(response, 404, { error: "Ruta del puente NLE no encontrada." });
   }
 
@@ -277,9 +360,17 @@ export class NleBridge {
       });
       if (!result.srtPath) throw new Error("Sincro Studio no produjo un SRT para el NLE.");
       const alignedSrtPath = await createAlignedSrt(result.srtPath, request.placementOffsetMs);
-      snapshot.state = "complete";
+      // **Todo lo que espere va ANTES de tocar el estado.** El plugin sondea este objeto en bucle, y
+      // un `await` entre «complete» y la asignación del resultado le deja ver un trabajo terminado
+      // con `result: null`. No es hipotético: la primera versión de este cambio metió la lectura del
+      // primer cue dentro del literal y la prueba cazó justo esa ventana.
+      const firstCueMs = firstCueStartMs(await readFile(result.srtPath, "utf8").catch(() => ""));
       snapshot.result = {
         srtPath: alignedSrtPath,
+        // El relativo es el que sale del motor, antes de alinear. Se conserva porque es el único que
+        // se puede colocar dentro del NLE sin arrastrar horas de vacío por delante.
+        relativeSrtPath: result.srtPath,
+        firstCueMs,
         outputDirectory: result.outputDirectory,
         cueCount: result.cueCount,
         warningCount: result.warningCount,
@@ -288,6 +379,7 @@ export class NleBridge {
         transcriptionPrecision: result.transcriptionPrecision ?? null,
         transcriptionPrecisionsUsed: result.transcriptionPrecisionsUsed ?? []
       };
+      snapshot.state = "complete";
     } catch (error) {
       snapshot.state = "error";
       snapshot.error = errorMessage(error);

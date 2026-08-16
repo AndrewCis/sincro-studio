@@ -26,17 +26,39 @@ interface LadderStep {
 }
 interface LadderCall { ok: boolean; value?: unknown; error?: Error | null; ms: number }
 
+interface MarkRange { in: number; out: number }
+interface PlacementPlan {
+  estado: "colocado" | "reintentar" | "rendirse";
+  via?: "marcas" | "srt";
+  delta: number | null;
+  marcas?: MarkRange;
+  offsetMs?: number;
+  motivo?: string;
+}
+
 const {
   audioPresetCandidates,
   chooseRenderedAudio,
+  chooseSubtitleTrack,
   classifyTrackName,
   climbRenderLadder,
   collectionEntries,
+  describeFrameGap,
+  describeMarks,
   describeValue,
   dictionaryCandidates,
+  exactFrameRate,
   formatLadderReport,
+  framesToMs,
+  interpretTargetFrame,
   losslessContainerCandidates,
+  markClearAttempts,
   markRange,
+  markState,
+  marksEqual,
+  msToFrames,
+  planMarkRestore,
+  planPlacementCorrection,
   presetNames,
   recommendTrackSelection,
   renderOutputVerdict,
@@ -75,6 +97,23 @@ const {
   sanitizeTimelineName(value: string): string;
   timecodeToFrames(timecode: string, frameRate: number): number;
   timecodeOffsetMs(start: string, current: string, frameRate: number): number;
+  chooseSubtitleTrack(pistas: Array<{ index: number; itemCount: number }>): { index: number | null; crear: boolean; motivo: string };
+  describeFrameGap(frames: number, frameRate: number): string;
+  describeMarks(marks: unknown): string;
+  exactFrameRate(rate: unknown): number;
+  framesToMs(frames: number, frameRate: number): number;
+  interpretTargetFrame(entrada: { startFrame: number; endFrame: number; offsetFrames: number }): {
+    objetivo: number;
+    interpretacion: string;
+    alternativa: number | null;
+    ambiguo: boolean;
+  };
+  markClearAttempts(): Array<{ etiqueta: string; argumentos: string[] }>;
+  markState(marks: unknown): { video: MarkRange | null; audio: MarkRange | null; vacio: boolean };
+  marksEqual(izquierda: unknown, derecha: unknown): boolean;
+  msToFrames(milliseconds: number, frameRate: number): number;
+  planMarkRestore(previo: unknown): Array<{ accion: "set" | "clear"; tipo?: string; in?: number; out?: number }>;
+  planPlacementCorrection(estado: Record<string, unknown>): PlacementPlan;
 };
 
 /**
@@ -474,4 +513,196 @@ test("un preset de sólo audio se acepta aunque no deje nombre de formato", asyn
   const formato = { llamada: "SetCurrentRenderFormatAndCodec(\"wav\",\"lpcm\")", origen: "conjetura", exigeWave: true };
   assert.match(String((await correr(formato, { format: "unknown", codec: "" })).veredicto), /^rechazado/u);
   assert.match(String((await correr(formato, { format: "wav", codec: "lpcm" })).veredicto), /^aceptado/u);
+});
+
+/* ------------------------------------------------------------------------------------------------
+ * Colocar el SRT en la pista de subtítulos. Todo lo de aquí abajo es lógica pura y se comprueba sin
+ * Resolve **a propósito**: nadie puede probar contra Resolve salvo el usuario pulsando un botón, y
+ * cada vuelta le cuesta una sesión. Lo que se pueda decidir sin hablar con Resolve, se decide aquí.
+ * ---------------------------------------------------------------------------------------------- */
+
+test("la tasa NTSC exacta, y el tamaño REAL del error que corrige", () => {
+  // `GetSetting("timelineFrameRate")` devuelve la cadena «23.976», pero Resolve trabaja a 24000/1001.
+  // Con el In del usuario en el fotograma 285857 (3 h 18 min):
+  //   285857 / 23.976     -> 11 922 631 ms  (lo que se enviaba)
+  //   285857 / 24000/1001 -> 11 922 619 ms  (lo correcto)
+  // Doce milisegundos, 0,29 fotogramas. El informe que motivó este arreglo decía «casi 6 fotogramas»
+  // partiendo de 11 922 865 ms, que no es 285857/23,976. Se corrige igual —cuesta cero y crece con
+  // la duración—, pero la prueba fija el tamaño verdadero para que nadie vuelva a atribuirle el
+  // subtítulo desplazado tres horas: esa causa era otra.
+  assert.equal(framesToMs(285_857, 23.976), 11_922_619);
+  assert.equal(Math.round(285_857 * 1_000 / 23.976), 11_922_631, "lo que daba la tasa declarada");
+  assert.equal(msToFrames(framesToMs(285_857, 23.976), 23.976), 285_857, "ida y vuelta sin deriva");
+  assert.equal(Math.round((11_922_631 - 11_922_619) * (24_000 / 1_001) / 1_000 * 100) / 100, 0.29, "el error, en fotogramas");
+
+  // Sólo se toca lo que de verdad es NTSC: 24 dista 0,024 de 23,976 y no se toca.
+  assert.equal(exactFrameRate(23.976), 24_000 / 1_001);
+  assert.equal(exactFrameRate(29.97), 30_000 / 1_001);
+  assert.equal(exactFrameRate(59.94), 60_000 / 1_001);
+  assert.equal(exactFrameRate(24), 24);
+  assert.equal(exactFrameRate(25), 25);
+  assert.equal(exactFrameRate(30), 30);
+  assert.ok(Number.isNaN(exactFrameRate("no es una tasa")));
+
+  // Y el timecode sigue contando fotogramas NOMINALES, que es lo correcto: un timecode no mide
+  // tiempo, cuenta fotogramas enteros.
+  assert.equal(timecodeToFrames("00:00:01:00", 23.976), 24);
+});
+
+test("las marcas se leen enteras: quién tiene marca de vídeo y quién de audio", () => {
+  // `markRange` colapsa las dos en una para elegir el tramo; para RESTAURAR hace falta saber cuál
+  // había, porque dejar puesta la que el plugin añadió cambia el estado del usuario igual que
+  // perderle la suya.
+  const soloVideo = markState({ video: { in: 10, out: 99 } });
+  assert.deepEqual(soloVideo.video, { in: 10, out: 99 });
+  assert.equal(soloVideo.audio, null);
+  assert.equal(soloVideo.vacio, false);
+
+  assert.equal(markState({}).vacio, true);
+  assert.equal(markState(null).vacio, true);
+  assert.equal(markState({ audio: { in: 1.5, out: 9 } }).audio, null, "fotograma fraccionario no es una marca");
+
+  assert.equal(describeMarks({ video: { in: 0, out: 134 }, audio: { in: 48, out: 240 } }), "vídeo 0-134 · audio 48-240");
+  assert.equal(describeMarks({}), "sin marcas");
+  // Un fallo de lectura y un «no hay marcas» NO pueden parecer lo mismo en el registro.
+  assert.equal(describeMarks(null), "null");
+  assert.equal(describeMarks(undefined), "undefined");
+
+  assert.equal(marksEqual({ audio: { in: 1, out: 2 } }, { audio: { in: 1, out: 2 } }), true);
+  assert.equal(marksEqual({ audio: { in: 1, out: 2 } }, { video: { in: 1, out: 2 } }), false);
+  assert.equal(marksEqual({}, null), true);
+});
+
+test("restaurar las marcas devuelve exactamente lo que había, incluido «no había nada»", () => {
+  assert.deepEqual(planMarkRestore({}), [{ accion: "clear" }]);
+
+  // Las dos iguales se ponen de una vez: una escritura menos es una oportunidad menos de fallar.
+  assert.deepEqual(planMarkRestore({ video: { in: 48, out: 240 }, audio: { in: 48, out: 240 } }), [
+    { accion: "set", tipo: "all", in: 48, out: 240 }
+  ]);
+
+  // Con una sola de las dos hay que limpiar primero: si no, la que puso el plugin se queda.
+  assert.deepEqual(planMarkRestore({ video: { in: 10, out: 99 } }), [
+    { accion: "clear" },
+    { accion: "set", tipo: "video", in: 10, out: 99 }
+  ]);
+  assert.deepEqual(planMarkRestore({ video: { in: 10, out: 99 }, audio: { in: 20, out: 80 } }), [
+    { accion: "clear" },
+    { accion: "set", tipo: "video", in: 10, out: 99 },
+    { accion: "set", tipo: "audio", in: 20, out: 80 }
+  ]);
+});
+
+test("quitar las marcas se intenta de varias formas porque la documentada LANZÓ", () => {
+  // Medido en el registro del plugin: `ClearMarkInOut("all")` no devolvió false, lanzó
+  // «Error response (errorStr:Clearing marks failed) (errorCode:3)». El README documenta el
+  // argumento con valor por defecto, así que omitirlo es igual de literal que pasarlo y no se sabe
+  // si el enlace de JavaScript aplica el defecto de C++. Se prueban las dos, y luego por tipo.
+  const variantes = markClearAttempts();
+  assert.deepEqual(variantes.map((variante) => variante.argumentos), [[], ["all"], ["video"], ["audio"]]);
+  assert.equal(variantes[0]!.etiqueta, "ClearMarkInOut()");
+});
+
+test("sólo se coloca en una pista de subtítulos vacía, y «no se pudo leer» no es vacía", () => {
+  // Con 481 cues del usuario delante no se puede saber cuáles son los nuestros para retirarlos, y
+  // nadie ha comprobado que AppendToTimeline no reemplace lo que ya está en ese sitio.
+  assert.deepEqual(chooseSubtitleTrack([{ index: 1, itemCount: 481 }, { index: 2, itemCount: 0 }]), {
+    index: 2, crear: false, motivo: "la pista de subtítulos 2 está vacía"
+  });
+  assert.equal(chooseSubtitleTrack([{ index: 1, itemCount: 481 }]).crear, true);
+  assert.equal(chooseSubtitleTrack([]).crear, true);
+  assert.match(chooseSubtitleTrack([]).motivo, /no hay ninguna pista/u);
+  // -1 es «GetItemListInTrack no devolvió una lista». Tratarlo como vacía sería colocar a ciegas.
+  assert.equal(chooseSubtitleTrack([{ index: 1, itemCount: -1 }]).crear, true);
+});
+
+test("el fotograma objetivo dice de qué numeración salió, y avisa cuando no se puede saber", () => {
+  // En el equipo del usuario `GetStartFrame()` devolvió 0, así que las dos numeraciones coinciden y
+  // el caso no se distingue. Con una timeline que empieza en 01:00:00:00 a 25 fps sí.
+  assert.deepEqual(interpretTargetFrame({ startFrame: 0, endFrame: 288_000, offsetFrames: 285_857 }), {
+    objetivo: 285_857, interpretacion: "coinciden", alternativa: null, ambiguo: false
+  });
+
+  // Marca relativa: 90.000 + 250 cae dentro; 250 a secas caería antes del inicio.
+  const relativa = interpretTargetFrame({ startFrame: 90_000, endFrame: 95_000, offsetFrames: 250 });
+  assert.equal(relativa.objetivo, 90_250);
+  assert.equal(relativa.interpretacion, "relativa");
+
+  // Marca ya absoluta: sumarle el inicio la sacaría por el final de la timeline.
+  const absoluta = interpretTargetFrame({ startFrame: 90_000, endFrame: 95_000, offsetFrames: 92_000 });
+  assert.equal(absoluta.objetivo, 92_000);
+  assert.equal(absoluta.interpretacion, "absoluta");
+
+  // Y cuando las dos caben, se elige una pero se dice que es ambigua en vez de fingir certeza.
+  const dudosa = interpretTargetFrame({ startFrame: 90_000, endFrame: 200_000, offsetFrames: 95_000 });
+  assert.equal(dudosa.ambiguo, true);
+  assert.equal(dudosa.objetivo, 185_000);
+  assert.equal(dudosa.alternativa, 95_000);
+});
+
+test("la corrección de la colocación se decide con lo medido, no con la hipótesis de turno", () => {
+  const base = {
+    intento: 1,
+    maximoIntentos: 3,
+    frameRate: 23.976,
+    objetivo: 285_857,
+    offsetSrtMs: 0,
+    marcas: { in: 285_857, out: 287_314 },
+    inicioTimeline: 0
+  };
+
+  // Dentro del margen: se da por bueno. Dos fotogramas son 83 ms.
+  assert.equal(planPlacementCorrection({ ...base, aterrizaje: 285_858, puntoInsercion: 285_858 }).estado, "colocado");
+  assert.equal(planPlacementCorrection({ ...base, aterrizaje: 285_860, puntoInsercion: 285_860 }).estado, "reintentar");
+
+  // Hipótesis «inserta en el punto Out»: cae exactamente la duración del tramo más tarde, y la
+  // corrección es tirar de las marcas ese tanto hacia atrás.
+  const tarde = planPlacementCorrection({ ...base, aterrizaje: 287_314, puntoInsercion: 287_314 });
+  assert.equal(tarde.estado, "reintentar");
+  assert.equal(tarde.via, "marcas");
+  assert.deepEqual(tarde.marcas, { in: 284_400, out: 285_857 });
+
+  // Hipótesis «se añade al final del contenido de la pista»: en una pista vacía cae al principio, y
+  // entonces lo que hay que empujar es el propio SRT. Funciona valga lo que valga el punto de
+  // inserción, porque los tiempos del archivo son lo único que Resolve no puede ignorar.
+  const pronto = planPlacementCorrection({ ...base, aterrizaje: 0, puntoInsercion: 0 });
+  assert.equal(pronto.via, "srt");
+  assert.equal(pronto.offsetMs, framesToMs(285_857, 23.976));
+  // Y el offset se acumula sobre el que ya llevaba el archivo colocado, no lo reemplaza.
+  const segundoEmpujon = planPlacementCorrection({
+    ...base, intento: 2, aterrizaje: 285_800, puntoInsercion: 0, offsetSrtMs: 11_920_244, puntoInsercionPrevio: 12
+  });
+  assert.equal(segundoEmpujon.via, "srt");
+  assert.equal(segundoEmpujon.offsetMs, 11_920_244 + framesToMs(57, 23.976));
+
+  // El punto de inserción que no se mueve al cambiar las marcas ES la respuesta: no depende de
+  // ellas, y desde el plugin no queda nada que mover. Se dice en vez de insistir.
+  const inmovil = planPlacementCorrection({
+    ...base, intento: 2, aterrizaje: 573_173, puntoInsercion: 573_173, puntoInsercionPrevio: 573_173
+  });
+  assert.equal(inmovil.estado, "rendirse");
+  assert.match(String(inmovil.motivo), /no depende de las marcas/u);
+
+  // Cayó después de lo pedido y no había marcas que mover: no hay nada que intentar.
+  const sinMarcas = planPlacementCorrection({ ...base, marcas: null, aterrizaje: 400_000, puntoInsercion: 400_000 });
+  assert.equal(sinMarcas.estado, "rendirse");
+  assert.match(String(sinMarcas.motivo), /no había marcas/u);
+
+  // Corregirlo exigiría marcar antes del inicio de la timeline: tampoco se inventa nada.
+  const imposible = planPlacementCorrection({
+    ...base, objetivo: 100, marcas: { in: 100, out: 200 }, aterrizaje: 5_000, puntoInsercion: 5_000
+  });
+  assert.equal(imposible.estado, "rendirse");
+  assert.match(String(imposible.motivo), /antes del inicio de la timeline/u);
+
+  // Y no se insiste para siempre.
+  assert.equal(planPlacementCorrection({ ...base, intento: 3, aterrizaje: 999, puntoInsercion: 999 }).estado, "rendirse");
+  // Una lectura que no se pudo hacer no se interpreta como un cero.
+  assert.equal(planPlacementCorrection({ ...base, aterrizaje: Number.NaN, puntoInsercion: Number.NaN }).estado, "rendirse");
+});
+
+test("un desfase se dice en tiempo, que es como lo ve el usuario", () => {
+  assert.equal(describeFrameGap(2, 23.976), "2 fotogramas (0.08 s)");
+  assert.equal(describeFrameGap(-1_457, 23.976), "1457 fotogramas (1 min 1 s)");
+  assert.match(describeFrameGap(287_316, 23.976), /^287316 fotogramas \(3 h 19 min \d+ s\)$/u);
 });

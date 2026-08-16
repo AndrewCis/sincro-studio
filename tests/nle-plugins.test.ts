@@ -413,52 +413,97 @@ test("el panel de Resolve dice con qué precisión salió el SRT, y dice cuándo
   assert.doesNotMatch(azure.message, /recisión/u);
 });
 
-test("colocar el subtítulo en la pista se intenta, se comprueba contando, y no se anuncia si no ocurrió", async () => {
-  // La API de Resolve no documenta ninguna forma de crear cues en una pista de subtítulos, pero
-  // `AppendToTimeline` acepta un `clipInfo` cuyo `mediaType` es OPCIONAL, así que un elemento de
-  // subtítulo podría enrutarse solo. No está documentado ni hay ejemplo: por eso se intenta, se
-  // verifica y se dice lo que pasó, en vez de anunciarlo como función.
+test("el plugin entrega el SRT absoluto y coloca el relativo, y el motor de colocación es cargable", async () => {
+  // La causa de fondo medida el 16 de agosto de 2026: el SRT que se colocaba llevaba tiempos
+  // absolutos de la timeline, así que el clip que Resolve construye con él va del fotograma cero al
+  // último cue —más de tres horas con tres horas de vacío delante— y el punto de inserción se suma
+  // a los tiempos que el archivo ya trae. Con el relativo, el bloque dura lo que dura el tramo.
+  //
+  // Lo que se comprueba aquí es el CABLEADO, que vive en main.js y no se puede ejecutar sin
+  // Electron. El comportamiento del motor —medir, corregir, retirar, restaurar— se ejecuta de
+  // verdad contra un Resolve simulado en `tests/resolve-placement.test.ts`.
   const codigo = codigoSinComentarios(await source("plugins/resolve/main.js"));
 
-  assert.match(codigo, /AppendToTimeline\(\[\{ mediaPoolItem: item, trackIndex, recordFrame: primerFotograma \}\]\)/u);
-  assert.match(codigo, /AppendToTimeline\(\[item\]\)/u);
+  assert.match(codigo, /srtAbsoluto: snapshot\.result\.srtPath/u);
+  assert.match(codigo, /srtRelativo: snapshot\.result\.relativeSrtPath \|\| snapshot\.result\.srtPath/u);
+  assert.match(codigo, /primerCueMs: Number\(snapshot\.result\.firstCueMs\)/u);
+  assert.match(codigo, /jobs\/\$\{started\.id\}\/srt\?offsetMs=/u);
+  // El tramo con el que se colocará es el mismo con el que se renderizó, y no el que haya cuando
+  // termine: entre una cosa y otra pasan minutos y el usuario puede mover el cabezal.
+  assert.match(codigo, /placement: rendered\.placement/u);
 
-  // `recordFrame` es lo que faltaba en el primer intento: sin él, `AppendToTimeline` **añade** —deja
-  // el clip al final de lo que haya o donde esté el cabezal— y el subtítulo aparecía colocado pero en
-  // el sitio equivocado. El valor es el primer fotograma de la timeline y no cero, porque una
-  // timeline numera desde su timecode de inicio: 90.000 a 25 fps si empieza en 01:00:00:00.
-  assert.match(codigo, /GetStartFrame\(\)/u);
-  // Y se lee dónde cayó DE VERDAD: un `recordFrame` que Resolve ignore se ve exactamente igual que
-  // uno que respeta —colocado— y sin esta lectura no se distingue una cosa de la otra.
-  assert.match(codigo, /colocado\.GetStart\(\)/u);
-  assert.match(codigo, /desplazamiento:/u);
-  // **La prueba de que se colocó es la pista, no el valor de retorno.** Un AppendToTimeline que
-  // devuelve algo no demuestra nada; que la pista tenga un elemento más, sí.
-  assert.match(codigo, /const antes = await subtitleItemCount\(timeline, trackIndex\)/u);
-  assert.match(codigo, /if \(despues > antes\)/u);
-  assert.match(codigo, /GetItemListInTrack\("subtitle", trackIndex\)/u);
-
-  // Y el panel sólo puede decir «colocados» cuando eso ocurrió: anunciar una colocación falsa haría
-  // que el usuario cerrara el panel sin arrastrar nada y entregara una timeline sin subtítulos.
-  const panel = codigoSinComentarios(await source("plugins/resolve/renderer.js"));
-  assert.match(panel, /result\.placed[\s\S]{0,120}colocados en la pista de subtítulos/u);
-  assert.match(panel, /result\.imported[\s\S]{0,200}Arrástralos a la pista de subtítulos/u);
+  // Y el motor se carga sin Electron. Si alguien vuelve a meterlo en main.js, esto se cae.
+  const placer = codigoSinComentarios(await source("plugins/shared/nle-placement.cjs"));
+  assert.doesNotMatch(placer, /require\("electron"\)/u);
+  assert.match(placer, /module\.exports = \{ createSubtitlePlacer/u);
 });
 
-test("colocar el subtítulo no puede costarle al usuario sus marcas In/Out", async () => {
-  // Los dos síntomas del 16 de agosto de 2026 tenían una sola causa: el subtítulo caía al doble de
-  // su posición —3:18 marcados, colocado hacia 6:38— y las marcas desaparecían. `AppendToTimeline`
-  // inserta **en el punto In cuando hay marcas**, ignorando `recordFrame`, y de paso las consume.
-  // Como el SRT ya trae tiempos absolutos, insertarlo en el In le suma el offset por segunda vez:
-  // 198 s de marca más 198 s ya dentro del archivo dan los ~396 observados.
-  const codigo = codigoSinComentarios(await source("plugins/resolve/main.js"));
+test("nada de lo que el plugin coloca puede costarle al usuario lo que ya tenía", async () => {
+  // Tres salvaguardas que valen más leídas en el fuente que ejercitadas, porque el coste de
+  // equivocarse es trabajo ajeno destruido y no una prueba en rojo.
+  const placer = codigoSinComentarios(await source("plugins/shared/nle-placement.cjs"));
 
-  // Se apartan antes...
-  assert.match(codigo, /const marcasPrevias = await timeline\.GetMarkInOut\(\)/u);
-  assert.match(codigo, /timeline\.ClearMarkInOut\("all"\)/u);
-  // ...y se devuelven en un `finally`, que es lo que las protege de un fallo a mitad. El tramo lo
-  // marcó el usuario a mano: perderlo por una operación nuestra es peor que no colocar nada.
-  assert.match(codigo, /\} finally \{[\s\S]{0,400}SetMarkInOut\(rangoPrevio\.in, rangoPrevio\.out, "all"\)/u);
-  // Y sólo se tocan si de verdad había un rango que devolver.
-  assert.match(codigo, /if \(rangoPrevio\) \{/u);
+  // 1. `DeleteClips` con el segundo argumento en `false` EXPLÍCITO. Con `true` hace ripple delete y
+  //    desplaza la timeline entera.
+  assert.match(placer, /"DeleteClips", destino\.items, false/u);
+  assert.doesNotMatch(placer, /"DeleteClips",[^)]*true/u);
+  // 2. De las pistas que ya tenían cues sólo se deja constancia; no se borra nada de ellas.
+  assert.match(placer, /volcarInventarioDeSubtitulos\(pistas\)/u);
+  assert.match(placer, /NO se toca/u);
+  // 3. Y si Resolve enrutó a otra pista, tampoco: ahí puede haber trabajo suyo.
+  assert.match(placer, /colocacion\.fuera\.length > 0/u);
+  // 4. Las marcas se restauran en un `finally`, que es lo que las protege de un fallo a mitad, y la
+  //    comprobación es releer y comparar: `SetMarkInOut` ya devolvió `true` mientras el usuario veía
+  //    desaparecer sus marcas.
+  assert.match(placer, /\} finally \{[\s\S]{0,400}restaurarMarcas\(timeline, marcasIniciales\)/u);
+  assert.match(placer, /marksEqual\(final\.marcas, previo\)/u);
+
+  const panel = codigoSinComentarios(await source("plugins/resolve/renderer.js"));
+  assert.match(panel, /result\.placed[\s\S]{0,160}colocados[\s\S]{0,80}fotograma \$\{result\.targetFrame\}/u);
+  assert.match(panel, /result\.placementIssue/u);
+  assert.match(panel, /result\.marksNote/u);
+});
+
+test("el panel distingue colocado, mal colocado y no colocado, y nunca anuncia lo que no pasó", async () => {
+  // El caso medido: el panel anunció «subtítulos colocados en la pista de subtítulos» y estaban a
+  // tres horas de distancia. Un «listo» que el usuario descubre falso al mirar la timeline es peor
+  // que un error, porque cierra el panel y entrega la timeline.
+  const bien = await runResolvePanel({
+    precision: "float16",
+    result: { placed: true, trackIndex: 2, trackCreated: true, targetFrame: 285_857, cueCount: 16 }
+  });
+  assert.equal(bien.state, "success");
+  assert.match(bien.message, /16 subtítulos colocados en la pista de subtítulos 2/u);
+  assert.match(bien.message, /fotograma 285857/u);
+  assert.match(bien.message, /recién creada/u);
+
+  const mal = await runResolvePanel({
+    precision: "float16",
+    result: {
+      placed: false,
+      imported: true,
+      trackIndex: 2,
+      placementIssue: "Resolve dejó los subtítulos en el fotograma 573173 en vez del 285857 "
+        + "(287316 fotogramas (3 h 19 min 39 s) más tarde). Se han quitado para no dejarlos mal puestos."
+    }
+  });
+  assert.equal(mal.state, "error", "una colocación fallida no puede pintarse de verde");
+  assert.match(mal.message, /573173 en vez del 285857/u);
+  assert.doesNotMatch(mal.message, /subtítulos colocados/u);
+
+  // Las marcas son trabajo del usuario: si no volvieron a su sitio se dice aunque todo lo demás
+  // haya salido bien.
+  const sinMarcas = await runResolvePanel({
+    precision: "float16",
+    result: {
+      placed: true,
+      trackIndex: 1,
+      targetFrame: 100,
+      marksRestored: false,
+      marksNote: "El plugin puso marcas In/Out para colocar el subtítulo y Resolve no dejó quitarlas: "
+        + "bórralas tú con Alt+I y Alt+O."
+    }
+  });
+  assert.equal(sinMarcas.state, "error");
+  assert.match(sinMarcas.message, /Alt\+I y Alt\+O/u);
 });
