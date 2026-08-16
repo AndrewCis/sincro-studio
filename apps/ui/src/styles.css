@@ -127,6 +127,12 @@ svg { width: 20px; height: 20px; }
 .queue-file strong { font-size: 10px; }
 .queue-file small { margin-top: 3px; color: #858b84; font-size: 8px; }
 .queue-file p { margin: 4px 0 0; overflow: hidden; color: #9a5b50; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+/* La precisión con la que salió cada elemento de la cola. Comparte la caja del error porque ocupa
+   el mismo sitio, pero no su color: el rojo es de «esto falló» y esto es un dato del resultado. En
+   ámbar sólo cuando lo entregado no coincide con lo pedido, o cuando el trabajo no dijo con qué se
+   hizo, que es lo mismo de grave para quien va a entregarlo. */
+.queue-file p.queue-precision { color: #6f776f; }
+.queue-file p.queue-precision.alert { color: #8a6a3a; }
 .queue-progress { width: min(360px, 100%); height: 4px; margin-top: 6px; overflow: hidden; border-radius: 999px; background: #e1e1da; }
 .queue-progress i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #3d7a5a, #78a383); transition: width .3s ease; }
 .queue-status { min-width: 76px; color: #7d847d; font-size: 8px; font-weight: 750; text-align: right; text-transform: uppercase; letter-spacing: .55px; }
@@ -465,6 +471,25 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .job-log-privacy svg { width: 13px; flex: none; }
 .settings-modal footer { display: flex; justify-content: space-between; gap: 12px; padding: 15px 23px 20px; border-top: 1px solid #ece9e2; }
 .settings-modal footer .primary-button { margin-left: auto; }
+/* La casilla no puede heredar el `width: 100%` de los campos del modal: se estiraría de lado a lado
+   y dejaría de parecer una casilla. Va a la derecha de su etiqueta y la explicación debajo, cruzando
+   las dos columnas, porque es la frase que dice qué se paga por activarla. */
+.precision-fallback { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 12px; }
+.precision-fallback > span { margin-bottom: 0; }
+.settings-modal .precision-fallback input[type="checkbox"] { width: 19px; height: 19px; padding: 0; accent-color: var(--green); }
+.precision-fallback small { grid-column: 1 / -1; }
+/* La oferta comparte la caja del modal de configuración, pero es más estrecha: son tres párrafos y
+   tres salidas, no una pantalla de ajustes. */
+.precision-offer { width: min(560px, 100%); }
+.precision-offer .settings-modal-scroll { padding: 4px 23px 6px; }
+.precision-offer p { margin: 12px 0; color: #4f574f; font-size: 11px; line-height: 1.55; }
+.precision-offer .eyebrow svg { width: 18px; color: #8a6a3a; }
+.precision-offer footer { flex-wrap: wrap; }
+/* «Cifra estimada» va en ámbar y no en gris de nota al pie: es lo que separa un número medido de uno
+   deducido, y se enseña justo al lado del número para que no se lean con el mismo peso. */
+.settings-modal label small.precision-estimated,
+.precision-offer p.precision-estimated { color: #8a6a3a; font-weight: 700; }
+.precision-offer p.precision-estimated { font-size: 10px; }
 .secondary-button.danger { color: #8a4e43; border-color: #dfc5bf; }
 
 .export-settings { padding: 0 0 8px; }
@@ -1359,7 +1384,14 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 :root[data-theme="dark"] .export-destination button small,
 :root[data-theme="dark"] .export-toggle small,
 :root[data-theme="dark"] .export-settings-intro p,
+:root[data-theme="dark"] .precision-offer p,
 :root[data-theme="dark"] .azure-settings-intro p { color: #979f98; }
+/* En oscuro el ámbar de «cifra estimada» va después de la regla que apaga los `small` del modal,
+   porque si no la nota volvería al gris de nota al pie y perdería justo lo que la distingue. */
+:root[data-theme="dark"] .settings-modal label small.precision-estimated,
+:root[data-theme="dark"] .precision-offer p.precision-estimated { color: #e0bd82; }
+:root[data-theme="dark"] .queue-file p.queue-precision { color: #9da69f; }
+:root[data-theme="dark"] .queue-file p.queue-precision.alert { color: #e0bd82; }
 :root[data-theme="dark"] .theme-setting button.active { color: #a9d2b6; border-color: #6fa382; background: #263a2e; }
 :root[data-theme="dark"] .export-presets button.active,
 :root[data-theme="dark"] .export-deliverables label.active,

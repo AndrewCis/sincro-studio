@@ -5,6 +5,8 @@ import type {
   AzureSettingsPublic,
   DesktopCleanupPlan,
   DesktopComputeCapabilities,
+  LocalEngineMemoryReport,
+  TranscriptionPrecision,
   DesktopJobLogDocument,
   DesktopJobLogSummary,
   DesktopJobProgress,
@@ -56,7 +58,8 @@ import {
 import { Icon } from "./icons.js";
 import { JOB_LOG_UI_COPY } from "./job-log-i18n.js";
 import { friendlyErrorMessage } from "./errors.js";
-import { buildSubtitlePreview, channelPositionLabel, formatBytes, formatDuration, formatJobLogTime, outputFormatForDeliverables, STAGE_IDS, transcriptionModelLabel } from "./presentation.js";
+import { buildSubtitlePreview, channelPositionLabel, formatBytes, formatDuration, formatJobLogTime, formatMemoryMiB, outputFormatForDeliverables, precisionFacts, STAGE_IDS, transcriptionModelLabel, transcriptionPrecisionNote } from "./presentation.js";
+import { fillPrecisionSentence, PRECISION_LABELS, PRECISION_UI_COPY } from "./precision-i18n.js";
 import { QC_UI_COPY } from "./qc-i18n.js";
 import { QcProfilesPanel } from "./QcProfiles.js";
 import { QUEUE_UI_COPY } from "./queue-i18n.js";
@@ -90,6 +93,11 @@ import {
   resolveMinGap,
   type MinGapMode
 } from "../../../packages/subtitle-core/src/index.js";
+import {
+  DEFAULT_TRANSCRIPTION_PRECISION,
+  LOCAL_ENGINE_OBSERVED_RUNNING_FLOOR_MIB,
+  QUANTIZED_FALLBACK_PRECISION
+} from "../../../packages/provider-contracts/src/index.js";
 
 type ViewState = "empty" | "inspecting" | "ready" | "running" | "complete" | "error";
 type ThemeMode = "light" | "dark";
@@ -237,6 +245,44 @@ export function App() {
     return isUiLanguage(browserLanguage) ? browserLanguage : "es";
   });
   const [theme, setTheme] = useState<ThemeMode>(() => localStorage.getItem("sincro.theme") === "dark" ? "dark" : "light");
+  /**
+   * Con cuántos bits transcribe el motor de este equipo.
+   *
+   * La máxima de fábrica, y no la reducida, aunque la reducida sea más rápida: su 0,34 % de
+   * palabras distintas se midió sobre locución limpia y nadie lo ha comprobado con audio sucio.
+   * Sólo se ofrecen dos porque sólo hay dos decisiones que tomar; 8 bits responde a otra pregunta
+   * y vive en la CLI.
+   */
+  const [precision, setPrecision] = useState<TranscriptionPrecision>(() =>
+    localStorage.getItem("sincro.precision") === QUANTIZED_FALLBACK_PRECISION
+      ? QUANTIZED_FALLBACK_PRECISION
+      : DEFAULT_TRANSCRIPTION_PRECISION
+  );
+  /**
+   * Encendido de fábrica, y es una decisión de producto que conviene poder discutir: cuando la GPU
+   * se llena a mitad de un trabajo, la alternativa a bajar la precisión no es la calidad máxima,
+   * es que el trabajo no termine.
+   *
+   * Se enciende porque **queda escrito donde se puede mirar**: la pantalla de resultado lo avisa, la
+   * fila de la cola también y el registro del trabajo lo guarda. El texto decía además que quedaba
+   * anotado «en el archivo entregado» y eso era falso —lo anota el `*.qa.json` de artefactos, que no
+   * se entrega—, así que la frase se corrigió: encender esto de fábrica no puede apoyarse en una
+   * promesa que el programa no cumple. Quien entregue a un cliente que no admite ni una coma
+   * distinta lo apaga aquí.
+   */
+  const [precisionFallback, setPrecisionFallback] = useState(() =>
+    localStorage.getItem("sincro.precisionFallback") !== "false"
+  );
+  /**
+   * La oferta abierta cuando la memoria no llega. `resolve` la cierra con la elección del usuario.
+   *
+   * Es una promesa y no un estado suelto porque quien pregunta es el arranque del trabajo y tiene
+   * que esperar la respuesta: decidir por él era exactamente el problema.
+   */
+  const [precisionOffer, setPrecisionOffer] = useState<{
+    report: LocalEngineMemoryReport;
+    resolve: (choice: TranscriptionPrecision | null) => void;
+  } | null>(null);
   const [provider, setProvider] = useState<StartLocalJobRequest["provider"]>("local");
   const [durationSeconds, setDurationSeconds] = useState(1);
   const [charactersPerLine, setCharactersPerLine] = useState(42);
@@ -351,6 +397,12 @@ export function App() {
   const exportCopy = EXPORT_UI_COPY[uiLanguage];
   const modelsCopy = MODELS_UI_COPY[uiLanguage];
   const qcCopy = QC_UI_COPY[uiLanguage];
+  const precisionCopy = PRECISION_UI_COPY[uiLanguage];
+  // Las cifras que se enseñan salen del catálogo medido, nunca del texto traducido, y se escriben
+  // con el separador decimal del idioma elegido: convivían «2.6» y «0.34» dentro de frases en
+  // español que ponen coma en el resto de sus números.
+  const maximumPrecisionFacts = precisionFacts(DEFAULT_TRANSCRIPTION_PRECISION, uiLanguage);
+  const reducedPrecisionFacts = precisionFacts(QUANTIZED_FALLBACK_PRECISION, uiLanguage);
   const storageCopy = STORAGE_UI_COPY[uiLanguage];
   // La caché de modelos ya tiene su propio gestor: aquí sólo se suma para que el total del disco no
   // mienta por omisión, y el botón lleva a la pestaña donde se limpia de verdad.
@@ -672,6 +724,8 @@ export function App() {
     else localStorage.removeItem("sincro.translationTarget");
   }, [translationTarget]);
   useEffect(() => localStorage.setItem("sincro.translationProfile", translationProfile), [translationProfile]);
+  useEffect(() => localStorage.setItem("sincro.precision", precision), [precision]);
+  useEffect(() => localStorage.setItem("sincro.precisionFallback", String(precisionFallback)), [precisionFallback]);
   useEffect(() => localStorage.setItem("sincro.exportDestination", exportDestination), [exportDestination]);
   useEffect(() => localStorage.setItem("sincro.exportSrt", String(exportSrt)), [exportSrt]);
   useEffect(() => localStorage.setItem("sincro.exportText", String(exportText)), [exportText]);
@@ -726,6 +780,10 @@ export function App() {
       outputFormat,
       translationTarget,
       translationProfile,
+      // La precisión se congela con el trabajo, no se lee al ejecutarlo: un elemento encolado ayer
+      // tiene que transcribirse con lo que se decidió ayer, aunque hoy el ajuste esté en otra cosa.
+      precision,
+      precisionFallback,
       exportSettings: {
         destination: exportDestination,
         exportSrt,
@@ -733,6 +791,33 @@ export function App() {
         embedSubtitles: embedSubtitles && media.sourceType === "file"
       }
     };
+  }
+
+  /**
+   * Pregunta con qué precisión transcribir cuando la memoria no llega, y no decide por el usuario.
+   *
+   * Devuelve la precisión con la que arrancar, o `null` si prefiere cancelar. Cuando hay memoria de
+   * sobra —o el motor no es el local, o no se puede consultar— devuelve la pedida sin molestar a
+   * nadie: la pregunta sólo aparece cuando de verdad hay algo que decidir.
+   *
+   * Se consulta justo antes de arrancar y no al abrir la aplicación, porque lo que importa es la
+   * memoria que hay cuando el usuario pulsa: entre una cosa y otra pudo abrir DaVinci Resolve.
+   */
+  async function confirmPrecision(
+    requested: TranscriptionPrecision,
+    jobProvider: StartLocalJobRequest["provider"]
+  ): Promise<TranscriptionPrecision | null> {
+    if (!window.sincro || jobProvider !== "local") return requested;
+    const report = await window.sincro.checkLocalEngineMemory(requested).catch(() => null);
+    if (!report || report.requested.outcome === "sufficient" || !report.offered) return requested;
+    return new Promise<TranscriptionPrecision | null>((resolve) => {
+      setPrecisionOffer({ report, resolve });
+    });
+  }
+
+  function answerPrecisionOffer(choice: TranscriptionPrecision | null): void {
+    precisionOffer?.resolve(choice);
+    setPrecisionOffer(null);
   }
 
   async function inspectPath(path: string): Promise<void> {
@@ -1007,7 +1092,11 @@ export function App() {
 
   async function runJob(): Promise<void> {
     if (!inspection || !window.sincro) return;
-    const request = jobRequestFor(inspection, trackOrdinal, channelIndex, durationSeconds);
+    // Se pregunta antes de mover la vista a «en curso»: enseñar una barra de progreso encima de un
+    // diálogo que todavía no se ha contestado haría creer que el trabajo ya arrancó.
+    const chosen = await confirmPrecision(precision, provider);
+    if (chosen === null) return;
+    const request = { ...jobRequestFor(inspection, trackOrdinal, channelIndex, durationSeconds), precision: chosen };
     setView("running");
     setResult(null);
     setCompletedRequest(request);
@@ -1177,6 +1266,25 @@ export function App() {
     const pendingItems = queue.filter((item) => item.status === "pending");
     if (pendingItems.length === 0) return;
 
+    // Se pregunta una sola vez y antes de empezar, no en mitad de la tanda: interrumpir una cola de
+    // ocho archivos en el quinto para preguntar es peor que preguntar al pulsar. La respuesta se
+    // aplica a los elementos que pedían esa misma precisión y no a todos, para no pisar la decisión
+    // de uno que se encoló con otra distinta.
+    const pendingLocal = pendingItems.filter((item) => item.request.provider === "local");
+    let items = pendingItems;
+    if (pendingLocal.length > 0) {
+      const asked = pendingLocal[0]!.request.precision ?? DEFAULT_TRANSCRIPTION_PRECISION;
+      const chosen = await confirmPrecision(asked, "local");
+      if (chosen === null) return;
+      if (chosen !== asked) {
+        const updated = new Map(pendingLocal
+          .filter((item) => (item.request.precision ?? DEFAULT_TRANSCRIPTION_PRECISION) === asked)
+          .map((item) => [item.id, { ...item, request: { ...item.request, precision: chosen } }]));
+        items = pendingItems.map((item) => updated.get(item.id) ?? item);
+        setQueue((current) => current.map((entry) => updated.get(entry.id) ?? entry));
+      }
+    }
+
     queueStopRequestedRef.current = false;
     setQueueRunning(true);
     setView("running");
@@ -1184,7 +1292,7 @@ export function App() {
     setCompletedRequest(null);
     setError("");
     await runSequentialExportQueue(
-      pendingItems,
+      items,
       (item) => window.sincro!.startLocalJob(item.request),
       {
         shouldStop: () => queueStopRequestedRef.current,
@@ -1589,8 +1697,31 @@ export function App() {
               <span className="queue-state"><Icon name={item.status === "completed" ? "check" : item.status === "failed" ? "warning" : item.status === "running" ? "spark" : "clock"}/></span>
               <div className="queue-file">
                 <strong>{fileStem(item.inspection.filename)}</strong>
-                <small>{item.request.provider === "azure" ? "Azure Speech" : copy.thisComputer} · {item.request.locale} · {copy.track} {item.request.trackOrdinal + 1}{item.request.channelIndex !== null ? ` / ${audioChannelCopy.channel} ${item.request.channelIndex + 1}` : ""} · {formatDuration(item.inspection.durationMs)} · {item.request.exportSettings.exportSrt ? "SRT" : ""}{item.request.exportSettings.exportSrt && item.request.exportSettings.exportText ? " + " : ""}{item.request.exportSettings.exportText ? "TXT" : ""}{item.request.exportSettings.embedSubtitles ? " + Video" : ""}{item.request.translationTarget ? ` → ${item.request.translationTarget.toUpperCase()}` : ""}</small>
+                <small>{item.request.provider === "azure" ? "Azure Speech" : copy.thisComputer} · {item.request.locale} · {copy.track} {item.request.trackOrdinal + 1}{item.request.channelIndex !== null ? ` / ${audioChannelCopy.channel} ${item.request.channelIndex + 1}` : ""} · {formatDuration(item.inspection.durationMs)} · {item.request.exportSettings.exportSrt ? "SRT" : ""}{item.request.exportSettings.exportSrt && item.request.exportSettings.exportText ? " + " : ""}{item.request.exportSettings.exportText ? "TXT" : ""}{item.request.exportSettings.embedSubtitles ? " + Video" : ""}{item.request.translationTarget ? ` → ${item.request.translationTarget.toUpperCase()}` : ""}{
+  // Sólo cuando no es la de fábrica: un trabajo encolado para transcribirse con menos bits tiene
+  // que verse antes de arrancar la cola, y repetir «float16» en cada fila sería ruido que acabaría
+  // haciendo que nadie leyera esta línea.
+  item.request.provider === "local" && item.request.precision && item.request.precision !== DEFAULT_TRANSCRIPTION_PRECISION
+    ? ` · ${precisionCopy.usedLabel} ${item.request.precision}`
+    : ""
+}</small>
                 {item.status === "running" && <div className="queue-progress"><i style={{ width: `${(item.progress?.fraction ?? 0) * 100}%` }}/></div>}
+                {/* Con qué se transcribió DE VERDAD este elemento, en la fila y no en un panel que
+                    la cola no enseña. La línea de arriba dice lo pedido; ésta dice lo que salió, y
+                    son cosas distintas en cuanto falta memoria. Sin esto, una tanda de diez archivos
+                    podía salir entera en nf4 sin que la interfaz lo dijera ni una vez: el aviso vive
+                    en la tarjeta de resultado y `runQueue` la borra al empezar. */}
+                {item.status === "completed" && item.result && (() => {
+                  const note = transcriptionPrecisionNote(item.result);
+                  if (!note) return null;
+                  const alerta = note.differs || note.missing;
+                  const texto = note.missing
+                    ? precisionCopy.usedMissing
+                    : note.differs
+                      ? fillPrecisionSentence(precisionCopy.usedDiffers, { requested: note.requested, used: note.used })
+                      : `${precisionCopy.usedLabel} · ${note.used}`;
+                  return <p className={alerta ? "queue-precision alert" : "queue-precision"} title={texto}>{texto}</p>;
+                })()}
                 {item.error && <p title={item.error}>{item.error}</p>}
               </div>
               <span className="queue-status">{item.status === "pending" ? queueCopy.pending : item.status === "running" ? `${queueCopy.running} ${Math.round((item.progress?.fraction ?? 0) * 100)}%` : item.status === "completed" ? queueCopy.completed : queueCopy.failed}</span>
@@ -1776,6 +1907,32 @@ export function App() {
           {result.translationTarget && <div className="translation-result-note"><Icon name="check"/><span><strong>{translationCopy.translatedOutput} · {translationLanguageOptions.find((language) => language.code === result.translationTarget)?.label ?? result.translationTarget.toUpperCase()}</strong><small>{translationCopy.originalPreserved} · {result.translationModel?.split("/").pop() ?? translationCopy.translationTime} · {formatDuration(result.translationElapsedMs)}{result.translationFallbackReason ? ` · ${translationCopy.fallbackUsed}: ${result.translationFallbackReason}` : ""}</small></span></div>}
           {result.embeddedVideoPath && <div className="translation-result-note"><Icon name="check"/><span><strong>{exportCopy.embeddedReady}</strong><small>{exportCopy.embeddedReadyHint}</small></span></div>}
           {result.warningCount > 0 && <div className="warning-note"><Icon name="warning"/><span><strong>{result.warningCount} {copy.reviewPoints}</strong><small>{copy.reviewHint}</small></span></div>}
+          {/* Con qué se hizo. Está aquí, en la pantalla que se mira al terminar, y no sólo dentro
+              del `.qa.json`: un usuario que eligió calidad máxima y recibió parte del texto en
+              precisión reducida tiene que enterarse sin abrir un archivo JSON. Cuando coincide con
+              lo pedido es una línea neutra; cuando no, es un aviso.
+
+              La lista vacía **también** se pinta, y como aviso. Antes el bloque entero desaparecía,
+              así que un trabajo que no declaró ninguna precisión —un fallo aguas arriba— se veía
+              exactamente igual que uno que no se degradó: un dato ausente no puede parecerse a un
+              «todo bien». */}
+          {(() => {
+            const note = transcriptionPrecisionNote(result);
+            if (!note) return null;
+            const alerta = note.differs || note.missing;
+            return <div className={alerta ? "warning-note" : "translation-result-note"}>
+              <Icon name={alerta ? "warning" : "check"}/>
+              <span>
+                <strong>{precisionCopy.usedLabel}{note.missing ? "" : ` · ${note.used}`}</strong>
+                <small>{note.missing
+                  ? precisionCopy.usedMissing
+                  : note.differs
+                    ? fillPrecisionSentence(precisionCopy.usedDiffers, { requested: note.requested, used: note.used })
+                    : transcriptionModelLabel("local")}</small>
+                {note.unknownFragments > 0 && <small>{fillPrecisionSentence(precisionCopy.usedUnknown, { n: note.unknownFragments })}</small>}
+              </span>
+            </div>;
+          })()}
         </section>}
 
         {error && <section className="error-card"><Icon name="warning"/><div><strong>{copy.stepFailed}</strong><p>{error}</p></div><button className="secondary-button" onClick={() => setView(inspection ? "ready" : "empty")}>{copy.back}</button></section>}
@@ -1885,6 +2042,38 @@ export function App() {
         <footer><button className="secondary-button" type="button" onClick={() => setQueueEditor(null)}>{copy.cancel}</button><button className="primary-button" type="button" onClick={saveQueueItemEditor} disabled={!queueEditorCanSave}><Icon name="check"/> {queueCopy.saveChanges}</button></footer>
       </section>
     </div>}
+    {/* La oferta. No se cierra pulsando fuera y no tiene aspa: las tres salidas son explícitas,
+        porque cualquier cierre accidental tendría que significar una de las tres y elegirla por él
+        es justo lo que no se hace. Cancelar deja el trabajo en la cola, que es lo que ya prometía
+        el mensaje anterior y sigue siendo verdad. */}
+    {precisionOffer && <div className="modal-backdrop" role="presentation">
+      <section className="settings-modal precision-offer" role="dialog" aria-modal="true" aria-labelledby="precision-offer-title" onMouseDown={(event) => event.stopPropagation()}>
+        <header><div><span className="eyebrow"><Icon name="warning"/></span><h2 id="precision-offer-title">{precisionCopy.offerTitle}</h2></div></header>
+        <div className="settings-modal-scroll">
+          <p>{fillPrecisionSentence(precisionCopy.offerIntro, {
+            device: precisionOffer.report.deviceName,
+            free: formatMemoryMiB(precisionOffer.report.freeMiB ?? 0, uiLanguage),
+            required: formatMemoryMiB(precisionOffer.report.requested.requiredMiB, uiLanguage)
+          })}</p>
+          {/* Lo que se sabe, dicho como se sabe: por encima del punto medido hay evidencia de que
+              funciona —más lento—; por debajo no hay ninguna y se dice que no se promete nada. */}
+          <p>{precisionOffer.report.requested.outcome === "below-requirement"
+            ? fillPrecisionSentence(precisionCopy.offerEvidence, { floor: formatMemoryMiB(LOCAL_ENGINE_OBSERVED_RUNNING_FLOOR_MIB, uiLanguage) })
+            : precisionCopy.offerNoEvidence}</p>
+          <p>{fillPrecisionSentence(precisionCopy.fitHint, reducedPrecisionFacts.values)}</p>
+          {/* La memoria que pide la reducida está extrapolada de un tramo de 24 minutos, no medida
+              sobre un trabajo largo como los 5.900 de la máxima. Se dice aquí, junto al número, y no
+              sólo en el comentario del catálogo: quien decide con esta cifra tiene derecho a saber
+              de qué tipo de cifra se trata. */}
+          {reducedPrecisionFacts.estimated && <p className="precision-estimated">{precisionCopy.estimatedRequirement}</p>}
+        </div>
+        <footer>
+          <button className="secondary-button" type="button" onClick={() => answerPrecisionOffer(null)}>{precisionCopy.offerCancel} · {precisionCopy.offerCancelHint}</button>
+          <button className="secondary-button" type="button" onClick={() => answerPrecisionOffer(precisionOffer.report.requested.precision)}>{precisionCopy.offerKeep}</button>
+          <button className="primary-button" type="button" onClick={() => answerPrecisionOffer(precisionOffer.report.offered?.precision ?? QUANTIZED_FALLBACK_PRECISION)}>{fillPrecisionSentence(precisionCopy.offerSwitch, { required: formatMemoryMiB(precisionOffer.report.offered?.requiredMiB ?? reducedPrecisionFacts.requiredMiB, uiLanguage) })}</button>
+        </footer>
+      </section>
+    </div>}
     {settingsOpen && <div className="modal-backdrop" role="presentation" onMouseDown={() => setSettingsOpen(false)}>
       <section className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" onMouseDown={(event) => event.stopPropagation()}>
         <header><div><span className="eyebrow">{copy.preferences}</span><h2 id="settings-title">{copy.settings}</h2></div><button type="button" aria-label={copy.closeSettings} onClick={() => setSettingsOpen(false)}><Icon name="x"/></button></header>
@@ -1901,6 +2090,29 @@ export function App() {
             </fieldset>
             <label className="settings-field" htmlFor="transcription-language"><span>{copy.audioLanguage}</span><select id="transcription-language" value={locale} onChange={(event) => setLocale(event.target.value as StartLocalJobRequest["locale"])} disabled={isBusy}>{LANGUAGE_OPTIONS.map((option) => <option value={option.value} key={option.value}>{option.label} · {option.value}</option>)}</select><small>{copy.audioLanguageHint}</small></label>
             <label className="settings-field" htmlFor="translation-profile"><span>{translationCopy.translationEngine}</span><select id="translation-profile" value={translationProfile} onChange={(event) => setTranslationProfile(event.target.value as LocalTranslationProfile)} disabled={isBusy}>{LOCAL_TRANSLATION_PROFILES.map((profile) => <option value={profile} key={profile}>{translationCopy.profiles[profile].label}</option>)}</select><small>{translationCopy.profiles[translationProfile].hint}</small></label>
+            <label className="settings-field" htmlFor="transcription-precision">
+              <span>{precisionCopy.setting}</span>
+              <select id="transcription-precision" value={precision} onChange={(event) => setPrecision(event.target.value as TranscriptionPrecision)} disabled={isBusy}>
+                <option value={DEFAULT_TRANSCRIPTION_PRECISION}>{precisionCopy.maximumLabel} · {PRECISION_LABELS[DEFAULT_TRANSCRIPTION_PRECISION]}</option>
+                <option value={QUANTIZED_FALLBACK_PRECISION}>{precisionCopy.fitLabel} · {PRECISION_LABELS[QUANTIZED_FALLBACK_PRECISION]}</option>
+              </select>
+              {/* El coste va debajo de la opción elegida y con las cifras medidas: elegir «que quepa»
+                  sin saber qué se paga por ello es lo que este trabajo existe para evitar. */}
+              <small>{precision === DEFAULT_TRANSCRIPTION_PRECISION
+                ? fillPrecisionSentence(precisionCopy.maximumHint, maximumPrecisionFacts.values)
+                : fillPrecisionSentence(precisionCopy.fitHint, reducedPrecisionFacts.values)}</small>
+              {/* «Necesita 2900 MiB» se leía con el mismo tono que los 5900 de la máxima, y no son
+                  lo mismo: aquéllos están medidos sobre 189 minutos y éstos extrapolados desde 24.
+                  El catálogo ya lo distinguía con `requirementBasis`; lo que faltaba era enseñarlo. */}
+              {(precision === DEFAULT_TRANSCRIPTION_PRECISION ? maximumPrecisionFacts : reducedPrecisionFacts).estimated
+                && <small className="precision-estimated">{precisionCopy.estimatedRequirement}</small>}
+              <small>{precisionCopy.settingHint}</small>
+            </label>
+            <label className="settings-field precision-fallback" htmlFor="precision-fallback">
+              <span>{precisionCopy.fallbackLabel}</span>
+              <input id="precision-fallback" type="checkbox" checked={precisionFallback} onChange={(event) => setPrecisionFallback(event.target.checked)} disabled={isBusy}/>
+              <small>{precisionCopy.fallbackHint}</small>
+            </label>
             <div className="settings-info"><Icon name="lock"/><span><strong>{copy.localProcessing}</strong><small>{copy.localPreferenceHint}</small></span></div>
             <div className="diagnostics-setting">
               <span className="diagnostics-icon"><Icon name="file"/></span>

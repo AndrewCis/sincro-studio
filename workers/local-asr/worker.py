@@ -7,6 +7,7 @@ require renaming the pipeline. The compute backend is resolved at runtime (cuda,
 from __future__ import annotations
 
 import gc
+import importlib.util
 import json
 import os
 import sys
@@ -21,6 +22,7 @@ from checkpoints import (  # noqa: E402
     matching_alignment_prefix,
     matching_transcription_prefix,
     read_json_list,
+    unusable_transcription_precisions,
 )
 from chunking import (  # noqa: E402
     DEFAULT_MAX_OOM_RETRIES,
@@ -101,6 +103,174 @@ def release_device(torch: Any, backend: str) -> None:
     release_memory(torch, backend)
 
 
+# Precisiones con las que el motor sabe cargar los pesos de transcripción. No son nombres de modelo
+# —la invariante 14 prohíbe eso fuera de aquí y del catálogo—, son con cuántos bits se carga el que
+# la solicitud pida. float16 es lo de siempre y sigue siendo lo de fábrica.
+#
+# **El orden importa: va de más a menos fiel al texto de referencia**, igual que
+# `TRANSCRIPTION_PRECISION_IDS` en el catálogo de TypeScript, y `reusable_precisions` lee de aquí la
+# posición. Medido el 16 de agosto de 2026 sobre 1.481 palabras: float16 es la referencia, 8 bits no
+# cambió ni un carácter y nf4 cambió el 0,34 %.
+TRANSCRIPTION_PRECISIONS = ("float16", "int8", "nf4")
+DEFAULT_TRANSCRIPTION_PRECISION = "float16"
+
+
+def reusable_precisions(precision: str) -> tuple[str, ...]:
+    """
+    Precisiones cuyo texto ya guardado sirve para un intento que va a transcribir con `precision`.
+
+    **La regla, en una frase: nunca se reutiliza texto hecho con menos bits de los que se piden; con
+    más, sí.** Reutilizar hacia abajo es lo que hacía que pedir «calidad máxima» sobre un trabajo
+    reanudado devolviera un archivo con trozos de nf4 dentro; reutilizar hacia arriba no le quita
+    nada a nadie y ahorra tarjeta.
+
+    Y es lo que mantiene en pie el peldaño de precisión de la escalera (invariante 10): cuando el
+    motor baja de float16 a nf4 por falta de memoria, el intento en nf4 sigue aceptando lo que
+    float16 dejó confirmado, porque es más fiel que lo que ese intento pide.
+    """
+    if precision not in TRANSCRIPTION_PRECISIONS:
+        raise WorkerFailure(f"El motor no conoce la precisión «{precision}».", "unsupported_precision")
+    return TRANSCRIPTION_PRECISIONS[: TRANSCRIPTION_PRECISIONS.index(precision) + 1]
+
+
+def precision_load_options(
+    precision: str,
+    torch: Any,
+    quantization_config: Any,
+    backend: str,
+) -> dict[str, Any]:
+    """
+    Los argumentos de carga que corresponden a una precisión.
+
+    Está separado de la carga para poder probarlo sin GPU ni modelos: lo que decide si un trabajo
+    entrega texto de una calidad u otra no puede depender de tener una tarjeta delante.
+
+    `dtype=float16` va en las tres: los módulos que no se cuantizan —normalizaciones y la cabeza de
+    salida— se quedan ahí, que es exactamente lo que se midió, y en las cuantizadas el cómputo de
+    bitsandbytes también es float16.
+    """
+    if precision not in TRANSCRIPTION_PRECISIONS:
+        raise WorkerFailure(
+            f"El motor no conoce la precisión «{precision}».", "unsupported_precision"
+        )
+    if precision == "float16":
+        return {"dtype": torch.float16}
+    if backend != "cuda":
+        # bitsandbytes es CUDA. Decirlo es mejor que caer a float16 en silencio: quien pidió que
+        # cupiera en poca memoria se enteraría a mitad del trabajo, cuando ya no cabe.
+        raise WorkerFailure(
+            f"La precisión «{precision}» necesita un acelerador CUDA y este equipo resolvió "
+            f"«{backend}». Transcribe con la precisión máxima o usa otro equipo.",
+            "precision_unavailable",
+        )
+    if quantization_config is None:
+        raise WorkerFailure(
+            f"La precisión «{precision}» necesita bitsandbytes y no está instalado en este entorno "
+            "de Python. Ejecuta scripts/setup-local-worker.ps1 o transcribe con la precisión máxima.",
+            "precision_unavailable",
+        )
+    if precision == "int8":
+        return {"dtype": torch.float16, "quantization_config": quantization_config(load_in_8bit=True)}
+    return {
+        "dtype": torch.float16,
+        "quantization_config": quantization_config(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_use_double_quant=True,
+            bnb_4bit_compute_dtype=torch.float16,
+        ),
+    }
+
+
+def transcription_steps(
+    ladder: list[tuple[int, int]],
+    precision: str,
+    fallback_precision: str | None,
+) -> list[dict[str, Any]]:
+    """
+    La escalera completa del motor: primero la precisión y después el tamaño de fragmento.
+
+    **La precisión va primero porque es el peldaño barato.** Medido el 16 de agosto de 2026: bajar
+    de float16 a nf4 libera 2.536 MiB de pico, que son los pesos; achicar el fragmento no libera los
+    pesos, que son el grueso, y además obliga a retranscribir con otra geometría. Con la precisión
+    el trabajo ya hecho se conserva entero, porque la geometría no cambia.
+
+    Y por eso el peldaño de precisión **comparte el sufijo de artefactos** con el intento anterior:
+    los fragmentos son exactamente los mismos, así que el checkpoint sigue coincidiendo y lo que se
+    confirmó en float16 no se vuelve a transcribir (invariante 10). Lo que sí cambia es lo que se
+    anota en cada fragmento nuevo, que se transcribió con menos bits.
+
+    `fallback_precision` en `None` significa «no cambies la precisión», que es lo de fábrica: el
+    motor no degrada la entrega de nadie por su cuenta. Quien lo activa es el producto, y lo hace
+    después de haberlo dicho.
+    """
+    precisions = [precision]
+    if fallback_precision is not None and fallback_precision != precision:
+        precisions.append(fallback_precision)
+    steps: list[dict[str, Any]] = []
+    for geometry, plan in enumerate(ladder):
+        # El peldaño de precisión sólo tiene sentido antes de tocar la geometría: una vez achicado
+        # el fragmento se sigue con la precisión a la que se llegó, no se vuelve a subir.
+        for step_precision in (precisions if geometry == 0 else precisions[-1:]):
+            steps.append({"geometry": geometry, "plan": plan, "precision": step_precision})
+    return steps
+
+
+def used_precisions(records: list[dict[str, Any]]) -> tuple[list[str], int]:
+    """
+    Con qué precisiones se transcribió de verdad lo que hay en la mano, y cuántos fragmentos no lo
+    dicen.
+
+    Los que no lo dicen son checkpoints escritos por una versión anterior a este campo. Se cuentan
+    en vez de darlos por buenos: un `.qa.json` que afirmara «todo float16» sobre fragmentos que no
+    lo declaran estaría inventando la única cosa que este campo existe para no inventar.
+
+    Se comprueba contra `TRANSCRIPTION_PRECISIONS` y no sólo que sea una cadena. Hoy es una segunda
+    barrera —`matching_transcription_prefix` ya corta el prefijo ante una precisión desconocida—,
+    pero la contabilidad no puede depender de que el que llama filtre antes: un «fp8» colado aquí
+    saldría en la lista de precisiones del archivo entregado como si el motor supiera cargarlo.
+    """
+    seen: list[str] = []
+    unknown = 0
+    for item in records:
+        value = item.get("precision")
+        if value in TRANSCRIPTION_PRECISIONS:
+            if value not in seen:
+                seen.append(value)
+        else:
+            unknown += 1
+    return seen, unknown
+
+
+def quantization_available(find_spec: Any = importlib.util.find_spec) -> bool:
+    """
+    Si este entorno de Python puede cuantizar de verdad, que es tener **bitsandbytes**.
+
+    Se pregunta por bitsandbytes y no por `BitsAndBytesConfig`, que es lo que se hacía antes y era un
+    falso positivo: esa clase es un dataclass que transformers expone sin tocar bitsandbytes, así que
+    el `ImportError` nunca saltaba. Comprobado en el .venv del proyecto bloqueando el módulo con un
+    finder en `sys.meta_path`: `from transformers import BitsAndBytesConfig` sigue importando y
+    construyendo. El efecto era que el aviso accionable —«ejecuta setup-local-worker.ps1»— no se
+    emitía nunca y el fallo aparecía mucho después, dentro de `from_pretrained`, como una excepción
+    que `classify_memory_error` no reconoce y que llega cruda, sin código estable.
+
+    `find_spec` y no `import bitsandbytes`: importarlo cuesta 2,5 s medidos en este equipo **y crea
+    un contexto CUDA**, que es memoria de la tarjeta reservada en la ruta de fábrica, que es float16
+    y no lo necesita. El parámetro está para poder probar la ausencia sin desinstalar nada.
+
+    Lo que esto NO detecta es un bitsandbytes instalado pero roto —el caso típico en Windows es la
+    DLL de CUDA ausente, que revienta con OSError al importar—: `find_spec` sólo dice que el paquete
+    está ahí. Ése sigue apareciendo al cargar el modelo.
+    """
+    try:
+        return find_spec("bitsandbytes") is not None
+    except (ImportError, ValueError):
+        # `find_spec` propaga lo que lance un finder de `sys.meta_path` y lanza ValueError si el
+        # módulo está a medio importar. Cualquiera de las dos cosas significa que no se puede contar
+        # con bitsandbytes, que es lo único que hay que responder aquí.
+        return False
+
+
 def load_dependencies() -> tuple[Any, Any, Any, Any, Any]:
     try:
         import numpy as np
@@ -112,12 +282,21 @@ def load_dependencies() -> tuple[Any, Any, Any, Any, Any]:
         raise RuntimeError(
             f"Dependencia local ausente: {error.name}. Ejecuta scripts/setup-local-worker.ps1."
         ) from error
+    BitsAndBytesConfig = None
+    if quantization_available():
+        try:
+            from transformers import BitsAndBytesConfig  # type: ignore[assignment]
+        except ImportError:
+            # Sin esta clase el motor sigue transcribiendo en float16: lo único que no se puede hacer
+            # es pedir una precisión cuantizada, y eso lo dice `precision_load_options` con su propio
+            # error en vez de reventar aquí y dejar sin motor local a quien nunca la pidió.
+            BitsAndBytesConfig = None
     return (
         np,
         sf,
         torch,
         (get_speech_timestamps, load_silero_vad),
-        (AutoProcessor, CohereAsrForConditionalGeneration, AutoModelForTokenClassification),
+        (AutoProcessor, CohereAsrForConditionalGeneration, AutoModelForTokenClassification, BitsAndBytesConfig),
     )
 
 
@@ -226,12 +405,32 @@ def transcribe_chunks(
     backend: str,
     sf: Any,
     torch: Any,
-    transformer_classes: tuple[Any, Any],
+    transformer_classes: tuple[Any, Any, Any, Any],
     checkpoint: Path,
     detail_prefix: str = "",
+    precision: str = DEFAULT_TRANSCRIPTION_PRECISION,
 ) -> tuple[list[dict[str, Any]], float, float, int]:
-    AutoProcessor, CohereAsrForConditionalGeneration, _ = transformer_classes
-    transcribed = matching_transcription_prefix(checkpoint, chunks)
+    AutoProcessor, CohereAsrForConditionalGeneration, _, quantization_config = transformer_classes
+    # Un checkpoint sólo sirve si es del MISMO trabajo, y con otra precisión no lo es: lo guardado
+    # con menos bits de los que este intento pide se descarta y se vuelve a transcribir. Lo contrario
+    # —lo guardado con más bits— se conserva, que es lo que hace que el peldaño de precisión de la
+    # escalera no repita trabajo (invariante 10).
+    reusable = reusable_precisions(precision)
+    transcribed = matching_transcription_prefix(checkpoint, chunks, reusable)
+    discarded = unusable_transcription_precisions(checkpoint, chunks, reusable)
+    if discarded:
+        # Con código propio: tirar trabajo ya hecho se nota en el reloj y el usuario merece saber por
+        # qué su reanudación tarda lo mismo que la primera vez. Y es lo contrario de `precision_reduced`
+        # —aquí no se baja la calidad, se paga tiempo por no bajarla—, así que meterlos en el mismo
+        # cajón obligaría a leer el texto para distinguirlos.
+        progress(
+            "transcription",
+            None,
+            f"{detail_prefix}Se vuelven a transcribir los fragmentos guardados con "
+            f"{' y '.join(discarded)}: este trabajo pide {precision} y mezclarlos entregaría un "
+            "archivo con dos calidades. Lo hecho con esta precisión o mejor se conserva.",
+            "precision_checkpoint_discarded",
+        )
     resumed_count = len(transcribed)
     if resumed_count:
         progress(
@@ -248,16 +447,18 @@ def transcribe_chunks(
         )
     started = time.perf_counter()
     release_memory(torch, backend)
-    dtype = torch.float16
+    load_options = precision_load_options(precision, torch, quantization_config, backend)
     processor = None
     model = None
     # El `finally` no es cosmético: si esta etapa muere por falta de memoria, el modelo tiene que
     # soltar el acelerador antes de que nadie intente cargarlo otra vez. Con un solo trabajo
-    # pesado a la vez, dejar el modelo colgando convertiría el reintento en un segundo OOM.
+    # pesado a la vez, dejar el modelo colgando convertiría el reintento en un segundo OOM. Y con la
+    # precisión como peldaño de la escalera importa el doble: el peldaño siguiente carga los mismos
+    # pesos con menos bits, y no sirve de nada si los de este intento siguen ocupando la tarjeta.
     try:
         processor = AutoProcessor.from_pretrained(model_id)
         model = CohereAsrForConditionalGeneration.from_pretrained(
-            model_id, dtype=dtype, device_map=device_string(backend)
+            model_id, device_map=device_string(backend), **load_options
         )
         for index in range(resumed_count, len(chunks)):
             chunk = chunks[index]
@@ -280,7 +481,11 @@ def transcribe_chunks(
                 language=language_code(locale),
             )
             text = decoded[0] if isinstance(decoded, list) else decoded
-            record = {**chunk, "text": str(text).strip()}
+            # La precisión viaja con cada fragmento y no sólo con el trabajo: un bloque puede
+            # acabar mezclado —lo que confirmó un intento en float16 se reutiliza cuando el
+            # siguiente baja a nf4 (invariante 10)— y un subtítulo entregado tiene que poder decir
+            # con qué se hizo cada trozo, no con qué se pidió que se hiciera.
+            record = {**chunk, "text": str(text).strip(), "precision": precision}
             transcribed.append(record)
             atomic_json(checkpoint, transcribed)
             progress(
@@ -303,11 +508,14 @@ def align_chunks(
     locale: str,
     backend: str,
     torch: Any,
-    transformer_classes: tuple[Any, Any, Any],
+    transformer_classes: tuple[Any, Any, Any, Any],
     checkpoint: Path,
     detail_prefix: str = "",
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], float, float, int]:
-    AutoProcessor, _, AutoModelForTokenClassification = transformer_classes
+    # El alineador se queda en float16 y no lee la precisión a propósito: nadie lo ha medido
+    # cuantizado, ni en memoria ni en calidad de los tiempos, y cuantizar lo que no se ha medido es
+    # justo lo que este trabajo existe para no hacer. Su requisito de memoria sigue siendo el suyo.
+    AutoProcessor, _, AutoModelForTokenClassification, _quantization = transformer_classes
     segments = matching_alignment_prefix(checkpoint, chunks)
     words = [word for segment in segments for word in segment["words"]]
     resumed_count = len(segments)
@@ -417,7 +625,7 @@ def align_with_retries(
     locale: str,
     backend: str,
     torch: Any,
-    transformer_classes: tuple[Any, Any, Any],
+    transformer_classes: tuple[Any, Any, Any, Any],
     checkpoint: Path,
     retries: int,
     detail_prefix: str,
@@ -481,6 +689,9 @@ def oom_metrics(attempts: list[dict[str, Any]], ladder: list[tuple[int, int]]) -
         "chunkTargetsPlannedSeconds": [plan[0] // 1_000 for plan in ladder],
         "chunkTargetsTriedSeconds": [item["chunkTargetSeconds"] for item in attempts],
         "chunkLongestSecondsTried": [item["chunkLongestSeconds"] for item in attempts],
+        # Con qué precisión falló cada intento. Sin esto, un trabajo que agotó la escalera no podría
+        # decir si llegó a probar la precisión reducida o si ni siquiera se le permitió.
+        "precisionsTried": [item.get("precision") for item in attempts],
         "oomAttempts": len(attempts),
         "attempts": attempts,
     }
@@ -513,8 +724,22 @@ def exhausted_ladder_failure(attempts: list[dict[str, Any]], ladder: list[tuple[
     justo para decidir si vale la pena reintentar.
     """
     tried = describe_chunk_sizes([item["chunkLongestSeconds"] for item in attempts])
+    # Las precisiones sólo se nombran cuando de verdad se probó más de una: decir «con la precisión
+    # float16» en el caso normal sería ruido, y callarlo cuando sí se bajó a nf4 escondería que el
+    # motor ya agotó también ese peldaño y que insistir no va a cambiar nada.
+    precisions = []
+    for item in attempts:
+        value = item.get("precision")
+        if isinstance(value, str) and value not in precisions:
+            precisions.append(value)
+    precision_note = (
+        f" También se probó con las precisiones {' y '.join(precisions)}, sin que cupiera."
+        if len(precisions) > 1
+        else ""
+    )
     return WorkerFailure(
-        f"El acelerador se quedó sin memoria con todos los tamaños de fragmento probados ({tried}). "
+        f"El acelerador se quedó sin memoria con todos los tamaños de fragmento probados ({tried})."
+        f"{precision_note} "
         "Seguir reduciendo empeoraría la transcripción sin resolver el problema, así que el motor "
         "se detiene aquí en vez de reintentar sin fin. Cierra las aplicaciones que estén usando la "
         "GPU —DaVinci Resolve, por ejemplo— y reanuda el trabajo: los fragmentos ya transcritos "
@@ -541,7 +766,32 @@ def read_oom_policy(request: dict[str, Any]) -> tuple[int, int]:
     return retries, minimum_ms
 
 
-def empty_result(request: dict[str, Any], backend: str, vad_elapsed: float) -> dict[str, Any]:
+def read_precision_policy(request: dict[str, Any]) -> tuple[str, str | None]:
+    """
+    Con qué precisión empezar y a cuál se permite bajar si falta memoria.
+
+    Igual que el suelo del fragmento, son parámetros del motor (invariante 14) y no constantes.
+    Ausente significa float16 y **sin bajada**: el motor no cambia por su cuenta la precisión con la
+    que se entrega un subtítulo. Que se permita bajar es una decisión de producto que alguien toma
+    con las cifras delante, y el que la toma la envía aquí explícitamente.
+    """
+    raw = request.get("transcription_precision")
+    precision = DEFAULT_TRANSCRIPTION_PRECISION if raw is None else str(raw)
+    if precision not in TRANSCRIPTION_PRECISIONS:
+        raise WorkerFailure(f"El motor no conoce la precisión «{precision}».", "unsupported_precision")
+    raw_fallback = request.get("transcription_fallback_precision")
+    fallback = None if raw_fallback is None else str(raw_fallback)
+    if fallback is not None and fallback not in TRANSCRIPTION_PRECISIONS:
+        raise WorkerFailure(f"El motor no conoce la precisión «{fallback}».", "unsupported_precision")
+    return precision, fallback
+
+
+def empty_result(
+    request: dict[str, Any],
+    backend: str,
+    vad_elapsed: float,
+    requested_precision: str = DEFAULT_TRANSCRIPTION_PRECISION,
+) -> dict[str, Any]:
     return {
         "provider": "local",
         "language": request["locale"],
@@ -559,6 +809,11 @@ def empty_result(request: dict[str, Any], backend: str, vad_elapsed: float) -> d
             "vadProfile": request["vad_profile"],
             "chunks": 0,
             "computeBackend": backend,
+            # Sin habla no se cargó ningún modelo, así que la lista va vacía a propósito: no se
+            # transcribió nada con ninguna precisión y decir lo contrario sería inventarlo.
+            "transcriptionPrecisionRequested": requested_precision,
+            "transcriptionPrecisions": [],
+            "transcriptionFragmentsWithoutPrecision": 0,
         },
     }
 
@@ -579,14 +834,17 @@ def transcribe(request: dict[str, Any]) -> dict[str, Any]:
     target_ms = round(float(request["chunk_target_seconds"]) * 1000)
     maximum_ms = round(float(request["chunk_maximum_seconds"]) * 1000)
     retries, minimum_target_ms = read_oom_policy(request)
+    requested_precision, fallback_precision = read_precision_policy(request)
     # La escalera se calcula una sola vez y es finita: el bucle recorre exactamente esta lista, así
-    # que no existe forma de reintentar indefinidamente aunque la GPU siga fallando.
+    # que no existe forma de reintentar indefinidamente aunque la GPU siga fallando. La precisión
+    # añade como mucho un peldaño más, y también antes de empezar.
     ladder = chunk_plan_ladder(target_ms, maximum_ms, retries, minimum_target_ms)
+    steps = transcription_steps(ladder, requested_precision, fallback_precision)
 
     if not plan_chunks(speech, ladder[0], 0):
         progress("vad", 1.0, f"{len(speech)} intervalos, 0 fragmentos")
         del waveform
-        return empty_result(request, backend, vad_elapsed)
+        return empty_result(request, backend, vad_elapsed, requested_precision)
 
     attempts: list[dict[str, Any]] = []
     # La onda ocupa RAM del equipo —cuatro bytes por muestra a 16 kHz— y la etapa pesada es de GPU.
@@ -594,9 +852,15 @@ def transcribe(request: dict[str, Any]) -> dict[str, Any]:
     # durante toda la transcripción es justo lo que empuja al agotamiento de RAM del host.
     pending_waveform: Any | None = waveform
     del waveform
-    for attempt, plan in enumerate(ladder):
-        suffix = attempt_suffix(attempt)
-        chunks = plan_chunks(speech, plan, attempt)
+    for attempt, step in enumerate(steps):
+        geometry = step["geometry"]
+        plan = step["plan"]
+        precision = step["precision"]
+        # El sufijo lo decide la GEOMETRÍA, no el número de intento: el peldaño de precisión procesa
+        # exactamente los mismos fragmentos, así que comparte checkpoint y reutiliza lo que el
+        # intento anterior confirmó en vez de volver a transcribirlo (invariante 10).
+        suffix = attempt_suffix(geometry)
+        chunks = plan_chunks(speech, plan, geometry)
         longest_seconds = longest_chunk_seconds(chunks)
         if pending_waveform is None:
             pending_waveform = read_waveform(request["audio_path"], torch, sf)
@@ -614,11 +878,16 @@ def transcribe(request: dict[str, Any]) -> dict[str, Any]:
             # barra del usuario en cada reducción. Y el aviso del OOM viaja como prefijo de cada
             # línea de esta pasada, porque un `detail` suelto lo pisa la línea siguiente y quien no
             # estuviera mirando la pantalla en ese segundo nunca se entera de que su transcripción
-            # se hizo con fragmentos más cortos.
-            detail_prefix = f"fragmentos de {longest_seconds} s tras falta de memoria · "
+            # se hizo con fragmentos más cortos —o con menos bits, que se le nota en el texto—.
+            detail_prefix = (
+                f"precisión {precision} tras falta de memoria · "
+                if geometry == steps[attempt - 1]["geometry"]
+                else f"fragmentos de {longest_seconds} s tras falta de memoria · "
+            )
             progress("transcription", 0.0, f"{detail_prefix}{len(chunks)} fragmentos")
         record: dict[str, Any] = {
             "attempt": attempt,
+            "precision": precision,
             "chunkTargetSeconds": plan[0] // 1_000,
             "chunkMaximumSeconds": plan[1] // 1_000,
             "chunkLongestSeconds": longest_seconds,
@@ -635,6 +904,7 @@ def transcribe(request: dict[str, Any]) -> dict[str, Any]:
                 transformer_classes,
                 output_dir / f"cohere-checkpoint{suffix}.json",
                 detail_prefix,
+                precision,
             )
         except Exception as error:  # noqa: BLE001 - la política decide qué se puede reintentar
             record["stage"] = "transcription"
@@ -647,16 +917,32 @@ def transcribe(request: dict[str, Any]) -> dict[str, Any]:
                 raise host_memory_failure(attempts, ladder) from error
             if kind != GPU_MEMORY:
                 raise
-            if attempt == len(ladder) - 1:
+            if attempt == len(steps) - 1:
                 raise exhausted_ladder_failure(attempts, ladder) from error
-            following = longest_chunk_seconds(plan_chunks(speech, ladder[attempt + 1], attempt + 1))
-            progress(
-                "transcription",
-                None,
-                f"Sin memoria en el acelerador con fragmentos de {longest_seconds} s; "
-                f"se reintenta con {following} s. Lo ya transcrito se conserva.",
-                "gpu_memory_retry",
-            )
+            following = steps[attempt + 1]
+            if following["geometry"] == geometry:
+                # Bajar la precisión no es una reducción más: cambia el texto que se va a entregar.
+                # Tiene código propio para que el registro del trabajo pueda decirlo meses después
+                # sin buscar una frase en español dentro de `detail`.
+                progress(
+                    "transcription",
+                    None,
+                    f"Sin memoria en el acelerador con la precisión {precision}; se reintenta con "
+                    f"{following['precision']}, que ocupa menos. El texto puede variar ligeramente "
+                    "y queda anotado en el resultado. Lo ya transcrito se conserva.",
+                    "precision_reduced",
+                )
+            else:
+                following_seconds = longest_chunk_seconds(
+                    plan_chunks(speech, following["plan"], following["geometry"])
+                )
+                progress(
+                    "transcription",
+                    None,
+                    f"Sin memoria en el acelerador con fragmentos de {longest_seconds} s; "
+                    f"se reintenta con {following_seconds} s. Lo ya transcrito se conserva.",
+                    "gpu_memory_retry",
+                )
             continue
         # A partir de aquí la transcripción de este tamaño está completa y guardada. Un OOM del
         # alineador NO puede reducir el fragmento: cambiar la geometría invalidaría ese checkpoint
@@ -697,6 +983,7 @@ def transcribe(request: dict[str, Any]) -> dict[str, Any]:
                 "alignment_memory_exhausted",
                 oom_metrics(attempts, ladder),
             ) from error
+        precisions_used, precision_unknown = used_precisions(transcribed)
         return {
             "provider": "local",
             "language": request["locale"],
@@ -721,6 +1008,14 @@ def transcribe(request: dict[str, Any]) -> dict[str, Any]:
                 "backendNotice": notice,
                 "transcriptionModel": request["transcription_model"],
                 "alignmentModel": request["alignment_model"],
+                # Con qué se hizo esto, que es distinto de con qué se pidió que se hiciera. El
+                # primero es el peldaño que salió adelante; la lista es lo que de verdad produjo
+                # cada fragmento —un bloque puede quedar mezclado al reutilizar checkpoints— y el
+                # recuento son los fragmentos de una versión anterior que no lo declaran.
+                "transcriptionPrecisionRequested": requested_precision,
+                "transcriptionPrecision": precision,
+                "transcriptionPrecisions": precisions_used,
+                "transcriptionFragmentsWithoutPrecision": precision_unknown,
                 "transcriptionFragmentsResumed": transcription_resumed,
                 "alignmentFragmentsResumed": alignment_resumed,
                 "modelsLoadedSimultaneously": False,

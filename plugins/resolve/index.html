@@ -41,6 +41,25 @@
           <option value="zh-CN">中文</option>
         </select></label>
         <label><span>Motor</span><select id="provider"><option value="local">Este equipo</option><option value="azure">Azure Speech</option></select></label>
+        <!--
+          La precisión está aquí y no sólo en la aplicación porque éste es el caso que la necesita:
+          con Resolve abierto quedan unos 3 GiB de la tarjeta ocupados sólo por estar abierto, y
+          «cierra el programa que retiene la VRAM» no es una instrucción que se le pueda dar a
+          alguien que acaba de pulsar Transcribir dentro de ese programa. El panel sigue compacto
+          (invariante 11): es un desplegable más, junto a Idioma y Motor.
+        -->
+        <label><span>Precisión</span><select id="precision"><option value="float16">Calidad máxima</option><option value="nf4">Que quepa</option></select></label>
+        <!--
+          Bajar la precisión es una decisión APARTE de la precisión elegida, y hasta ahora se
+          deducía de ella al revés: elegir «Calidad máxima» encendía sola la bajada automática a
+          nf4, que es exactamente lo contrario de lo que pide quien elige esa opción. Ahora hay
+          casilla, y dice dónde queda constancia —el panel al terminar— y dónde no: el SRT no lo
+          dice. Con «Que quepa» se apaga sola porque ya se empieza en la reducida.
+        -->
+        <label class="fallback-row" for="precision-fallback">
+          <input id="precision-fallback" type="checkbox" checked />
+          <span>Bajar la precisión si falta memoria<small id="precision-fallback-hint">Si no, el trabajo se detiene. Al terminar, el panel dice con qué precisión salió; el SRT entregado no lo dice.</small></span>
+        </label>
       </section>
 
       <section id="progress-card" class="progress-card" hidden>

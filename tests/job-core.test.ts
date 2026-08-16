@@ -64,8 +64,8 @@ test("guarda y recupera únicamente checkpoints compatibles", async () => {
   const transcription = result("Persistido.", 0, 500);
 
   await writeCompletedBlock(checkpointPath, block, transcription);
-  assert.equal((await readCompletedBlock(checkpointPath, block, "local", "es-EC"))?.text, "Persistido.");
-  assert.equal(await readCompletedBlock(checkpointPath, { ...block, startMs: 1 }, "local", "es-EC"), null);
-  assert.equal(await readCompletedBlock(checkpointPath, block, "azure", "es-EC"), null);
+  assert.equal((await readCompletedBlock(checkpointPath, block, "local", "es-EC", null))?.text, "Persistido.");
+  assert.equal(await readCompletedBlock(checkpointPath, { ...block, startMs: 1 }, "local", "es-EC", null), null);
+  assert.equal(await readCompletedBlock(checkpointPath, block, "azure", "es-EC", null), null);
   assert.match(await readFile(checkpointPath, "utf8"), /"schemaVersion": 1/);
 });

@@ -56,12 +56,12 @@ test("matar el proceso a mitad conserva los bloques ya confirmados", async () =>
 
     const recovered = [];
     for (const block of blocks) {
-      const result = await readCompletedBlock(join(directory, `block-${block.index}.json`), block, "local", "es-EC");
+      const result = await readCompletedBlock(join(directory, `block-${block.index}.json`), block, "local", "es-EC", null);
       if (result) recovered.push({ block, result });
     }
     assert.equal(recovered.length, 2, "los bloques confirmados deben sobrevivir");
     assert.equal(
-      await readCompletedBlock(join(directory, "block-2.json"), blocks[2]!, "local", "es-EC"),
+      await readCompletedBlock(join(directory, "block-2.json"), blocks[2]!, "local", "es-EC", null),
       null,
       "el bloque que no llegó a confirmarse no puede aparecer"
     );
@@ -88,7 +88,7 @@ test("un checkpoint truncado se descarta en vez de mezclarse a medias", async ()
     await truncate(path, Math.floor(size / 2));
 
     assert.equal(
-      await readCompletedBlock(path, block!, "local", "es-EC"),
+      await readCompletedBlock(path, block!, "local", "es-EC", null),
       null,
       "un JSON a medias no puede aceptarse como bloque confirmado"
     );
@@ -105,7 +105,7 @@ test("un temporal de una escritura interrumpida no se confunde con un checkpoint
     // La escritura es atómica: primero el temporal, después el rename. Si el proceso muere entre
     // ambos pasos queda el temporal y ningún archivo final.
     await writeFile(`${path}.9999.tmp`, JSON.stringify({ schemaVersion: 1, result: {} }), "utf8");
-    assert.equal(await readCompletedBlock(path, block!, "local", "es-EC"), null);
+    assert.equal(await readCompletedBlock(path, block!, "local", "es-EC", null), null);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -120,9 +120,9 @@ test("un checkpoint de otro idioma o proveedor nunca se reutiliza", async () => 
 
     // Cambiar el idioma del trabajo invalida lo transcrito con otro: reutilizarlo produciría
     // subtítulos en un idioma distinto del pedido sin avisar.
-    assert.equal(await readCompletedBlock(path, block!, "local", "en-US"), null);
-    assert.equal(await readCompletedBlock(path, block!, "azure", "es-EC"), null);
-    assert.ok(await readCompletedBlock(path, block!, "local", "es-EC"));
+    assert.equal(await readCompletedBlock(path, block!, "local", "en-US", null), null);
+    assert.equal(await readCompletedBlock(path, block!, "azure", "es-EC", null), null);
+    assert.ok(await readCompletedBlock(path, block!, "local", "es-EC", null));
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -135,7 +135,7 @@ test("un checkpoint de otro rango temporal no se acepta para este bloque", async
     const path = join(directory, "block.json");
     await writeCompletedBlock(path, blocks[0]!, resultFor(blocks[0]!, "primer bloque"));
     // Aceptarlo desplazaría diez minutos de subtítulos sin que nada lo delatara.
-    assert.equal(await readCompletedBlock(path, blocks[1]!, "local", "es-EC"), null);
+    assert.equal(await readCompletedBlock(path, blocks[1]!, "local", "es-EC", null), null);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

@@ -186,6 +186,10 @@ class FakeEngine:
     def __init__(self, oom: Callable[[str, int, float], BaseException | None] | None = None) -> None:
         self.oom = oom or (lambda stage, index, seconds: None)
         self.transcription_loads: list[str] = []
+        # Con qué precisión se cargó el modelo en cada intento, en orden. Es lo que permite a una
+        # prueba decir «revienta mientras siga en float16» sin cambiar la firma de `oom`, que usan
+        # todas las pruebas de la escalera de fragmentos.
+        self.transcription_precisions: list[str] = []
         self.alignment_loads: list[str] = []
         self.transcribed_seconds: list[float] = []
         # Fragmentos alineados en todo el trabajo, no en la carga actual. Con esto una prueba puede
@@ -200,7 +204,24 @@ class FakeEngine:
             raise failure
 
 
-def build_transformer_classes(engine: FakeEngine) -> tuple[Any, Any, Any]:
+class FakeQuantizationConfig:
+    """
+    Copia de `BitsAndBytesConfig`: sólo guarda lo que se le pidió.
+
+    Sirve para comprobar que la precisión que sale de la solicitud es la que llega a la carga del
+    modelo, que es donde de verdad cambia el texto que se entrega.
+    """
+
+    def __init__(self, **options: Any) -> None:
+        self.options = options
+
+    def describe(self) -> str:
+        if self.options.get("load_in_8bit"):
+            return "int8"
+        return str(self.options.get("bnb_4bit_quant_type", "desconocida"))
+
+
+def build_transformer_classes(engine: FakeEngine) -> tuple[Any, Any, Any, Any]:
     class FakeProcessor:
         @classmethod
         def from_pretrained(cls, model_id: str) -> "FakeProcessor":
@@ -237,8 +258,17 @@ def build_transformer_classes(engine: FakeEngine) -> tuple[Any, Any, Any]:
             self.done = 0
 
         @classmethod
-        def from_pretrained(cls, model_id: str, dtype: Any = None, device_map: Any = None) -> "FakeTranscriptionModel":
+        def from_pretrained(
+            cls,
+            model_id: str,
+            dtype: Any = None,
+            device_map: Any = None,
+            quantization_config: Any = None,
+        ) -> "FakeTranscriptionModel":
             engine.transcription_loads.append(model_id)
+            engine.transcription_precisions.append(
+                "float16" if quantization_config is None else quantization_config.describe()
+            )
             return cls()
 
         def generate(self, samples: int = 0, **_: Any) -> str:
@@ -268,7 +298,7 @@ def build_transformer_classes(engine: FakeEngine) -> tuple[Any, Any, Any]:
 
             return _Outputs()
 
-    return FakeProcessor, FakeTranscriptionModel, FakeAligner
+    return FakeProcessor, FakeTranscriptionModel, FakeAligner, FakeQuantizationConfig
 
 
 def build_dependencies(engine: FakeEngine, duration_ms: int) -> Callable[[], tuple[Any, ...]]:

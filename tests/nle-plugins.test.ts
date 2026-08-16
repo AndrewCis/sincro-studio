@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
+import { createContext, runInContext } from "node:vm";
 
 const repositoryRoot = resolve(import.meta.dirname, "..");
 
@@ -198,4 +199,216 @@ test("cuando Resolve rechaza los ajustes, el plugin averigua qué clave sobra", 
   // Un rango rechazado sí aborta: renderizar la timeline entera transcribiría mucho más de lo pedido
   // y se comería la GPU sin que nadie lo haya pedido.
   assert.match(codigo, /Mark\(In\|Out\)=/u);
+});
+
+/* ------------------------------------------------------------------------------------------------
+ * El panel de Resolve, EJECUTADO.
+ *
+ * Todo lo de arriba lee el texto de los archivos, y con eso no se puede demostrar lo único que
+ * importaba aquí: qué manda el panel cuando alguien pulsa Transcribir. La prueba de eso vivía en el
+ * banco de Electron, que se salta en cuanto no hay Electron descargado, así que el desplegable de
+ * precisión llegó con la bajada automática INVERTIDA —«Calidad máxima» la encendía sola— y la suite
+ * entera en verde.
+ *
+ * `renderer.js` es un script de navegador sin imports, así que se corre tal cual en un contexto de
+ * `node:vm` con un DOM del tamaño justo. No es un navegador y no lo pretende: lo que se ejercita es
+ * la decisión del panel, que es código propio y es donde estaba el fallo.
+ * ---------------------------------------------------------------------------------------------- */
+
+type Listener = (event: unknown) => unknown;
+
+interface FakeElement {
+  id: string;
+  textContent: string;
+  innerHTML: string;
+  className: string;
+  value: string;
+  checked: boolean;
+  disabled: boolean;
+  hidden: boolean;
+  dataset: Record<string, string>;
+  style: Record<string, string>;
+  classes: Set<string>;
+  classList: {
+    add: (name: string) => void;
+    remove: (name: string) => void;
+    toggle: (name: string, force: boolean) => void;
+    contains: (name: string) => boolean;
+  };
+  parentElement: FakeElement | null;
+  children: FakeElement[];
+  listeners: Map<string, Listener[]>;
+  addEventListener: (name: string, fn: Listener) => void;
+  append: (...nodes: FakeElement[]) => void;
+  appendChild: (node: FakeElement) => FakeElement;
+  querySelector: (selector: string) => FakeElement;
+  fire: (name: string, event?: unknown) => unknown[];
+}
+
+function fakeElement(id = ""): FakeElement {
+  const element: FakeElement = {
+    id,
+    textContent: "",
+    innerHTML: "",
+    className: "",
+    value: "",
+    checked: false,
+    disabled: false,
+    hidden: false,
+    dataset: {},
+    style: {},
+    classes: new Set<string>(),
+    classList: {
+      add: (name) => { element.classes.add(name); },
+      remove: (name) => { element.classes.delete(name); },
+      toggle: (name, force) => { if (force) element.classes.add(name); else element.classes.delete(name); },
+      contains: (name) => element.classes.has(name)
+    },
+    parentElement: null,
+    children: [],
+    listeners: new Map<string, Listener[]>(),
+    addEventListener: (name, fn) => {
+      element.listeners.set(name, [...element.listeners.get(name) ?? [], fn]);
+    },
+    append: (...nodes) => { element.children.push(...nodes); },
+    appendChild: (node) => { element.children.push(node); return node; },
+    // El panel busca la opción de Azure dentro del desplegable de motor: se devuelve un nodo suelto
+    // porque lo único que hace con él es marcarlo desactivado.
+    querySelector: () => fakeElement(),
+    fire: (name, event = { target: element }) => (element.listeners.get(name) ?? []).map((fn) => fn(event))
+  };
+  return element;
+}
+
+interface PanelRun {
+  /** Lo que el panel mandó por el puente al pulsar Transcribir. */
+  sent: Record<string, unknown>;
+  message: string;
+  state: string;
+  fallbackDisabled: boolean;
+}
+
+/**
+ * Arranca el panel real y pulsa Transcribir.
+ *
+ * `precision` y `fallbackChecked` son lo que el usuario deja puesto antes de pulsar; `result` es lo
+ * que devuelve el puente, que es donde ahora viaja la precisión con la que se transcribió de verdad.
+ */
+async function runResolvePanel(options: {
+  precision: string;
+  fallbackChecked?: boolean;
+  provider?: string;
+  result?: Record<string, unknown>;
+}): Promise<PanelRun> {
+  const ids = [
+    "message", "tracks", "timeline-name", "project-name", "engine-status", "provider", "locale",
+    "precision", "precision-fallback", "transcribe", "refresh", "open-output", "progress-card",
+    "progress-detail", "progress-value", "progress-bar"
+  ];
+  const elements = new Map(ids.map((id) => [id, fakeElement(id)]));
+  for (const element of elements.values()) element.parentElement = fakeElement();
+  elements.get("locale")!.value = "es-EC";
+  elements.get("provider")!.value = options.provider ?? "local";
+  elements.get("precision")!.value = options.precision;
+  elements.get("precision-fallback")!.checked = options.fallbackChecked ?? true;
+
+  const sent: Array<Record<string, unknown>> = [];
+  const documentListeners = new Map<string, Listener>();
+  const document = {
+    addEventListener: (name: string, fn: Listener) => { documentListeners.set(name, fn); },
+    createElement: () => fakeElement(),
+    querySelector: (selector: string) => elements.get(selector.replace("#", "")) ?? fakeElement()
+  };
+  const window = {
+    addEventListener: () => {},
+    sincroResolve: {
+      getContext: () => Promise.resolve({
+        timelineName: "Timeline 1",
+        projectName: "Proyecto",
+        rangeSource: "playhead",
+        rangeDurationMs: 60_000,
+        currentTimecode: "01:00:00:00",
+        tracks: [{ index: 1, name: "Diálogo", role: "dialogue", enabled: true, itemCount: 3, subtype: "stereo" }],
+        recommendedTrackIndexes: [1]
+      }),
+      refreshBridge: () => Promise.resolve({ azureReady: false }),
+      transcribe: (request: Record<string, unknown>) => {
+        sent.push(request);
+        return Promise.resolve({
+          srtPath: "C:/salida/timeline.srt",
+          cueCount: 12,
+          imported: true,
+          subtitleTrackReady: true,
+          ...options.result
+        });
+      },
+      openOutput: () => Promise.resolve(),
+      onProgress: () => {}
+    }
+  };
+
+  const sandbox = { window, document, console };
+  createContext(sandbox);
+  runInContext(await source("plugins/resolve/renderer.js"), sandbox);
+
+  documentListeners.get("DOMContentLoaded")!({});
+  // Un turno del bucle basta: `loadContext` sólo espera dos promesas ya resueltas.
+  await new Promise((done) => { setTimeout(done, 0); });
+  await Promise.all(elements.get("transcribe")!.fire("click"));
+
+  return {
+    sent: sent[0] ?? {},
+    message: elements.get("message")!.textContent,
+    state: elements.get("message")!.dataset.state ?? "",
+    fallbackDisabled: elements.get("precision-fallback")!.disabled
+  };
+}
+
+test("elegir «Calidad máxima» en el panel de Resolve NO enciende la bajada automática", async () => {
+  // El fallo era una condición invertida: la bajada se deducía del desplegable y se encendía
+  // justamente con «Calidad máxima». Es decir, la única opción que promete no cambiar nada era la
+  // única que autorizaba cambiarlo, y desde el panel no se podía apagar. Ahora lo decide la casilla.
+  const conCasilla = await runResolvePanel({ precision: "float16", fallbackChecked: true });
+  assert.equal(conCasilla.sent.precision, "float16");
+  assert.equal(conCasilla.sent.precisionFallback, true);
+
+  const sinCasilla = await runResolvePanel({ precision: "float16", fallbackChecked: false });
+  assert.equal(sinCasilla.sent.precision, "float16");
+  assert.equal(sinCasilla.sent.precisionFallback, false, "la casilla apagada tiene que llegar apagada");
+
+  // Con «Que quepa» no hay nada que bajar, y la casilla se apaga a la vista en vez de quedarse
+  // marcada prometiendo una reacción que no puede ocurrir.
+  const queQuepa = await runResolvePanel({ precision: "nf4", fallbackChecked: true });
+  assert.equal(queQuepa.sent.precision, "nf4");
+  assert.equal(queQuepa.sent.precisionFallback, false);
+  assert.equal(queQuepa.fallbackDisabled, true);
+});
+
+test("el panel de Resolve dice con qué precisión salió el SRT, y dice cuándo no lo sabe", async () => {
+  // Desde Resolve no hay pantalla de resultado: el único rastro de una bajada era el prefijo de la
+  // barra de progreso, que desaparece al terminar. Un montajista podía entregar un SRT hecho en
+  // parte con cuatro bits sin enterarse nunca.
+  const bajada = await runResolvePanel({
+    precision: "float16",
+    result: { transcriptionPrecision: "float16", transcriptionPrecisionsUsed: ["float16", "nf4"] }
+  });
+  assert.equal(bajada.state, "success");
+  assert.match(bajada.message, /Se pidió float16 y parte salió con float16 \+ nf4/u);
+  assert.match(bajada.message, /El SRT entregado no lo dice/u);
+
+  const sinBajada = await runResolvePanel({
+    precision: "float16",
+    result: { transcriptionPrecision: "float16", transcriptionPrecisionsUsed: ["float16"] }
+  });
+  assert.match(sinBajada.message, /Precisión float16\./u);
+  assert.doesNotMatch(sinBajada.message, /bajó la precisión/u);
+
+  // Y el dato ausente se dice como dato ausente: que el trabajo no declare ninguna precisión no
+  // puede leerse igual que «no se bajó nada».
+  const sinDato = await runResolvePanel({ precision: "float16", result: { transcriptionPrecisionsUsed: [] } });
+  assert.match(sinDato.message, /No consta con qué precisión se transcribió/u);
+
+  // Azure no tiene precisión que declarar y el panel no se la inventa.
+  const azure = await runResolvePanel({ precision: "float16", provider: "azure" });
+  assert.doesNotMatch(azure.message, /recisión/u);
 });

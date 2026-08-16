@@ -19,6 +19,13 @@ header strong,header small { display:block; } header strong { font-family:Georgi
 .track-row input { accent-color:var(--green); } .track-index{color:#8fb79b;font-size:9px;font-weight:800}.track-copy{min-width:0}.track-copy strong,.track-copy small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.track-copy strong{font-size:10px}.track-copy small{margin-top:3px;color:var(--muted);font-size:8px}
 .role { padding:4px 5px;border-radius:5px;color:#b9c0ba;background:#2b312c;font-size:7px;font-weight:800;letter-spacing:.4px}.role.dialogue{color:#b8d8c2;background:#294032}.role.music{color:#d2b79f;background:#3a3028}.role.effects{color:#c3b7d4;background:#332d3a}
 .compact-settings { display:grid;grid-template-columns:1fr 1fr;gap:8px; }.compact-settings label>span{display:block;margin:0 0 5px;color:var(--muted);font-size:8px;font-weight:700}.compact-settings select{width:100%;height:34px;padding:0 9px;border:1px solid var(--line);border-radius:8px;color:var(--ink);background:#1b201c;outline:0;font-size:9px}
+/* La casilla cruza las dos columnas y no ocupa una: su explicación es una frase, no una etiqueta.
+   Apagada se atenúa entera para que se vea que no está en juego, no sólo el cuadradito. */
+.fallback-row { grid-column:1 / -1;display:grid;grid-template-columns:16px 1fr;gap:7px;align-items:start;cursor:pointer }
+.fallback-row input { margin:1px 0 0;accent-color:var(--green) }
+.compact-settings .fallback-row>span { margin:0;color:var(--ink);font-size:8px;font-weight:700 }
+.fallback-row small { display:block;margin-top:3px;color:var(--muted);font-size:8px;font-weight:400;line-height:1.45 }
+.fallback-row.disabled { opacity:.45;cursor:default }
 .progress-card>div:first-child{display:flex;justify-content:space-between;font-size:9px}.progress-track{height:5px;margin-top:9px;overflow:hidden;border-radius:5px;background:#303731}.progress-track i{display:block;width:0;height:100%;border-radius:5px;background:linear-gradient(90deg,var(--green),#9bc9a9);transition:width .2s ease}
 .primary { height:42px;border:0;border-radius:9px;color:white;background:#4d8561;font-weight:800;box-shadow:0 8px 22px rgba(40,90,59,.2)}.primary:hover{background:#58956d}.primary:disabled{opacity:.45}
 .message { min-height:28px;margin:0;color:var(--muted);font-size:8px;line-height:1.5;text-align:center}.message[data-state="error"]{color:#e1a99d}.message[data-state="success"]{color:#a9d2b6}

@@ -1,6 +1,14 @@
 import type { DesktopStage, OutputFormat } from "../../desktop/src/contracts.js";
-import { TRANSCRIPTION_MODEL_CATALOG, type ProviderId } from "../../../packages/provider-contracts/src/index.js";
+import {
+  DEFAULT_TRANSCRIPTION_PRECISION,
+  TRANSCRIPTION_MODEL_CATALOG,
+  TRANSCRIPTION_PRECISION_CATALOG,
+  transcriptionPrecisionRequirementMiB,
+  type ProviderId,
+  type TranscriptionPrecision
+} from "../../../packages/provider-contracts/src/index.js";
 import { composeSubtitles } from "../../../packages/subtitle-core/src/index.js";
+import { numberLocale, type UiLanguage } from "./i18n.js";
 
 export const STAGE_IDS: DesktopStage[] = [
   "analyzing",
@@ -64,6 +72,114 @@ export function transcriptionModelLabel(provider: ProviderId): string {
   }
   const local = TRANSCRIPTION_MODEL_CATALOG.local;
   return `(${local.vad} · ${local.transcription} · ${local.alignment})`;
+}
+
+/**
+ * Una cifra medida escrita como la escribe el idioma que se está mirando.
+ *
+ * Existe porque convivían dos separadores decimales en la misma frase: la velocidad salía con
+ * `toFixed(1)` —«2.6» con punto— y la divergencia con `String()` —«0.34»—, y las dos se insertaban
+ * tal cual en las nueve traducciones, así que en español se leía «2.6 veces» junto a «0,34» escrito
+ * a mano en otro sitio. Un número mal puntuado en la frase que decide si alguien acepta cambiar de
+ * precisión no es un detalle tipográfico: es la cifra que se le pide que crea.
+ */
+function measuredNumber(value: number, language: UiLanguage, maximumFractionDigits: number): string {
+  // Sin separador de millares a propósito. Lo que se unifica es la COMA DECIMAL, que es lo que
+  // chirriaba; agrupar además dejaría «2.900 MiB» en español junto a los «5900 MiB» que escribe el
+  // mensaje del motor y a los «MiB» sueltos del resto de la interfaz, cambiando una inconsistencia
+  // por otra. Y en español el punto de millar se confunde con el decimal en cifras cortas.
+  return value.toLocaleString(numberLocale(language), { maximumFractionDigits, useGrouping: false });
+}
+
+/** Memoria en MiB, escrita como en el resto de la aplicación: entera y sin agrupar. */
+export function formatMemoryMiB(value: number, language: UiLanguage): string {
+  return measuredNumber(Math.round(value), language, 0);
+}
+
+/**
+ * Los valores medidos de una precisión, listos para entrar en una frase traducida.
+ *
+ * Salen del catálogo y no de la interfaz: son mediciones, y el día que se repitan sobre el corpus
+ * real tienen que cambiar en un sitio, no en nueve idiomas.
+ *
+ * `speed` es el tiempo de `generate()` sobre un fragmento de 120 s, **no** lo que tarda el trabajo:
+ * sobre 24 minutos de material la ventaja de nf4 fue de 2,07× (31,0 s frente a 15,0 s) y no de
+ * 2,6×, porque cargar el modelo cuantizado cuesta casi el doble y ni el VAD ni el alineador cambian.
+ * Por eso las frases dicen «genera N veces más rápido» y nombran el fragmento: presentar el 2,6×
+ * como la mejora del trabajo sería usar una medición para responder a otra pregunta. Una precisión
+ * más lenta que la referencia devuelve un factor menor que 1 y la frase lo diría igual de mal, así
+ * que esta función no se usa para 8 bits, que la interfaz no ofrece.
+ *
+ * `estimated` dice si la memoria que se enseña está medida o extrapolada, porque el catálogo lo
+ * distingue y hasta ahora la interfaz no: «Necesita 2900 MiB» se leía con el mismo tono que los
+ * 5900 medidos sobre 189 minutos.
+ */
+export interface PrecisionFacts {
+  /** Lo que rellena los marcadores de la frase traducida, ya escrito para leerse. */
+  values: { required: string; speed: string; divergence: string; words: string };
+  /** El mismo requisito en número, para comparar y para volver a formatearlo donde haga falta. */
+  requiredMiB: number;
+  estimated: boolean;
+}
+
+export function precisionFacts(precision: TranscriptionPrecision, language: UiLanguage): PrecisionFacts {
+  const profile = TRANSCRIPTION_PRECISION_CATALOG[precision];
+  const requiredMiB = transcriptionPrecisionRequirementMiB(precision);
+  return {
+    values: {
+      required: formatMemoryMiB(requiredMiB, language),
+      speed: measuredNumber(1 / profile.relativeGenerationTime, language, 1),
+      divergence: measuredNumber(profile.divergenceFromFloat16Percent ?? 0, language, 2),
+      words: measuredNumber(profile.divergenceSampleWords, language, 0)
+    },
+    requiredMiB,
+    // Sólo si el número que se acaba enseñando es el extrapolado: cuando manda el suelo del
+    // alineador, la cifra visible ya no es la extrapolada y llamarla «estimada» sería otra
+    // imprecisión, de las que este bloque existe para quitar.
+    estimated: profile.requirementBasis === "extrapolated" && requiredMiB === profile.minimumFreeMemoryMiB
+  };
+}
+
+/**
+ * Con qué precisión salió un trabajo, resumido para poder pintarlo igual en los dos sitios.
+ *
+ * Vive aquí y no dentro de la pantalla de resultado porque hacen falta dos vistas del mismo dato: la
+ * tarjeta del trabajo suelto y **la fila de la cola**, donde hasta ahora no se veía nada. Un lote de
+ * diez archivos podía salir entero en nf4 sin que la interfaz lo dijera una sola vez, porque el aviso
+ * vivía dentro del panel de resultado y `runQueue` lo borra al empezar.
+ *
+ * `missing` no es «no hubo degradación»: es que el trabajo no declaró ninguna precisión, y eso puede
+ * ser un fallo aguas arriba. Antes esos dos casos se veían igual —el bloque desaparecía— y ésa es
+ * justo la confusión que no puede quedar.
+ *
+ * Devuelve `null` cuando no hay nada que decir: Azure no tiene precisión que declarar y fingir una
+ * sería inventarla.
+ */
+export interface TranscriptionPrecisionNote {
+  missing: boolean;
+  differs: boolean;
+  /** Las precisiones que produjeron el texto, ya unidas para leerlas: «float16 + nf4». */
+  used: string;
+  requested: TranscriptionPrecision;
+  unknownFragments: number;
+}
+
+export function transcriptionPrecisionNote(result: {
+  provider: "local" | "azure";
+  transcriptionPrecision?: TranscriptionPrecision | null;
+  transcriptionPrecisionsUsed?: TranscriptionPrecision[];
+  transcriptionFragmentsWithoutPrecision?: number;
+}): TranscriptionPrecisionNote | null {
+  if (result.provider !== "local") return null;
+  const used = result.transcriptionPrecisionsUsed ?? [];
+  const requested = result.transcriptionPrecision ?? DEFAULT_TRANSCRIPTION_PRECISION;
+  return {
+    missing: used.length === 0,
+    differs: used.some((item) => item !== requested),
+    used: used.join(" + "),
+    requested,
+    unknownFragments: result.transcriptionFragmentsWithoutPrecision ?? 0
+  };
 }
 
 export function channelPositionLabel(channelIndex: number, channels: number, channelLayout: string): string {

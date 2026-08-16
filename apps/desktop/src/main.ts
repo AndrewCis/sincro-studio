@@ -27,6 +27,14 @@ import {
 } from "../../../packages/platform-core/src/index.js";
 import { inspectPythonRuntime } from "../../../packages/python-runtime/src/index.js";
 import {
+  DEFAULT_TRANSCRIPTION_PRECISION,
+  isTranscriptionPrecision
+} from "../../../packages/provider-contracts/src/index.js";
+import {
+  localEngineMemoryReport,
+  type LocalEngineMemoryReport
+} from "../../../packages/providers/src/local.js";
+import {
   DEFAULT_SUBTITLE_CONFIG,
   evaluateQc,
   MIN_GAP_RANGE_MS,
@@ -144,6 +152,13 @@ const studioSessions = new Map<string, {
    */
   minGapMs: number;
   words: StudioSourceDocument["words"];
+  /**
+   * Con qué se transcribió el texto que se está revisando, leído del resultado normalizado.
+   *
+   * Viaja en la sesión porque el `.qa.json` que se escribe al guardar es el único que acaba en la
+   * carpeta del usuario, junto al SRT entregado. `null` cuando el archivo no lo declaraba.
+   */
+  transcription: Awaited<ReturnType<typeof readStudioSource>>["transcription"];
 }>();
 const repositoryRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 
@@ -570,6 +585,13 @@ async function executeNleJob(
     maxLines: 2,
     outputFormat: "srt",
     translationTarget: null,
+    // La precisión la elige el panel del NLE, que es donde está la persona. Ausente significa la de
+    // fábrica, igual que en la aplicación.
+    ...(request.precision ? { precision: request.precision } : {}),
+    ...(request.precisionFallback === true ? { precisionFallback: true } : {}),
+    // Y de dónde vino, que es lo que impide que el mensaje de falta de memoria le pida cerrar el
+    // programa desde el que acaba de lanzar la transcripción.
+    launchedFrom: request.host,
     exportSettings: {
       destination: "sincro-folder",
       embedSubtitles: false
@@ -776,7 +798,8 @@ async function openStudio(value: unknown) {
     sourceStartMs: Math.round(request.startSeconds * 1_000),
     durationMs,
     minGapMs,
-    words: source.words
+    words: source.words,
+    transcription: source.transcription
   });
   while (studioSessions.size > 20) studioSessions.delete(studioSessions.keys().next().value!);
   return {
@@ -977,6 +1000,9 @@ function registerIpc(): void {
       mediaDurationMs: session.durationMs,
       minGapMs: layout.minGapMs ?? session.minGapMs,
       words: session.words,
+      // Con qué se transcribió lo que se está entregando. Es el único `.qa.json` que viaja con el
+      // archivo, así que si esto no viaja el dato no sale de la aplicación.
+      ...(session.transcription ? { transcription: session.transcription } : {}),
       ...(formats ? { formats } : {})
     });
     if (result.srtPath) approvedOutputs.add(resolve(result.srtPath));
@@ -1135,6 +1161,17 @@ function registerIpc(): void {
   ipcMain.handle("storage:policy:save", async (_event, value: unknown): Promise<DesktopRetentionPolicy> =>
     writeRetentionPolicy(retentionPolicyPath, normalizeRetentionPolicy(value)));
 
+  /**
+   * Lo que hay de memoria libre ahora mismo, frente a lo que pide cada precisión.
+   *
+   * No decide nada: devuelve el informe para que la interfaz pueda ofrecer. El motor sigue teniendo
+   * su propia puerta —un trabajo puede empezar desde la cola o desde el puente NLE, sin nadie a
+   * quien preguntar—, pero esa puerta ya sólo se cierra por debajo de donde hay evidencia.
+   */
+  ipcMain.handle("compute:memory", async (_event, value: unknown): Promise<LocalEngineMemoryReport> => {
+    const precision = isTranscriptionPrecision(value) ? value : DEFAULT_TRANSCRIPTION_PRECISION;
+    return localEngineMemoryReport(await detectComputeCapabilities(), precision);
+  });
   ipcMain.handle("compute:capabilities", async (): Promise<DesktopComputeCapabilities> => {
     const capabilities = await detectComputeCapabilities();
     return {

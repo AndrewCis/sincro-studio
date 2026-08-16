@@ -3,6 +3,10 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
+import {
+  isTranscriptionPrecision,
+  type TranscriptionPrecision
+} from "../../../packages/provider-contracts/src/index.js";
 import type { DesktopJobProgress, DesktopJobResult, StartLocalJobRequest } from "./contracts.js";
 import { SUPPORTED_LOCALES } from "./validation.js";
 
@@ -26,6 +30,16 @@ export interface NleBridgeJobRequest {
    * Ausente es «cliente anterior a las marcas»: se conserva el salto de siempre.
    */
   audioStartsAtPlacement?: boolean;
+  /**
+   * Con cuántos bits transcribe el motor local, elegido en el panel del NLE.
+   *
+   * Está aquí y no sólo en la aplicación porque es el caso que lo motiva: desde Resolve, cerrar el
+   * programa que retiene la VRAM no es una opción, así que la única salida real tiene que poder
+   * elegirse sin salir del panel. Ausente es la precisión de fábrica.
+   */
+  precision?: StartLocalJobRequest["precision"];
+  /** Si el motor puede bajar la precisión cuando falte memoria. Ausente es «no». */
+  precisionFallback?: boolean;
 }
 
 export interface NleBridgeJobSnapshot {
@@ -39,6 +53,17 @@ export interface NleBridgeJobSnapshot {
     warningCount: number;
     elapsedMs: number;
     placementOffsetMs: number;
+    /**
+     * Con qué se pidió transcribir, y con qué se transcribió de verdad.
+     *
+     * Vuelven las dos porque el plugin es el caso que motiva todo esto: desde el NLE la bajada
+     * automática puede activarse y ahí no hay pantalla de resultado que la cuente, así que sin este
+     * dato un montajista entrega un SRT hecho en parte con cuatro bits sin manera de saberlo. Como
+     * en el resto del proyecto, ausencia no se rellena: Azure y los trabajos anteriores a este campo
+     * salen con `null` y lista vacía en vez de con una precisión inventada.
+     */
+    transcriptionPrecision: TranscriptionPrecision | null;
+    transcriptionPrecisionsUsed: TranscriptionPrecision[];
   } | null;
   error: string;
 }
@@ -139,12 +164,20 @@ async function validateJobRequest(value: unknown): Promise<NleBridgeJobRequest> 
   if (!Number.isFinite(placementOffsetMs) || placementOffsetMs < 0 || placementOffsetMs > 86_400_000) {
     throw new Error("La posición del cabezal no es válida.");
   }
+  // Una precisión que el motor no conoce se rechaza aquí y no dentro del worker: llegar hasta allí
+  // significa haber renderizado el audio de la timeline entera para morir después.
+  if (request.precision !== undefined && !isTranscriptionPrecision(request.precision)) {
+    throw new Error("La precisión del motor no es válida.");
+  }
   return {
     ...(request as NleBridgeJobRequest),
     placementOffsetMs: Math.round(placementOffsetMs),
     // Sólo cierto explícito cuenta: cualquier otra cosa que llegue por el puente —ausente, cadena,
     // número— se trata como el comportamiento de siempre, que es el que no pierde audio.
-    audioStartsAtPlacement: (request as NleBridgeJobRequest).audioStartsAtPlacement === true
+    audioStartsAtPlacement: (request as NleBridgeJobRequest).audioStartsAtPlacement === true,
+    // Misma regla para la bajada de precisión, y por el mismo motivo de fondo: lo que cambia el
+    // texto entregado sólo se activa con un sí explícito.
+    precisionFallback: (request as NleBridgeJobRequest).precisionFallback === true
   };
 }
 
@@ -251,7 +284,9 @@ export class NleBridge {
         cueCount: result.cueCount,
         warningCount: result.warningCount,
         elapsedMs: result.elapsedMs,
-        placementOffsetMs: request.placementOffsetMs
+        placementOffsetMs: request.placementOffsetMs,
+        transcriptionPrecision: result.transcriptionPrecision ?? null,
+        transcriptionPrecisionsUsed: result.transcriptionPrecisionsUsed ?? []
       };
     } catch (error) {
       snapshot.state = "error";

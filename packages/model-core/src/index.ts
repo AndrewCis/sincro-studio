@@ -12,6 +12,10 @@
 
 import { readFile, readdir, stat, statfs } from "node:fs/promises";
 import { join } from "node:path";
+import {
+  LOCAL_ENGINE_ALIGNMENT_MINIMUM_FREE_MEMORY_MIB,
+  TRANSCRIPTION_PRECISION_CATALOG
+} from "../../provider-contracts/src/index.js";
 
 export * from "./download.js";
 export * from "./cleanup.js";
@@ -50,8 +54,11 @@ export const MODEL_CATALOG: readonly ModelDescriptor[] = [
     approximateBytes: Math.round(4.14 * GIB),
     neededFor: "Transcribir en este equipo. Sin él sólo queda la ruta de Azure.",
     requirement: "required",
-    // Pico real medido sobre 189 minutos de material: 5.854 MiB. Ver `providers/local.ts`.
-    minimumFreeMemoryMiB: 5_900,
+    // La cifra del modelo depende de con cuántos bits se cargue, así que vive en el catálogo de
+    // precisión y no aquí duplicada. Ésta es la de float16, la precisión de fábrica: pico real
+    // medido sobre 189 minutos de material, 5.854 MiB. Con una precisión cuantizada el requisito
+    // baja, y quien lo resuelve es `transcriptionPrecisionRequirementMiB`.
+    minimumFreeMemoryMiB: TRANSCRIPTION_PRECISION_CATALOG.float16.minimumFreeMemoryMiB,
     license: "Apache-2.0"
   },
   {
@@ -61,7 +68,9 @@ export const MODEL_CATALOG: readonly ModelDescriptor[] = [
     approximateBytes: Math.round(1.85 * GIB),
     neededFor: "Calcular el tiempo exacto de cada palabra. Sin él no hay subtítulos sincronizados.",
     requirement: "required",
-    minimumFreeMemoryMiB: 2_000,
+    // El alineador no se cuantiza y nadie lo ha medido cuantizado, así que su requisito no depende
+    // de la precisión: es el suelo que la transcripción cuantizada no puede bajar.
+    minimumFreeMemoryMiB: LOCAL_ENGINE_ALIGNMENT_MINIMUM_FREE_MEMORY_MIB,
     license: "Apache-2.0"
   },
   {

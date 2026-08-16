@@ -1,7 +1,9 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { canReuseTranscribedPrecision, isTranscriptionPrecision } from "../../provider-contracts/src/index.js";
 import type {
   ProviderId,
+  TranscriptionPrecision,
   TranscriptSegment,
   TranscriptionResult,
   VadInterval,
@@ -151,11 +153,49 @@ function looksLikeResult(value: unknown): value is TranscriptionResult {
     && Boolean(result.metrics && typeof result.metrics === "object");
 }
 
+/**
+ * Si un bloque ya terminado sirve para un trabajo que pide `requested`.
+ *
+ * Un bloque guardado con menos bits de los que ahora se piden **no es el mismo trabajo**: devolverlo
+ * entrega una calidad que nadie pidió y, peor, la entrega mezclada con la de los bloques que sí se
+ * transcriban ahora. Al revés no hay problema: un bloque hecho en float16 vale para quien pide nf4,
+ * y volver a transcribirlo sólo gastaría tarjeta para empeorarlo.
+ *
+ * Los fragmentos que no declaran precisión —checkpoints anteriores a ese campo— se aceptan: cuando
+ * se escribieron el motor sólo sabía cargar float16, así que no pueden ser menos fieles de lo que
+ * hoy se pide. Lo que sí queda es el recuento, que llega al archivo entregado.
+ */
+export function blockPrecisionIsReusable(
+  result: TranscriptionResult,
+  requested: TranscriptionPrecision
+): boolean {
+  return transcriptionPrecisionUsage(result).used.every((used) => canReuseTranscribedPrecision(used, requested));
+}
+
+/**
+ * Lee un bloque terminado, o `null` si no sirve para este trabajo.
+ *
+ * `requestedPrecision` es la precisión con la que este trabajo va a transcribir lo que le falte.
+ * **La ruta local tiene que pasarla siempre**: sin ella, un trabajo relanzado en «calidad máxima»
+ * reutiliza los bloques que otra ejecución dejó en nf4 y entrega un archivo mezclado sin que nada
+ * lo delate. Se deja opcional porque Azure no tiene precisión que comparar y porque un bloque de
+ * antes de este campo no declara ninguna, no porque omitirla sea inocuo.
+ */
 export async function readCompletedBlock(
   path: string,
   block: TranscriptionBlock,
   provider: ProviderId,
-  locale: string
+  locale: string,
+  /**
+   * Con cuántos bits se está pidiendo transcribir, para no reutilizar un bloque hecho con menos.
+   *
+   * **Sin valor por defecto a propósito.** Lo tenía —`= null`, es decir «no compruebes»— y así fue
+   * como la CLI se quedó sin la comprobación: quien añadió el guardián lo cableó en la ruta de
+   * escritorio y el valor por defecto dejó el otro camino intacto y en verde. Un guardián que se
+   * puede omitir olvidándose de un argumento no es un guardián. `null` sigue siendo legítimo —un
+   * proveedor sin precisión, como Azure— pero hay que escribirlo.
+   */
+  requestedPrecision: TranscriptionPrecision | null
 ): Promise<TranscriptionResult | null> {
   try {
     const checkpoint = JSON.parse(await readFile(path, "utf8")) as Partial<BlockCheckpoint>;
@@ -169,6 +209,18 @@ export async function readCompletedBlock(
       || checkpoint.result.provider !== provider
       || checkpoint.result.language !== locale
     ) return null;
+    // El archivo NO se borra, y aquí conviene ser exacto sobre qué protege eso y qué no.
+    //
+    // No borrarlo es lo correcto en esta función: decidir que un bloque no sirve para ESTE trabajo
+    // no autoriza a destruir el trabajo de otro (invariante 10). Pero **no es una garantía de que
+    // sobreviva**: la carpeta reanudable se nombra con una huella que no incluye la precisión, así
+    // que el trabajo que ahora rechaza este bloque va a escribir el suyo encima en cuanto lo
+    // termine. Quien lea esto buscando esa garantía tiene que saber que no está aquí.
+    //
+    // Se deja así a propósito en vez de meter la precisión en la huella: duplicaría la carpeta de
+    // checkpoints por cada precisión, y el caso que importa —bajar a nf4 por falta de memoria y
+    // volver a subir— reutiliza lo de float16 sin problema porque es más fiel que lo que se pide.
+    if (requestedPrecision && !blockPrecisionIsReusable(checkpoint.result, requestedPrecision)) return null;
     return checkpoint.result;
   } catch {
     return null;
@@ -192,4 +244,73 @@ export async function writeCompletedBlock(
   const temporary = `${path}.${process.pid}.tmp`;
   await writeFile(temporary, `${JSON.stringify(checkpoint, null, 2)}\n`, "utf8");
   await rename(temporary, path);
+}
+
+export interface TranscriptionPrecisionUsage {
+  /** Precisiones que de verdad produjeron texto, en el orden en que aparecieron. */
+  used: TranscriptionPrecision[];
+  /**
+   * Las que se pidieron. Es una lista y no un valor porque el dato vive en cada bloque y consolidar
+   * no puede decidir cuál de dos es la verdadera: si aparecieran dos, el archivo debe decir dos.
+   */
+  requested: TranscriptionPrecision[];
+  /**
+   * Fragmentos que no declaran con cuál se hicieron: checkpoints anteriores a este campo, y también
+   * los que declaran algo que este motor no sabe cargar.
+   */
+  fragmentsWithoutPrecision: number;
+}
+
+function readPrecisionUsage(
+  metadata: Record<string, unknown> | undefined,
+  usage: TranscriptionPrecisionUsage
+): void {
+  if (!metadata) return;
+  const declared = metadata.transcriptionPrecisions;
+  if (Array.isArray(declared)) {
+    for (const value of declared) {
+      if (isTranscriptionPrecision(value)) {
+        if (!usage.used.includes(value)) usage.used.push(value);
+        continue;
+      }
+      // Una precisión que no se reconoce —un checkpoint corrupto o escrito por otra versión— se
+      // CUENTA, no se descarta. Filtrarla en silencio dejaba un archivo entregado afirmando que todo
+      // salió con las precisiones que sí se reconocieron, que es exactamente la invención que este
+      // bloque existe para evitar.
+      usage.fragmentsWithoutPrecision += 1;
+    }
+  }
+  const requested = metadata.transcriptionPrecisionRequested;
+  if (isTranscriptionPrecision(requested) && !usage.requested.includes(requested)) {
+    usage.requested.push(requested);
+  }
+  const unknown = metadata.transcriptionFragmentsWithoutPrecision;
+  if (typeof unknown === "number" && Number.isFinite(unknown) && unknown > 0) {
+    usage.fragmentsWithoutPrecision += Math.round(unknown);
+  }
+}
+
+/**
+ * Con qué precisión se transcribió de verdad un resultado, bloque a bloque.
+ *
+ * Sirve para lo único que importa aquí: que el archivo entregado pueda decir con qué se hizo. Un
+ * trabajo largo son varios bloques y cada uno pudo acabar con una precisión distinta —basta con que
+ * la GPU se llenara a mitad y la escalera bajara los bits en uno solo—, así que quedarse con la del
+ * último bloque afirmaría sobre el archivo entero algo que sólo vale para su final.
+ *
+ * Lee de `longForm.blocks[].metadata` cuando el resultado está consolidado y de la metadata suelta
+ * cuando es de un bloque único, para que sirva igual en la ruta de escritorio y en la CLI.
+ */
+export function transcriptionPrecisionUsage(result: TranscriptionResult): TranscriptionPrecisionUsage {
+  const usage: TranscriptionPrecisionUsage = { used: [], requested: [], fragmentsWithoutPrecision: 0 };
+  const longForm = result.metadata?.longForm as { blocks?: unknown } | undefined;
+  const blocks = Array.isArray(longForm?.blocks) ? longForm.blocks : null;
+  if (blocks) {
+    for (const block of blocks) {
+      readPrecisionUsage((block as { metadata?: Record<string, unknown> })?.metadata, usage);
+    }
+    return usage;
+  }
+  readPrecisionUsage(result.metadata as Record<string, unknown> | undefined, usage);
+  return usage;
 }

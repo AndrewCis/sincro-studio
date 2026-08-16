@@ -438,6 +438,57 @@ test("las dos rutas de trabajo registran bloques, checkpoints y fallos", async (
   assert.match(local, /workerMetrics/u, "las métricas de la política no llegan al registro");
 });
 
+/**
+ * Todos los nombres de evento que un archivo escribe, incluidos los que elige una condición.
+ *
+ * `event:` no siempre lleva una cadena pegada: dos sitios deciden el nombre con un ternario —según
+ * el código que devuelve el worker, o según si el usuario canceló—. Por eso se recorta el trozo que
+ * va de `event:` hasta la siguiente propiedad del objeto y se sacan de ahí las cadenas que son el
+ * valor: la que abre el trozo y las que van detrás de un `?` o de un `:`. Las que aparecen tras un
+ * `===` son códigos del worker que se están comparando, no nombres de evento.
+ */
+function nombresDeEvento(codigo: string): string[] {
+  const nombres: string[] = [];
+  for (const bloque of codigo.matchAll(/\bevent:\s*([\s\S]*?)(?=\n\s*(?:detail|data|stage)\s*:|\n\s*\}\)?)/gu)) {
+    for (const literal of (bloque[1] ?? "").matchAll(/(?:^\s*|[?:]\s*)"([a-z_]+)"/gu)) nombres.push(literal[1]!);
+  }
+  return nombres;
+}
+
+test("el vocabulario declarado incluye todo lo que la aplicación escribe de verdad", async () => {
+  // `JobLogEventName` no es exhaustivo por contrato y por eso mismo es fácil que mienta: su comentario
+  // afirma que están todos y los tres peldaños de la política de memoria se emitían sin estar. Como
+  // `JobLogEventInput.event` acepta cualquier cadena, el compilador nunca se iba a quejar.
+  const declaracion = codigoSinComentarios(
+    await readFile(new URL("../apps/desktop/src/job-log.ts", import.meta.url), "utf8")
+  );
+  const union = declaracion.slice(declaracion.indexOf("export type JobLogEventName"));
+  const declarados = new Set(
+    (union.slice(0, union.indexOf(";")).match(/"[a-z_]+"/gu) ?? []).map((item) => item.replaceAll("\"", ""))
+  );
+  assert.ok(declarados.size >= 10, "no se pudo leer la unión de nombres");
+  for (const archivo of ["local-job.ts", "azure-job.ts", "main.ts"]) {
+    const emitidos = nombresDeEvento(codigoSinComentarios(
+      await readFile(new URL(`../apps/desktop/src/${archivo}`, import.meta.url), "utf8")
+    ));
+    assert.ok(emitidos.length > 0, `${archivo}: no se pudo leer ningún evento`);
+    for (const evento of emitidos) {
+      assert.ok(declarados.has(evento), `${archivo} escribe «${evento}» y JobLogEventName no lo declara`);
+    }
+  }
+  // Los que escribe el propio registro y los tres peldaños de la política de memoria, que son los
+  // que este vocabulario existe para que el visor sepa explicar.
+  for (const evento of [
+    "log_opened",
+    "log_rotated",
+    "memory_retry",
+    "precision_reduced",
+    "memory_below_requirement"
+  ]) {
+    assert.ok(declarados.has(evento), `falta «${evento}» en JobLogEventName`);
+  }
+});
+
 test("el proceso principal abre un registro por trabajo y anota principio, etapas y final", async () => {
   const codigo = codigoSinComentarios(
     await readFile(new URL("../apps/desktop/src/main.ts", import.meta.url), "utf8")

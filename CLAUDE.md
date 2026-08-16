@@ -56,7 +56,7 @@ El blueprint describe el objetivo. No asumir que todo lo escrito allí ya existe
 11. La interfaz principal debe mantener lo avanzado en Configuración o menús plegables; los plugins NLE deben seguir compactos.
 12. No automatizar el mouse para insertar subtítulos en un NLE. Sólo usar APIs documentadas y dejar claros sus límites.
 13. Sólo `packages/platform-core` y `workers/shared/devices.py` pueden observar el hardware. Ningún componente nuevo debe llamar a `nvidia-smi` ni asumir CUDA, y la CPU nunca se ofrece como motor local.
-14. Ningún nombre de modelo concreto fuera de `workers/local-asr/worker.py` y `TRANSCRIPTION_MODEL_CATALOG`. El umbral de memoria y el tamaño de fragmento son parámetros del motor, no constantes.
+14. Ningún nombre de modelo concreto fuera de `workers/local-asr/worker.py` y `TRANSCRIPTION_MODEL_CATALOG`. El umbral de memoria y el tamaño de fragmento son parámetros del motor, no constantes. **La precisión también**, y su umbral depende de ella: ver D-040. Y el requisito de memoria no es el pico medido — confundirlos produce falsos negativos que impiden arrancar trabajos que funcionan.
 
 ## Reglas de trabajo para Claude
 

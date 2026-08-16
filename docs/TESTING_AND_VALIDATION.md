@@ -1,13 +1,13 @@
 # Pruebas y validación
 
-Última ejecución completa: **11 de agosto de 2026**.
+Última ejecución completa: **16 de agosto de 2026**.
 
 ## Resultado de la suite
 
 ```text
 pnpm check         PASS
-pnpm test          PASS — 474/475 TypeScript (1 saltada)
-pnpm test:python   PASS — 75/75 Python (20 + 48 + 7 en tres grupos)
+pnpm test          PASS — 536/537 TypeScript (1 saltada)
+pnpm test:python   PASS — 117/117 Python (20 + 90 + 7 en tres grupos)
 pnpm build         PASS
 ```
 

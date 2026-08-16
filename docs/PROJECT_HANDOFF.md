@@ -372,7 +372,25 @@ Premiere Pro:
 
 Límite externo: las APIs instaladas/documentadas permiten importar el SRT pero no crear programáticamente los cues de una pista de captions. La inserción directa no debe prometerse hasta que el NLE exponga una API compatible.
 
-### 4.13 Perfiles de control de calidad y reporte exportable
+### 4.13 Precisión del motor local
+
+Con cuántos bits carga el motor los pesos de transcripción es un **parámetro del trabajo**, no del programa: dos elementos de la misma cola pueden llevar decisiones distintas, y al reanudar uno viejo manda la que se guardó con él.
+
+| precisión | requisito | pico medido | `generate()` 120 s | divergencia |
+| --- | --- | --- | --- | --- |
+| float16 (fábrica) | 5.900 MiB | 4.371 MiB | 2,88 s | — |
+| int8 | 3.700 MiB | 2.667 MiB | 3,80 s | 0,42 % |
+| nf4 (4 bits) | 2.900 MiB | 1.835 MiB | 1,09 s | 0,34 % |
+
+**4 bits es más rápido, no más lento.** Medido el 16 de agosto de 2026 en una RTX 3070 con Resolve abierto, sobre audio real. Sobre 24 minutos de material: 31,0 s en float16 frente a 15,0 s en nf4. 8 bits es la más lenta de las tres y por eso la interfaz no la ofrece; sólo se llega a ella con `--precision` desde la CLI.
+
+**El requisito y el pico medido deciden cosas distintas** (D-040): por debajo del pico medido el motor se detiene; entre el pico y el requisito arranca y avisa de que puede ir más lento. Antes se usaba el requisito como puerta de entrada y eso bloqueaba trabajos que funcionan.
+
+**Nunca se degrada en silencio.** Bajar la precisión ante falta de memoria exige permiso explícito, y lo que se transcriba con la reducida queda anotado fragmento a fragmento en el resultado y en el `.qa.json`.
+
+**Sin WER.** El 0,34 % es divergencia respecto a float16 —no error frente a una referencia humana, que este repositorio no tiene—. Y el suelo de evidencia sale de una sola tarjeta con controlador WDDM, cuyo desalojo de memoria a la RAM del equipo es lo que da el margen.
+
+### 4.14 Perfiles de control de calidad y reporte exportable
 
 Un **perfil** declara los límites de entrega —caracteres por línea, líneas por cue, duración, velocidad de lectura y separación— y **una severidad por código**: incumplimiento, consejo o apagado. Hay tres de fábrica y el usuario puede duplicar uno para editarlo; los suyos persisten en `%APPDATA%\Sincro Studio\qc-profiles.json`.
 
@@ -390,7 +408,7 @@ La CLI **no emite PDF** y lo dice en su ayuda: el PDF se genera con `printToPDF`
 
 Los perfiles de fábrica se nombran por sus límites y **ninguno reproduce la norma de una plataforma concreta**; hay que contrastarlos con la hoja de especificación del cliente antes de fiarse de ellos para una entrega.
 
-### 4.14 CLI y banco de pruebas
+### 4.15 CLI y banco de pruebas
 
 Comandos:
 

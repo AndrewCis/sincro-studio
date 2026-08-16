@@ -9,6 +9,7 @@ import {
   isLocalTranslationProfile,
   isTranslationLanguage
 } from "../../../packages/translation-core/src/index.js";
+import { isTranscriptionPrecision } from "../../../packages/provider-contracts/src/index.js";
 import {
   FRAME_RATE_RANGE,
   isMinGapMode,
@@ -100,6 +101,23 @@ export function validateStartLocalJobRequest(value: unknown): StartLocalJobReque
   }
   if (request.translationProfile !== undefined && !isLocalTranslationProfile(request.translationProfile)) {
     throw new TypeError("El perfil de traducción local no es válido.");
+  }
+  // Ausente es «trabajo encolado antes de que la precisión existiera»: se reanuda con la de fábrica.
+  // Presente sí se valida, porque una precisión que el motor no conoce detendría el trabajo dentro
+  // del worker, después de haber extraído el audio y con el usuario esperando.
+  if (request.precision !== undefined && !isTranscriptionPrecision(request.precision)) {
+    throw new TypeError("La precisión del motor local no es válida.");
+  }
+  if (request.precisionFallback !== undefined && typeof request.precisionFallback !== "boolean") {
+    throw new TypeError("La opción de bajar la precisión no es válida.");
+  }
+  if (
+    request.launchedFrom !== undefined
+    && request.launchedFrom !== "app"
+    && request.launchedFrom !== "davinci-resolve"
+    && request.launchedFrom !== "adobe-premiere-pro"
+  ) {
+    throw new TypeError("El origen del trabajo no es válido.");
   }
   if (!request.exportSettings || typeof request.exportSettings !== "object") {
     throw new TypeError("Falta la configuración de exportación.");

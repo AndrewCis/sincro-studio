@@ -48,7 +48,14 @@ test("consume el protocolo JSONL del worker y conserva métricas", async () => {
   `, "utf8");
   try {
     const events: string[] = [];
-    const provider = new LocalAsrProvider({ pythonPath: process.execPath, workerPath: worker });
+    // Sin hardware declarado: el preflight de memoria mira la tarjeta de verdad y en un equipo con
+    // la GPU medio ocupada añadiría un aviso de progreso que no tiene nada que ver con lo que esta
+    // prueba comprueba, que es el protocolo JSONL.
+    const provider = new LocalAsrProvider({
+      pythonPath: process.execPath,
+      workerPath: worker,
+      computeCapabilities: null
+    });
     const result = await provider.transcribe({
       audioPath: join(directory, "unused.wav"),
       durationMs: 1_000,

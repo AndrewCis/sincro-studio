@@ -3,6 +3,7 @@ import type { AzureDeviceCodePrompt, AzureSettingsInput, DesktopConformProgress,
 
 const api: SincroDesktopApi = {
   getComputeCapabilities: () => ipcRenderer.invoke("compute:capabilities"),
+  checkLocalEngineMemory: (precision) => ipcRenderer.invoke("compute:memory", precision),
   getModels: () => ipcRenderer.invoke("models:list"),
   downloadModel: (id: string) => ipcRenderer.invoke("models:download", id),
   cancelModelDownload: (id: string) => ipcRenderer.invoke("models:cancel", id) as Promise<boolean>,

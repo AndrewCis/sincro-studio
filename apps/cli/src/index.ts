@@ -51,7 +51,11 @@ import {
   selectAudioTrack
 } from "../../../packages/media-core/src/index.js";
 import {
+  isTranscriptionPrecision,
   restoreSegmentPunctuation,
+  DEFAULT_TRANSCRIPTION_PRECISION,
+  TRANSCRIPTION_PRECISION_IDS,
+  type TranscriptionPrecision,
   type TranscriptionProvider,
   type TranscriptionResult
 } from "../../../packages/provider-contracts/src/index.js";
@@ -79,6 +83,10 @@ import { qcReportToCsv, qcReportToJson } from "../../../packages/subtitle-core/s
 // distintas del mismo archivo darían dos veredictos distintos sobre el mismo perfil, y entonces la
 // CLI podría medir con algo que la aplicación descarta —o al revés—.
 import { readQcProfileStore } from "../../desktop/src/qc-profile-store.js";
+// Mismo caso que el almacén de perfiles: `qa-report.ts` vive en `apps/desktop` y no importa
+// `electron`. Se importa en vez de repetir el bloque aquí porque un `.qa.json` escrito por dos sitios
+// distintos acaba diciendo dos cosas distintas sobre el mismo archivo entregado.
+import { writeTranscriptionQaReport } from "../../desktop/src/qa-report.js";
 
 interface ParsedArguments {
   command: string;
@@ -191,7 +199,18 @@ async function writeProviderArtifacts(directory: string, result: TranscriptionRe
   await Promise.all([
     writeFile(join(directory, `${restored.provider}.normalized.json`), `${JSON.stringify(restored, null, 2)}\n`, "utf8"),
     writeFile(join(directory, `${restored.provider}.srt`), composition.srt, "utf8"),
-    writeFile(join(directory, `${restored.provider}.qa.json`), `${JSON.stringify({ cues: composition.cues.length, warnings: composition.warnings }, null, 2)}\n`, "utf8")
+    // El mismo escritor que la aplicación y no una copia del bloque: el archivo que acompaña una
+    // entrega tiene que decir con qué se hizo, salga de la interfaz o de aquí, y un tercer
+    // `JSON.stringify` a mano era justo por donde se colaba un `.qa.json` sin la precisión —además
+    // de escribir `precisionRequested: null` donde el escritor central omite la clave—.
+    // La petición no llega hasta este punto, así que la precisión pedida se recupera de los bloques,
+    // que es donde el worker la dejó escrita.
+    writeTranscriptionQaReport({
+      path: join(directory, `${restored.provider}.qa.json`),
+      provider: restored.provider,
+      result: restored,
+      composition
+    })
   ]);
   return { result: restored, composition };
 }
@@ -340,12 +359,24 @@ async function commandRun(args: ParsedArguments): Promise<void> {
     };
     providers.push(new AzureBatchProvider(azureOptions));
   }
+  // Se resuelve FUERA del bloque del proveedor porque la lectura de checkpoints también la
+  // necesita: dentro, quedaba fuera de alcance y era la vía por la que la CLI reutilizaba bloques
+  // sin mirar con cuántos bits se hicieron.
+  const rawPrecision = stringFlag(args, "precision");
+  if (rawPrecision !== undefined && !isTranscriptionPrecision(rawPrecision)) {
+    throw new Error(`--precision debe ser una de: ${TRANSCRIPTION_PRECISION_IDS.join(", ")}.`);
+  }
   if (providerNames.includes("local")) {
+    // `--precision` es la única vía por la que se puede pedir 8 bits: la interfaz ofrece las dos
+    // precisiones que corresponden a una decisión de producto —máxima y la que cabe— y 8 bits
+    // responde a otra pregunta, la de «esto no puede cambiar ni una coma», que hoy sólo se hace
+    // desde aquí y desde el banco de pruebas.
     providers.push(new LocalAsrProvider({
       pythonPath: stringFlag(args, "python", process.env.SINCRO_PYTHON ?? "python")!,
       vadProfile: (stringFlag(args, "vad", "conservative") as "conservative" | "balanced" | "strict"),
       chunkTargetSeconds: numberFlag(args, "chunk-target", 90),
-      chunkMaximumSeconds: numberFlag(args, "chunk-max", 120)
+      chunkMaximumSeconds: numberFlag(args, "chunk-max", 120),
+      ...(rawPrecision === undefined ? {} : { precision: rawPrecision as TranscriptionPrecision })
     }));
   }
   if (providers.length === 0) throw new Error("--providers debe incluir azure o local.");
@@ -361,7 +392,15 @@ async function commandRun(args: ParsedArguments): Promise<void> {
     for (const block of blocks) {
       const blockDirectory = join(output, "blocks", provider.id, `block-${String(block.index).padStart(4, "0")}`);
       const checkpointPath = join(blockDirectory, "block.complete.json");
-      const cached = await readCompletedBlock(checkpointPath, block, provider.id, locale);
+      // La precisión sólo existe en la ruta local; Azure no es un motor de este equipo y su
+      // checkpoint no tiene bits que comparar.
+      const cached = await readCompletedBlock(
+        checkpointPath,
+        block,
+        provider.id,
+        locale,
+        provider.id === "local" ? (rawPrecision as TranscriptionPrecision | undefined) ?? DEFAULT_TRANSCRIPTION_PRECISION : null
+      );
       if (cached) {
         process.stderr.write(`[${provider.id}] bloque ${block.index + 1}/${blocks.length} recuperado.\n`);
         completed.push({ block, result: cached });

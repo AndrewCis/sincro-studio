@@ -8,6 +8,13 @@ import type {
   QcProfile,
   QcReport
 } from "../../../packages/subtitle-core/src/index.js";
+import type { TranscriptionPrecision } from "../../../packages/provider-contracts/src/index.js";
+import type {
+  LocalEngineLauncher,
+  LocalEngineMemoryReport
+} from "../../../packages/providers/src/local.js";
+
+export type { LocalEngineLauncher, LocalEngineMemoryReport, TranscriptionPrecision };
 
 export type DesktopStage =
   | "analyzing"
@@ -103,6 +110,28 @@ export interface StartLocalJobRequest {
   translationTarget: TranslationLanguage | null;
   /** Local translation quality profile. Legacy clients omit it and use automatic selection. */
   translationProfile?: LocalTranslationProfile;
+  /**
+   * Con cuántos bits carga el motor local los pesos de transcripción.
+   *
+   * Ausente significa la de fábrica, que es la máxima: un trabajo encolado antes de que esto
+   * existiera se reanuda como se encoló. No aplica a Azure, que no es un motor de este equipo.
+   */
+  precision?: TranscriptionPrecision;
+  /**
+   * Si el motor puede bajar la precisión cuando el acelerador se queda sin memoria.
+   *
+   * Ausente o `false` es «no»: el motor prefiere detenerse a entregar un texto hecho con menos bits
+   * sin que nadie lo haya decidido. Cuando está activo, lo que se transcriba con la precisión
+   * reducida queda anotado en el resultado y en el `.qa.json`.
+   */
+  precisionFallback?: boolean;
+  /**
+   * Desde dónde se lanzó el trabajo, para que el consejo ante la falta de memoria sea posible.
+   *
+   * Ausente es la aplicación de escritorio. Un trabajo lanzado desde un NLE no puede recibir la
+   * instrucción de cerrar ese NLE: es desde donde se lanzó.
+   */
+  launchedFrom?: LocalEngineLauncher;
   exportSettings: ExportSettings;
 }
 
@@ -139,6 +168,18 @@ export interface DesktopJobResult {
   warningCount: number;
   wordsOutsideSpeech: number | null;
   estimatedCostUsd: number;
+  /**
+   * La precisión con la que se **pidió** transcribir. Sólo la ruta local la declara.
+   *
+   * Va junto a la de abajo y no sola porque son dos cosas distintas: ésta es la decisión y la otra
+   * es lo que de verdad ocurrió. Cuando no coinciden, hubo una bajada por falta de memoria y la
+   * interfaz tiene que decirlo en vez de enseñar la que se pidió.
+   */
+  transcriptionPrecision?: TranscriptionPrecision | null;
+  /** Las precisiones que de verdad produjeron el texto entregado, bloque a bloque. */
+  transcriptionPrecisionsUsed?: TranscriptionPrecision[];
+  /** Fragmentos recuperados de un checkpoint anterior a este campo, que no declaran su precisión. */
+  transcriptionFragmentsWithoutPrecision?: number;
 }
 
 export type DesktopQueueStatus = "pending" | "running" | "completed" | "failed";
@@ -581,6 +622,14 @@ export interface DesktopQcExportResult {
 
 export interface SincroDesktopApi {
   getComputeCapabilities(): Promise<DesktopComputeCapabilities>;
+  /**
+   * Qué memoria libre hay ahora mismo frente a lo que pide cada precisión.
+   *
+   * Existe para que la interfaz pueda **ofrecer** en vez de que el motor decida. Se consulta justo
+   * antes de arrancar y no al abrir la aplicación: lo que importa es la memoria que hay cuando el
+   * usuario pulsa, no la que había cuando abrió el programa con Resolve todavía cerrado.
+   */
+  checkLocalEngineMemory(precision: TranscriptionPrecision): Promise<LocalEngineMemoryReport>;
   getModels(): Promise<DesktopModelsSnapshot>;
   downloadModel(id: string): Promise<DesktopModelsSnapshot>;
   cancelModelDownload(id: string): Promise<boolean>;

@@ -414,3 +414,32 @@ P1-14 no lo introdujo, pero lo volvió grave: el perfil **publica** «42 caracte
 **El desplazamiento que se aplicaba dos veces.** `placementOffsetMs` significa dos cosas: dónde colocar el SRT en la timeline —siempre— y por dónde empezar a escuchar el archivo, que **sólo** aplica cuando el render trae la timeline entera. Con marcas In/Out, Resolve entrega el audio ya recortado desde la marca, así que saltar otra vez ese offset se comía el principio del tramo: un fragmento marcado en el minuto 10 se habría transcrito desde el minuto 20 del material. Lo distingue `audioStartsAtPlacement`, y ausente significa «cliente anterior a las marcas», que conserva el salto de siempre. Este defecto habría hecho que el intento siguiente **pareciera seguir roto aunque el render por fin funcionara**.
 
 **Y una lección de proceso.** La tanda anterior dejó el código corregido en el repositorio y **el plugin instalado siguió siendo el viejo**, con lo que la siguiente pulsación del usuario habría medido código antiguo y la ronda entera no habría valido nada. Instalar es parte de terminar: el plugin no vive en el repositorio, vive en ProgramData.
+
+## D-040 — La precisión es un parámetro del motor, y el requisito no es lo mismo que lo medido
+
+**Estado:** vigente; implementado el 16 de agosto de 2026. **Medido en una sola tarjeta; sin comprobar en un trabajo largo real.**
+
+**El caso que lo motiva.** Transcribiendo desde el plugin de DaVinci Resolve, con Resolve abierto, el motor no arrancaba: 2.669 MiB libres frente a 5.900 exigidos. El consejo era «cierra DaVinci Resolve» dirigido a alguien que acababa de pulsar Transcribir **dentro** de DaVinci Resolve. No es un descuido de redacción: es el caso de uso.
+
+**Lo medido, en esta máquina, con Resolve abierto y sobre audio real del usuario** (RTX 3070 de 8 GiB, 1.481 palabras en dos idiomas):
+
+```text
+              pico VRAM    generate() 120 s    divergencia vs float16
+float16         4.371 MiB       2,88 s                 —
+int8            2.667 MiB       3,80 s               0,42 %
+nf4 (4 bits)    1.835 MiB       1,09 s               0,34 %
+```
+
+**4 bits es más rápido, no más lento**, y la ganancia está localizada: cuantizar sólo el decodificador conserva la velocidad, así que viene de ahí —es autorregresivo y va limitado por ancho de banda—. 8 bits, con su descomposición de valores atípicos, es la más lenta de las tres. Sobre 24 minutos de material el trabajo entero tardó 31,0 s en float16 y 15,0 s en nf4.
+
+**Una variante que parecía sensata quedó descartada por medición:** excluir el codificador de audio de la cuantización pierde el 93 % del ahorro —el codificador es el 84 % de las 515 capas— y da **exactamente la misma divergencia**. No compra calidad.
+
+**El hallazgo de fondo, y es el que cambia el diseño: el umbral era un falso negativo.** Con un proceso lastre que dejó la tarjeta en 2.559 MiB libres —menos que los 2.669 del caso real— float16 **cargó y transcribió, con texto idéntico**. El motor no arrancaba por la puerta, no porque la tarjeta no diera de sí. El 5.900 salía de un pico sobre 189 minutos y se usaba como condición de entrada.
+
+De ahí la decisión: **el requisito y el pico medido son dos números distintos y deciden cosas distintas.** Por debajo del pico **medido** se detiene, porque hay evidencia de que hace falta. Entre el pico medido y el requisito **extrapolado** se arranca y se avisa, porque lo único que se sabe es que sobre material muy largo *podría* no bastar, y negarle a alguien un trabajo que va a funcionar es peor que advertirle. El suelo es **por precisión**: con uno global, nf4 quedaba bloqueado con 2.669 MiB teniendo un pico medido de 2.328 — el mismo falso negativo reproducido a menor escala.
+
+**Nunca se degrada en silencio.** El motor no cambia los bits por su cuenta: hace falta permiso explícito, y lo que se transcriba con la precisión reducida queda anotado fragmento a fragmento en el resultado y en el `.qa.json`. Un subtítulo entregado a un cliente tiene que poder decir con qué se hizo.
+
+**Los checkpoints se invalidan sólo hacia abajo.** Un bloque hecho con menos fidelidad de la pedida se descarta y se vuelve a transcribir; uno con más se conserva. Invalidar en los dos sentidos rompería la invariante 10 donde sí funciona —bajar a nf4 por falta de memoria y reutilizar lo confirmado en float16, que es más fiel que lo que ese intento pide— y obligaría a repetir horas de GPU para empeorar el texto.
+
+**Lo que NO se puede afirmar todavía, y conviene que conste:** no hay transcripción humana de referencia en este repositorio, así que **no se ha calculado WER**. El 0,34 % es divergencia respecto a float16, que es otra cosa: float16 es la referencia por convención, no por ser correcta. Si float16 se equivoca y la cuantizada acierta, ahí cuenta como divergencia igual. Y el suelo de evidencia sale de **una** tarjeta con **un** controlador: WDDM desaloja memoria a la RAM del equipo, y eso es justo lo que permitió que float16 sobreviviera; en Linux o con TCC esa red no existe.

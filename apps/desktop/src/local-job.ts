@@ -5,6 +5,7 @@ import {
   mergeTranscriptionBlocks,
   planTranscriptionBlocks,
   readCompletedBlock,
+  transcriptionPrecisionUsage,
   writeCompletedBlock,
   type CompletedTranscriptionBlock
 } from "../../../packages/job-core/src/index.js";
@@ -14,11 +15,17 @@ import {
   repositoryRoot,
   resolvePythonExecutable
 } from "../../../packages/platform-core/src/index.js";
-import { restoreSegmentPunctuation, transcriptToPlainText } from "../../../packages/provider-contracts/src/index.js";
 import {
-  LOCAL_ENGINE_MINIMUM_FREE_MEMORY_MIB,
+  DEFAULT_TRANSCRIPTION_PRECISION,
+  QUANTIZED_FALLBACK_PRECISION,
+  restoreSegmentPunctuation,
+  transcriptToPlainText,
+  type TranscriptionPrecision
+} from "../../../packages/provider-contracts/src/index.js";
+import {
   LocalAsrProvider,
-  LocalWorkerError
+  LocalWorkerError,
+  type LocalProviderOptions
 } from "../../../packages/providers/src/index.js";
 import { composeSubtitles } from "../../../packages/subtitle-core/src/index.js";
 import type {
@@ -28,7 +35,8 @@ import type {
   DesktopStage,
   StartLocalJobRequest
 } from "./contracts.js";
-import { NULL_JOB_LOG, type JobLogSink } from "./job-log.js";
+import { JOB_LOG_EVENT_BY_CODE, NULL_JOB_LOG, type JobLogSink } from "./job-log.js";
+import { writeTranscriptionQaReport } from "./qa-report.js";
 import { subtitleConfigForJob } from "./subtitle-config.js";
 import { runDesktopTranslation } from "./translation-job.js";
 
@@ -66,6 +74,38 @@ function mapProviderStage(stage: string): { stage: DesktopStage; start: number; 
   return { stage: "aligning", start: 0.68, span: 0.32 };
 }
 
+/**
+ * De la elección guardada en el trabajo a los parámetros del motor.
+ *
+ * Vive fuera de `runLocalDesktopJob` por la misma razón que `qa-report.ts`: es el punto exacto donde
+ * la elección del usuario se convierte en un parámetro del motor y era lo único de esta ruta que
+ * ninguna prueba tocaba. Borrar `precision` de aquí —la aplicación transcribiendo siempre en
+ * float16 aunque el usuario pidiera «que quepa»— dejaba la suite entera en verde, que es la lección
+ * de P1-19 otra vez. Aislado se prueba sin GPU, sin modelos y sin FFmpeg, así que la mutación muere.
+ *
+ * Devuelve la precisión resuelta en el propio objeto y no aparte: el `.qa.json` y el resultado
+ * declaran lo que el motor recibió, no una segunda copia que pueda separarse de él.
+ */
+export function localEngineOptionsForJob(
+  request: Pick<StartLocalJobRequest, "precision" | "precisionFallback" | "launchedFrom">,
+  pythonPath: string
+): LocalProviderOptions & { precision: TranscriptionPrecision } {
+  // La precisión y el permiso para bajarla son del trabajo, no del programa: dos elementos de la
+  // misma cola pueden llevar decisiones distintas, y al reanudar uno viejo manda la que se guardó
+  // con él y no la que el usuario tenga puesta hoy.
+  const precision = request.precision ?? DEFAULT_TRANSCRIPTION_PRECISION;
+  return {
+    pythonPath,
+    precision,
+    // Sólo con permiso explícito, y nunca hacia la precisión que ya se pidió: pedir nf4 con la
+    // casilla marcada no autoriza nada porque no hay peldaño por debajo.
+    ...(request.precisionFallback === true && precision !== QUANTIZED_FALLBACK_PRECISION
+      ? { fallbackPrecision: QUANTIZED_FALLBACK_PRECISION }
+      : {}),
+    ...(request.launchedFrom ? { launchedFrom: request.launchedFrom } : {})
+  };
+}
+
 export async function runLocalDesktopJob(
   jobId: string,
   request: StartLocalJobRequest,
@@ -101,10 +141,10 @@ export async function runLocalDesktopJob(
   const repoRoot = repositoryRoot();
   const pythonPath = resolvePythonExecutable(repoRoot);
   process.env.HF_HOME ??= huggingFaceCacheDirectory();
-  const provider = new LocalAsrProvider({
-    pythonPath,
-    minimumFreeMemoryMiB: LOCAL_ENGINE_MINIMUM_FREE_MEMORY_MIB
-  });
+  const engineOptions = localEngineOptionsForJob(request, pythonPath);
+  // La misma que recibió el motor, para que lo que se escriba después no pueda separarse de ella.
+  const precision = engineOptions.precision;
+  const provider = new LocalAsrProvider(engineOptions);
   const completed: CompletedTranscriptionBlock[] = [];
   const preparedBlocks: unknown[] = [];
   log.record({
@@ -119,7 +159,10 @@ export async function runLocalDesktopJob(
     const blockStarted = performance.now();
     const blockDirectory = join(workDirectory, "local", `block-${String(block.index).padStart(4, "0")}`);
     const checkpointPath = join(blockDirectory, "block.complete.json");
-    const cached = await readCompletedBlock(checkpointPath, block, "local", request.locale);
+    // Con la precisión de este trabajo: un bloque terminado en nf4 no puede servir a quien acaba de
+    // pedir calidad máxima para entregárselo a un cliente. El checkpoint no se borra —sigue siendo
+    // válido para el trabajo que lo escribió, invariante 10—, sencillamente este no se sirve de él.
+    const cached = await readCompletedBlock(checkpointPath, block, "local", request.locale, precision);
     if (cached) {
       completed.push({ block, result: cached });
       report("transcribing", 0.06 + 0.84 * blockNumber / blocks.length, `${blockLabel} recuperado; no se vuelve a transcribir`);
@@ -169,10 +212,20 @@ export async function runLocalDesktopJob(
           );
           // Sólo los avisos con código llegan al registro. El progreso corriente son miles de
           // líneas que dirían «va por el 43 %» y enterrarían justo lo que se viene a buscar.
+          //
+          // El nombre del evento sale del código y no es siempre «memory_retry»: bajar la precisión
+          // cambia el texto que se entrega y arrancar con poca memoria libre no es un reintento
+          // sino la explicación de por qué el trabajo tardó el doble. Meterlos a los tres en el
+          // mismo cajón obligaría a leer el `code` para saber qué pasó, que es justo lo que el
+          // nombre del evento existe para evitar.
           if (event.code) {
             log.record({
               stage: mapped.stage,
-              event: "memory_retry",
+              // El ternario nombraba dos códigos y mandaba **todo lo demás** a `memory_retry`, así
+              // que «tiré trabajo ya hecho porque se transcribió con menos bits» se registraba como
+              // un reintento por memoria. Un mapa explícito hace que un código nuevo salga con su
+              // nombre o se quede sin traducir a la vista, en vez de disfrazarse del más parecido.
+              event: JOB_LOG_EVENT_BY_CODE[event.code] ?? "memory_retry",
               detail: `${blockLabel} · ${event.detail ?? event.code}`,
               data: { code: event.code, blockIndex: block.index }
             });
@@ -211,7 +264,10 @@ export async function runLocalDesktopJob(
       data: {
         blockIndex: block.index,
         elapsedMs: Math.round(performance.now() - blockStarted),
-        peakVramMiB: blockResult.metrics.peakVramMiB
+        peakVramMiB: blockResult.metrics.peakVramMiB,
+        // Bloque a bloque, porque bloque a bloque puede cambiar: el registro tiene que poder decir
+        // cuál salió con menos bits sin tener que abrir el `.qa.json` del trabajo entero.
+        transcriptionPrecisions: transcriptionPrecisionUsage(blockResult).used
       }
     });
   }
@@ -229,12 +285,19 @@ export async function runLocalDesktopJob(
     : join(outputDirectory, "local.srt");
   const textPath = request.outputFormat === "srt" ? null : join(outputDirectory, "local.txt");
   const normalizedPath = join(outputDirectory, "local.normalized.json");
+  // Con qué se hizo, no con qué se pidió que se hiciera. Va al archivo que acompaña la entrega
+  // porque un subtítulo que sale de esta casa tiene que poder responder esa pregunta meses después,
+  // cuando ya nadie recuerda si aquella tarde la GPU estaba llena.
+  const precisionUsage = transcriptionPrecisionUsage(result);
   const outputWrites = [
     writeFile(normalizedPath, `${JSON.stringify(result, null, 2)}\n`, "utf8"),
-    writeFile(join(outputDirectory, "local.qa.json"), `${JSON.stringify({
-      cues: composition.cues.length,
-      warnings: composition.warnings
-    }, null, 2)}\n`, "utf8")
+    writeTranscriptionQaReport({
+      path: join(outputDirectory, "local.qa.json"),
+      provider: "local",
+      requestedPrecision: precision,
+      result,
+      composition
+    })
   ];
   if (srtPath) outputWrites.push(writeFile(srtPath, composition.srt, "utf8"));
   if (textPath) outputWrites.push(writeFile(textPath, transcriptToPlainText(result), "utf8"));
@@ -314,6 +377,9 @@ export async function runLocalDesktopJob(
     cueCount: composition.cues.length,
     warningCount: composition.warnings.length + (translation?.warningCount ?? 0),
     wordsOutsideSpeech: outsideSpeech,
-    estimatedCostUsd: 0
+    estimatedCostUsd: 0,
+    transcriptionPrecision: precision,
+    transcriptionPrecisionsUsed: precisionUsage.used,
+    transcriptionFragmentsWithoutPrecision: precisionUsage.fragmentsWithoutPrecision
   };
 }

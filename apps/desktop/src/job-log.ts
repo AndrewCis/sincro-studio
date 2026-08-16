@@ -110,6 +110,11 @@ export interface JobLogEntry {
 /**
  * Vocabulario de eventos. No es exhaustivo por contrato —`record` acepta cualquier cadena— pero
  * estos son los que la aplicación emite y los que el visor sabe explicar.
+ *
+ * Que la lista se quede corta no rompe nada —el visor pinta el nombre crudo— y por eso mismo es
+ * fácil que mienta: los tres peldaños de la política de memoria se emitían sin estar aquí. La regla
+ * es que un `event:` nuevo en `local-job.ts`, `azure-job.ts` o `main.ts` se añade a esta unión en el
+ * mismo cambio, y hay una prueba que compara la unión con lo que esos archivos escriben de verdad.
  */
 export type JobLogEventName =
   | "log_opened"
@@ -119,12 +124,36 @@ export type JobLogEventName =
   | "job_failed"
   | "job_canceled"
   | "stage_changed"
+  | "blocks_planned"
   | "block_started"
   | "block_restored"
   | "block_completed"
+  | "block_failed"
   | "checkpoint_written"
   | "memory_retry"
+  // Los dos peldaños que no son reintentos: bajar los bits cambia el texto que se entrega, y
+  // arrancar con menos memoria de la que pide la precisión explica por qué el trabajo tardó el
+  // doble. Meterlos en `memory_retry` obligaría a leer el `code` para saber cuál de los tres pasó.
+  | "precision_reduced"
+  | "memory_below_requirement"
+  // Tirar trabajo ya confirmado porque se hizo con menos bits de los que se piden ahora no es un
+  // reintento por memoria, y registrarlo como tal escondía la única señal de que se repitió una
+  // transcripción que ya estaba hecha.
+  | "precision_checkpoint_discarded"
   | "memory_policy_failed";
+
+/**
+ * Del código que emite el motor al nombre con el que se registra.
+ *
+ * Es un mapa y no una cadena de ternarios porque el ternario nombraba dos códigos y mandaba todo lo
+ * demás a `memory_retry`: un código nuevo se disfrazaba del más parecido en vez de notarse. Con el
+ * mapa, lo que no esté aquí cae al respaldo de forma visible y con un solo sitio que corregir.
+ */
+export const JOB_LOG_EVENT_BY_CODE: Record<string, JobLogEventName> = {
+  precision_reduced: "precision_reduced",
+  local_memory_below_requirement: "memory_below_requirement",
+  precision_checkpoint_discarded: "precision_checkpoint_discarded"
+};
 
 export interface JobLogEventInput {
   stage: string;

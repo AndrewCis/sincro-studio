@@ -147,6 +147,47 @@ async function loadContext() {
   }
 }
 
+/**
+ * La casilla de bajar la precisión sólo tiene sentido si hay algo que bajar.
+ *
+ * Con «Que quepa» ya se empieza en la reducida, así que dejarla encendida prometería una reacción
+ * que no puede ocurrir. Se apaga visiblemente en vez de ignorarla en silencio: un control que se ve
+ * marcado y no hace nada es la misma clase de mentira pequeña que este panel viene quitando.
+ */
+function syncPrecisionFallback() {
+  const bajable = $("#precision").value === "float16";
+  $("#precision-fallback").disabled = !bajable;
+  $("#precision-fallback").parentElement.classList.toggle("disabled", !bajable);
+}
+
+/**
+ * Con qué precisión salió el SRT, dicho en el panel.
+ *
+ * Desde Resolve no hay pantalla de resultado donde mirarlo: el único rastro de una bajada era el
+ * prefijo pasajero de la barra de progreso, que desaparece al terminar. Un montajista que pidió
+ * calidad máxima podía entregar un SRT hecho en parte con cuatro bits y sólo enterarse abriendo un
+ * JSON que está dentro de los datos de la aplicación.
+ *
+ * Los tres casos se dicen distintos a propósito. Que no coincida con lo pedido es un aviso; que
+ * coincida es un dato; y que el motor no declare ninguna precisión se dice tal cual, porque **no
+ * es** lo mismo que «no se bajó nada»: un dato ausente no puede leerse como un todo bien.
+ *
+ * Los campos son `transcriptionPrecision` y `transcriptionPrecisionsUsed`, los mismos nombres que en
+ * el resultado del trabajo de escritorio; el puente los devuelve junto al resto del resultado. Lo
+ * pedido se toma de lo que declara el trabajo y no de lo que marcó el panel, porque lo que importa
+ * es contra qué se comparó de verdad; si el trabajo no lo dice, se usa lo que se pidió desde aquí.
+ */
+function precisionSummary(result, requested, provider) {
+  if (provider !== "local") return "";
+  const used = Array.isArray(result.transcriptionPrecisionsUsed) ? result.transcriptionPrecisionsUsed : [];
+  if (used.length === 0) return " No consta con qué precisión se transcribió.";
+  const pedida = result.transcriptionPrecision || requested;
+  const salida = used.join(" + ");
+  return used.some((item) => item !== pedida)
+    ? ` Se pidió ${pedida} y parte salió con ${salida}: faltó memoria y el motor bajó la precisión. El SRT entregado no lo dice.`
+    : ` Precisión ${salida}.`;
+}
+
 function updateProgress(progress) {
   const fraction = Math.max(0, Math.min(1, Number(progress.fraction || 0)));
   $("#progress-card").hidden = false;
@@ -163,13 +204,23 @@ async function transcribe() {
   $("#transcribe").disabled = true;
   $("#open-output").hidden = true;
   setMessage("Resolve aislará las pistas y alineará el SRT con la posición actual del cabezal.");
+  const provider = $("#provider").value;
+  const precision = $("#precision").value;
   try {
     if (!window.sincroResolve) throw bridgeMissingError();
     const result = await window.sincroResolve.transcribe({
       timelineName: context.timelineName,
       trackIndexes: [...selectedTracks],
       locale: $("#locale").value,
-      provider: $("#provider").value
+      provider,
+      // Bajar la precisión lo decide la casilla, no el desplegable. Antes se deducía de él —y al
+      // revés: `value === "float16"` encendía la bajada justo cuando el usuario acababa de pedir
+      // calidad máxima—, así que la opción que dice «no cambies nada» era la única que autorizaba
+      // cambiarlo. Desde aquí no hay a quién preguntar a mitad del trabajo, y la alternativa a
+      // bajar no es la calidad máxima sino que la transcripción no termine; por eso la casilla
+      // viene marcada, como en la aplicación. Lo que salga se dice al terminar, en este panel.
+      precision,
+      precisionFallback: precision === "float16" && $("#precision-fallback").checked
     });
     resultPath = result.srtPath;
     updateProgress({ fraction: 1, detail: result.imported ? "SRT en el Media Pool" : "SRT listo" });
@@ -179,11 +230,14 @@ async function transcribe() {
     // resultado es igual de bueno —dentro va la misma PCM— pero callarlo sería contar a medias lo
     // que el plugin acaba de hacer con el proyecto del usuario.
     const aviso = result.renderWarning ? ` ${result.renderWarning}` : "";
+    // La precisión va en el mensaje final y no sólo en el progreso: el progreso se borra y el
+    // mensaje se queda, que es lo que alguien mira antes de entregar el SRT.
+    const precisionSalida = precisionSummary(result, precision, provider);
     setMessage((result.imported
       ? `${result.cueCount} subtítulos listos en el Media Pool. `
         + `Arrástralos a la pista de subtítulos${result.subtitleTrackReady ? " que ya está creada" : ""}: `
         + "Resolve no permite colocarlos desde un plugin."
-      : `${result.cueCount} subtítulos alineados y listos.`) + aviso, "success");
+      : `${result.cueCount} subtítulos alineados y listos.`) + aviso + precisionSalida, "success");
     $("#open-output").hidden = false;
   } catch (error) {
     setMessage(readableError(error), "error");
@@ -201,6 +255,8 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#transcribe").disabled = true;
   $("#refresh").addEventListener("click", loadContext);
   $("#transcribe").addEventListener("click", transcribe);
+  $("#precision").addEventListener("change", syncPrecisionFallback);
+  syncPrecisionFallback();
   $("#open-output").addEventListener("click", () => window.sincroResolve?.openOutput(resultPath));
   window.sincroResolve?.onProgress(updateProgress);
   void loadContext();

@@ -968,6 +968,10 @@ async function transcribe(_event, request) {
       timelineName: request.timelineName,
       provider: request.provider,
       locale: request.locale,
+      // La precisión del motor local, elegida en el panel. Se envía sólo si el panel la mandó, para
+      // que un panel anterior a este ajuste siga funcionando con la de fábrica.
+      ...(request.precision ? { precision: request.precision } : {}),
+      ...(request.precisionFallback === true ? { precisionFallback: true } : {}),
       placementOffsetMs: rendered.placementOffsetMs,
       // Con marcas In/Out, Resolve entrega el audio ya recortado desde la marca de entrada, así que
       // el motor **no** debe volver a saltar ese offset dentro del archivo: se comería el principio

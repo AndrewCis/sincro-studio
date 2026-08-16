@@ -14,6 +14,7 @@ import { transcriptToPlainText } from "../../../packages/provider-contracts/src/
 import { composeSubtitles } from "../../../packages/subtitle-core/src/index.js";
 import type { DesktopJobProgress, DesktopJobResult, DesktopStage, StartLocalJobRequest } from "./contracts.js";
 import { NULL_JOB_LOG, type JobLogSink } from "./job-log.js";
+import { writeTranscriptionQaReport } from "./qa-report.js";
 import { subtitleConfigForJob } from "./subtitle-config.js";
 import { runDesktopTranslation } from "./translation-job.js";
 
@@ -64,7 +65,9 @@ export async function runAzureDesktopJob(
     const blockStarted = performance.now();
     const blockDirectory = join(workDirectory, "azure", `block-${String(block.index).padStart(4, "0")}`);
     const checkpointPath = join(blockDirectory, "block.complete.json");
-    const cached = await readCompletedBlock(checkpointPath, block, "azure", request.locale);
+    // `null` porque Azure no es un motor de este equipo: no hay bits que comparar. Se escribe en
+    // vez de omitirse para que el guardián no se pueda saltar por descuido.
+    const cached = await readCompletedBlock(checkpointPath, block, "azure", request.locale, null);
     if (cached) {
       completed.push({ block, result: cached });
       report("transcribing", 0.06 + 0.84 * blockNumber / blocks.length, `${blockLabel} recuperado; no se vuelve a cobrar`);
@@ -158,7 +161,15 @@ export async function runAzureDesktopJob(
   const normalizedPath = join(outputDirectory, "azure.normalized.json");
   const outputWrites = [
     writeFile(normalizedPath, `${JSON.stringify(result, null, 2)}\n`, "utf8"),
-    writeFile(join(outputDirectory, "azure.qa.json"), `${JSON.stringify({ cues: composition.cues.length, warnings: composition.warnings }, null, 2)}\n`, "utf8")
+    // El mismo escritor que la ruta local, para que un archivo entregado diga siempre con qué motor
+    // se hizo y con el mismo formato. Azure no declara precisión porque no es un motor de este
+    // equipo: inventarle una sería peor que callarla.
+    writeTranscriptionQaReport({
+      path: join(outputDirectory, "azure.qa.json"),
+      provider: "azure",
+      result,
+      composition
+    })
   ];
   if (srtPath) outputWrites.push(writeFile(srtPath, composition.srt, "utf8"));
   if (textPath) outputWrites.push(writeFile(textPath, transcriptToPlainText(result), "utf8"));

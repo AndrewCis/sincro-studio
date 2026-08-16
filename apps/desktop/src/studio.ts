@@ -6,7 +6,10 @@ import {
   runCommand,
   sanitizeBaseName
 } from "../../../packages/media-core/src/index.js";
-import type { WordTiming } from "../../../packages/provider-contracts/src/index.js";
+import type {
+  TranscriptionResult,
+  WordTiming
+} from "../../../packages/provider-contracts/src/index.js";
 import {
   composeSubtitles,
   DEFAULT_SUBTITLE_CONFIG,
@@ -22,6 +25,7 @@ import type {
   DesktopStudioSaveFormat,
   DesktopStudioSaveResult
 } from "./contracts.js";
+import { transcriptionQaFacts, type TranscriptionQaTranscription } from "./qa-report.js";
 
 const MAXIMUM_NORMALIZED_BYTES = 100 * 1024 * 1024;
 const MAXIMUM_WORDS = 1_000_000;
@@ -110,23 +114,41 @@ export interface StudioSourceDocument {
   warningCount: number;
 }
 
+/**
+ * Con qué se transcribió el texto que se está revisando.
+ *
+ * Se lee del resultado normalizado y no de la pantalla porque el archivo es lo único que sigue ahí
+ * meses después, y se arma con `transcriptionQaFacts` —el mismo constructor que usa el `.qa.json`
+ * del trabajo— para que no existan dos maneras de describir el mismo texto.
+ *
+ * `null` cuando el resultado no declara un motor conocido, que es lo que pasa con un archivo de una
+ * versión anterior: el `.qa.json` editado prefiere callar a afirmar una precisión que nadie escribió.
+ */
+function studioTranscriptionFacts(parsed: { provider?: unknown }): TranscriptionQaTranscription | null {
+  if (parsed.provider !== "local" && parsed.provider !== "azure") return null;
+  return transcriptionQaFacts(parsed.provider, undefined, parsed as unknown as TranscriptionResult);
+}
+
 export async function readStudioSource(
   normalizedPath: string,
   charactersPerLine: number,
   maxLines: number,
   mediaDurationMs: number,
   minGapMs: number
-): Promise<StudioSourceDocument> {
+): Promise<StudioSourceDocument & { transcription: TranscriptionQaTranscription | null }> {
   const file = await stat(resolve(normalizedPath));
   if (!file.isFile() || file.size > MAXIMUM_NORMALIZED_BYTES) {
     throw new Error("El resultado normalizado no es válido para revisión.");
   }
-  const parsed = JSON.parse(await readFile(resolve(normalizedPath), "utf8")) as { words?: unknown };
+  const parsed = JSON.parse(await readFile(resolve(normalizedPath), "utf8")) as { words?: unknown; provider?: unknown };
   if (!Array.isArray(parsed.words) || parsed.words.length > MAXIMUM_WORDS) {
     throw new Error("El resultado normalizado no contiene palabras válidas.");
   }
   const words = parsed.words.map((word) => validateWord(word, mediaDurationMs));
-  return recomposeStudioSource(words, charactersPerLine, maxLines, mediaDurationMs, minGapMs);
+  return {
+    ...recomposeStudioSource(words, charactersPerLine, maxLines, mediaDurationMs, minGapMs),
+    transcription: studioTranscriptionFacts(parsed)
+  };
 }
 
 export function recomposeStudioSource(
@@ -263,6 +285,15 @@ export async function saveEditedStudioOutputs(options: {
   minGapMs: number;
   formats?: readonly DesktopStudioSaveFormat[];
   words?: readonly WordTiming[];
+  /**
+   * Con qué se transcribió lo que se está entregando, tal como lo declaró el trabajo.
+   *
+   * Este `.qa.json` es el ÚNICO que acaba junto al archivo entregado —el del trabajo se queda en
+   * `artifacts`, dentro de la aplicación, y encima caduca con la política de retención—, así que era
+   * justo el que callaba el dato. Sin esto, el argumento para dejar encendida la bajada automática
+   * («lo que salga con la precisión reducida queda anotado en el archivo entregado») era falso.
+   */
+  transcription?: TranscriptionQaTranscription;
 }): Promise<DesktopStudioSaveResult> {
   const { cues, warnings } = validateEditedCues(
     options.cues,
@@ -323,7 +354,10 @@ export async function saveEditedStudioOutputs(options: {
       // Contra qué separación se comprobaron estos avisos: sin el dato, el QA no describe el archivo.
       minGapMs: options.minGapMs,
       cueCount: cues.length,
-      warnings
+      warnings,
+      // Ausente cuando el resultado revisado no lo declaraba. Escribir aquí «float16» por defecto
+      // sería inventar en el archivo entregado justo el dato que este bloque existe para no inventar.
+      ...(options.transcription ? { transcription: options.transcription } : {})
     }, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
     createdPaths.push(paths.qaPath);
   } catch (error) {
