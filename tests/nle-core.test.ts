@@ -20,7 +20,9 @@ interface LadderRow {
 interface LadderStep {
   llamada: string;
   origen: string;
-  exigeWave: boolean;
+  exigeWave?: boolean;
+  /** Un preset de solo audio se juzga por haber cargado, no por el nombre del formato. */
+  presetDeAudio?: boolean;
 }
 interface LadderCall { ok: boolean; value?: unknown; error?: Error | null; ms: number }
 
@@ -442,4 +444,34 @@ test("el rango In/Out manda sobre el cabezal, y una marca imposible se descarta"
   assert.equal(markRange({ audio: { in: 50, out: 50 } }), null, "de duración cero");
   assert.equal(markRange({ audio: { in: -5, out: 100 } }), null, "antes del inicio");
   assert.equal(markRange({ audio: { in: 1.5, out: 100 } }), null, "fotograma fraccionario");
+});
+
+test("un preset de sólo audio se acepta aunque no deje nombre de formato", async () => {
+  // Medido sobre Resolve Studio 20.2.1 el 16 de agosto de 2026: antes de la escalera el estado era
+  // `mp4/H264_NVIDIA`; tras `LoadRenderPreset("Audio Only")` —que devolvió true— quedó `unknown` SIN
+  // CÓDEC. Un render de sólo audio no tiene formato de vídeo que declarar. La escalera exigía que el
+  // nombre dijera «wav» y con eso tiraba el único peldaño que funciona, para acabar aceptando un
+  // `mov/ProRes422` que después hacía fallar los ajustes de render.
+  const correr = async (step: LadderStep, actual: Record<string, string>) => {
+    const filas: LadderRow[] = [];
+    await climbRenderLadder([step], {
+      runStep: async () => ({ ok: true, value: true, ms: 1 }),
+      readCurrent: async () => ({ ok: true, value: actual, ms: 1 }),
+      onRow: (fila) => filas.push(fila)
+    });
+    return filas[0]!;
+  };
+
+  const preset = { llamada: "LoadRenderPreset", origen: "escrito-por-resolve", exigeWave: true, presetDeAudio: true };
+  assert.match(String((await correr(preset, { format: "unknown", codec: "" })).veredicto), /^aceptado/u);
+
+  // Y no es un cheque en blanco al «unknown». Con un códec puesto quedó un formato de VÍDEO, que es
+  // justo lo que no se quiere; y un formato con pérdida se rechaza siempre, venga de donde venga.
+  assert.match(String((await correr(preset, { format: "mov", codec: "ProRes422" })).veredicto), /^rechazado/u);
+  assert.match(String((await correr(preset, { format: "mp3", codec: "" })).veredicto), /pérdida/u);
+
+  // Un peldaño que NO es un preset de audio sigue teniendo que enseñar un formato de verdad.
+  const formato = { llamada: "SetCurrentRenderFormatAndCodec(\"wav\",\"lpcm\")", origen: "conjetura", exigeWave: true };
+  assert.match(String((await correr(formato, { format: "unknown", codec: "" })).veredicto), /^rechazado/u);
+  assert.match(String((await correr(formato, { format: "wav", codec: "lpcm" })).veredicto), /^aceptado/u);
 });

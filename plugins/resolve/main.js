@@ -483,7 +483,13 @@ function buildRenderLadder(project, { formats, presets }) {
       // RenderTimelineWithFCPXML.js, que también carga un preset y no toca el formato.
       llamada: `LoadRenderPreset(${JSON.stringify(nombre)})`,
       origen: "escrito-por-resolve",
+      // Se queda en cierto para que este peldaño NO se conforme con un contenedor sin pérdida: un
+      // preset de audio que deja puesto un códec de vídeo no hizo lo que se le pidió, y aceptarlo
+      // era justo lo que llevaba a elegir `mov/ProRes422` y a que después fallaran los ajustes.
       exigeWave: true,
+      // Lo que sí abre es la vía «sólo audio»: cargó y no dejó códec puesto. Un render de sólo audio
+      // no tiene formato de vídeo que declarar. Ver `climbRenderLadder`.
+      presetDeAudio: true,
       audioCodec: null,
       audioCodecObligatorio: false,
       extraSettings: {},

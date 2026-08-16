@@ -420,8 +420,28 @@ async function climbRenderLadder(steps, options) {
     const format = String(relectura.value?.format ?? "");
     const codec = String(relectura.value?.codec ?? "");
     const verdict = renderOutputVerdict(format);
+    /**
+     * Un preset de sólo audio **no deja nombre de formato**, y exigirlo tiraba el único que funciona.
+     *
+     * Medido el 16 de agosto sobre Resolve Studio 20.2.1: antes de la escalera el estado era
+     * `mp4/H264_NVIDIA`; después de `LoadRenderPreset("Audio Only")` —que devolvió `true`— quedó
+     * `unknown` **sin códec**. Es coherente: un render de sólo audio no tiene formato de vídeo que
+     * declarar. La escalera lo rechazaba porque pedía que el nombre dijera «wav», y con eso
+     * descartaba el peldaño bueno para acabar aceptando un `mov/ProRes422` que después hacía fallar
+     * los ajustes.
+     *
+     * Se acepta por la conjunción de tres cosas, no por el «unknown» suelto: el preset **cargó**, la
+     * relectura **no trae códec** —lo que descarta que haya quedado un formato de vídeo puesto— y el
+     * formato no es de los que comprimen con pérdida. Y aun así no es la última palabra: los ajustes
+     * tienen que aceptarse después, y el archivo producido lo valida `chooseRenderedAudio`.
+     */
+    const soloAudio = Boolean(step.presetDeAudio)
+      && intento.ok
+      && Boolean(intento.value)
+      && codec.length === 0
+      && verdict.kind !== "con-perdida";
     const aceptado = Boolean(relectura.ok)
-      && (verdict.kind === "wave" || (!step.exigeWave && verdict.kind === "sin-perdida"));
+      && (verdict.kind === "wave" || soloAudio || (!step.exigeWave && verdict.kind === "sin-perdida"));
 
     const fila = {
       peldano: indice + 1,
@@ -441,7 +461,7 @@ async function climbRenderLadder(steps, options) {
       msLlamada: Math.round(Number(intento.ms || 0)),
       msRelectura: Math.round(Number(relectura.ms || 0)),
       veredicto: aceptado
-        ? `aceptado (${verdict.kind})`
+        ? `aceptado (${soloAudio ? "sólo-audio" : verdict.kind})`
         : !relectura.ok
           ? "rechazado: no se pudo comprobar qué quedó puesto"
           : verdict.kind === "con-perdida"
