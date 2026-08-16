@@ -136,11 +136,38 @@ function dictionaryCandidates(dictionary, pattern, includeAll = false) {
   return [...new Set(selected.flatMap(([key, value]) => [String(value), String(key)]))];
 }
 
+/**
+ * El rango In/Out de una timeline de Resolve, o null si no hay marcas utilizables.
+ *
+ * `GetMarkInOut()` agrupa por tipo y **omite las claves que no están puestas**:
+ * `{video: {in: 0, out: 134}, audio: {in: 0, out: 134}}`, o `{}` si no hay ninguna. Se prefiere la
+ * de audio porque lo que se va a renderizar son pistas de diálogo; si sólo hay marca de vídeo se usa
+ * ésa, que es la que el usuario ve en pantalla y la que espera que mande.
+ *
+ * Un rango invertido o vacío se descarta en vez de corregirse: renderizar un tramo que el usuario no
+ * marcó es peor que caer al comportamiento del cabezal, y arreglarlo en silencio escondería una
+ * marca mal puesta.
+ */
+function markRange(marks) {
+  if (!marks || typeof marks !== "object") return null;
+  for (const tipo of ["audio", "video"]) {
+    const rango = marks[tipo];
+    if (!rango || typeof rango !== "object") continue;
+    const entrada = Number(rango.in);
+    const salida = Number(rango.out);
+    if (!Number.isInteger(entrada) || !Number.isInteger(salida)) continue;
+    if (entrada < 0 || salida <= entrada) continue;
+    return { in: entrada, out: salida };
+  }
+  return null;
+}
+
 const api = {
   classifyTrackName,
   collectionEntries,
   describeCollection,
   dictionaryCandidates,
+  markRange,
   recommendTrackSelection,
   sanitizeTimelineName,
   trackRoleLabel,

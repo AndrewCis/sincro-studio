@@ -356,6 +356,9 @@ DaVinci Resolve Studio:
 - plugin Workflow Integration instalable con script; **requiere DaVinci Resolve Studio**, no la versión gratuita;
 - panel compacto y oscuro, en una ventana normal de Electron;
 - escribe su propio registro en `%APPDATA%\Sincro Studio\logs\resolve-plugin.log`, redactado, porque Resolve no muestra la salida del plugin en ninguna parte (ver D-037);
+- **transcribe el tramo In→Out** cuando hay marcas, y del cabezal al final cuando no las hay; el panel dice cuál de los dos va a usar y cuánto dura (ver D-038);
+- **arranca Sincro Studio solo** si no está abierto, con la ruta que el instalador dejó en `engine.json`; sin ese archivo lo pide a mano en vez de inventarse una ruta;
+- deja el SRT en el Media Pool y **crea la pista de subtítulos** si no hay ninguna. **La API de Resolve no permite colocar los cues en esa pista desde un plugin** —revisadas las tres vías en el SDK 20.2— así que ese arrastre queda manual y el panel lo dice;
 - sin la aplicación de escritorio abierta el panel lo dice y se desactiva: **nunca simula datos ni transcripciones**;
 - ejercido de verdad por `tests/resolve-plugin-harness.test.ts`, que arranca el plugin con Electron sustituyendo sólo el módulo nativo de Resolve;
 - importa al Media Pool.

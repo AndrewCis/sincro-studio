@@ -28,6 +28,19 @@ foreach ($shared in $sharedNames) {
   Copy-Item -LiteralPath (Join-Path $RepositoryRoot "plugins\shared\$shared") -Destination (Join-Path $sharedTarget $shared) -Force
 }
 
+# Dónde está el motor, para que el plugin pueda arrancarlo solo.
+#
+# El plugin vive en ProgramData y no tiene forma de adivinar dónde quedó Sincro Studio, así que lo
+# apunta quien sí lo sabe: este instalador. Sin este archivo el plugin no arranca nada y pide abrir
+# la aplicación, que es el comportamiento anterior; no se inventa una ruta.
+$launcher = Join-Path $RepositoryRoot "Sincro Studio.exe"
+if (Test-Path -LiteralPath $launcher -PathType Leaf) {
+  @{ launcher = $launcher } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $pluginRoot "engine.json") -Encoding utf8
+  Write-Output "Motor apuntado en: $launcher"
+} else {
+  Write-Warning "No se encontró '$launcher'. El plugin pedirá abrir Sincro Studio a mano. Ejecuta 'pnpm build' y vuelve a instalar."
+}
+
 # Una instalación anterior dejó archivos que ya no forman parte del plugin. Se quitan porque Resolve
 # carga la carpeta entera y un `main.js` viejo conviviendo con el nuevo no da un error: da un plugin
 # que se comporta como la versión que ya no existe.

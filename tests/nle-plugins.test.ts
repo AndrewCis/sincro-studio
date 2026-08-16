@@ -78,7 +78,15 @@ test("el plugin de Resolve deja rastro de sus fallos y no se ata a la ventana de
   // Los ejemplos oficiales de Blackmagic no hacen nada parecido.
   const codigo = codigoSinComentarios(main);
   assert.doesNotMatch(codigo, /spawnSync|attachWindowToResolve|GWLP_HWNDPARENT/u);
-  assert.doesNotMatch(codigo, /child_process/u);
+
+  // `child_process` sí se usa, para arrancar el motor, y por eso la guarda dejó de prohibir el
+  // módulo entero: lo que estaba mal era el enganche de ventana, no requerir el módulo. Lo que se
+  // exige ahora es la propiedad que importa de ese arranque: **desprendido**. Si el motor colgara
+  // del proceso del plugin, cerrar el panel mataría una transcripción de media hora en marcha.
+  assert.match(codigo, /spawn\([^)]*\)/u, "el motor se arranca con spawn");
+  assert.match(codigo, /detached:\s*true/u);
+  assert.match(codigo, /\.unref\(\)/u);
+  assert.doesNotMatch(codigo, /spawn\([^)]*\)\.(?!unref)/u, "un spawn sin unref ata el motor al panel");
 
   // El archivo de descubrimiento lleva un pid y hay que creerle sólo si sigue vivo.
   assert.match(main, /processIsAlive/u);

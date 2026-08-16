@@ -42,6 +42,25 @@ function setMessage(message, state = "") {
   $("#message").dataset.state = state;
 }
 
+function formatDuration(milliseconds) {
+  const total = Math.round(milliseconds / 1_000);
+  const minutes = Math.floor(total / 60);
+  return minutes > 0 ? `${minutes} min ${String(total % 60).padStart(2, "0")} s` : `${total} s`;
+}
+
+/**
+ * Qué se va a transcribir, dicho antes de pulsar.
+ *
+ * Un rango marcado y «del cabezal al final» son cosas muy distintas —una puede ser medio minuto y la
+ * otra una hora de GPU—, y el panel no puede dejar que se confundan. Con marcas se enseña además la
+ * duración: es el dato con el que alguien decide si le compensa esperar.
+ */
+function rangeLabel(context) {
+  return context.rangeSource === "in-out"
+    ? `Tramo marcado In→Out · ${formatDuration(context.rangeDurationMs)}`
+    : `Desde el cabezal (${context.currentTimecode}) hasta el final`;
+}
+
 function renderTracks() {
   const root = $("#tracks");
   root.innerHTML = "";
@@ -98,7 +117,7 @@ async function loadContext() {
     selectedTracks.clear();
     for (const index of context.recommendedTrackIndexes) selectedTracks.add(index);
     $("#timeline-name").textContent = context.timelineName;
-    $("#project-name").textContent = `${context.projectName} · Desde ${context.currentTimecode}`;
+    $("#project-name").textContent = `${context.projectName} · ${rangeLabel(context)}`;
     renderTracks();
     resolveOk = true;
   } catch (error) {
@@ -118,7 +137,7 @@ async function loadContext() {
     // Transcribir es lo único que necesita las dos mitades.
     $("#transcribe").disabled = !resolveOk;
     setMessage(resolveOk
-      ? `Se transcribirá desde el cabezal (${context.currentTimecode}) usando sólo las pistas marcadas.`
+      ? `${rangeLabel(context)}, con las pistas marcadas.`
       : "El motor está listo, pero falta abrir un proyecto y una timeline en Resolve.", resolveOk ? "" : "error");
   } catch (error) {
     $("#engine-status").classList.remove("ready");
@@ -153,9 +172,13 @@ async function transcribe() {
       provider: $("#provider").value
     });
     resultPath = result.srtPath;
-    updateProgress({ fraction: 1, detail: result.imported ? "SRT importado al Media Pool" : "SRT listo" });
+    updateProgress({ fraction: 1, detail: result.imported ? "SRT en el Media Pool" : "SRT listo" });
+    // Se dice el paso que queda, y se dice por qué queda: la API de Resolve no permite meter cues en
+    // una pista de subtítulos, así que callarlo dejaría al usuario esperando algo que no va a pasar.
     setMessage(result.imported
-      ? `${result.cueCount} subtítulos alineados desde ${result.placementTimecode || context.currentTimecode} · SRT en Media Pool.`
+      ? `${result.cueCount} subtítulos listos en el Media Pool. `
+        + `Arrástralos a la pista de subtítulos${result.subtitleTrackReady ? " que ya está creada" : ""}: `
+        + "Resolve no permite colocarlos desde un plugin."
       : `${result.cueCount} subtítulos alineados y listos.`, "success");
     $("#open-output").hidden = false;
   } catch (error) {

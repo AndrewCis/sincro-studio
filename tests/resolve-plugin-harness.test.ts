@@ -108,6 +108,8 @@ const timeline = {
   GetSetting: async () => "25.0",
   GetName: async () => "Secuencia de prueba",
   GetTrackCount: async () => 3,
+  // Marcas In/Out reales: 48 a 240 fotogramas a 25 fps son 7,72 s de tramo.
+  GetMarkInOut: async () => ({ video: { in: 48, out: 240 }, audio: { in: 48, out: 240 } }),
   GetItemListInTrack: async () => [{}, {}],
   GetTrackName: async (_t, i) => ["Dialogo VO", "Musica", "Boom"][i - 1],
   GetTrackSubType: async () => "",
@@ -247,4 +249,15 @@ test("con Sincro Studio cerrado el panel lo dice y no deja transcribir", { skip:
   assert.match(informe.mensaje, /cierre inesperado/u);
   assert.equal(informe.botonDesactivado, true, "un botón pulsable promete que algo va a pasar");
   assert.doesNotMatch(informe.textoDelPanel, /Kakao|Revolución del Cacao/u);
+});
+
+test("con marcas In/Out el panel anuncia el tramo y su duración, no «hasta el final»", { skip: hayElectron ? false : "Electron no está descargado en esta máquina" }, async () => {
+  // El doble marca de 48 a 240 fotogramas a 25 fps: 193 fotogramas, 7,72 s -> «7 s» redondeado.
+  // Importa que se anuncie ANTES de pulsar, porque un tramo marcado y «del cabezal al final» pueden
+  // diferir en una hora de GPU y el panel no puede dejar que se confundan.
+  const informe = await runHarness({ conPuente: true });
+
+  assert.match(informe.textoDelPanel, /In→Out/u, "tiene que decir que usará el rango marcado");
+  assert.doesNotMatch(informe.mensaje, /hasta el final/u);
+  assert.match(informe.mensaje, /In→Out/u);
 });

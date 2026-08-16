@@ -7,6 +7,7 @@ const {
   classifyTrackName,
   collectionEntries,
   dictionaryCandidates,
+  markRange,
   recommendTrackSelection,
   selectDictionaryValue,
   sanitizeTimelineName,
@@ -17,6 +18,7 @@ const {
   /** `unknown` a propósito: el punto de la función es aceptar lo que Resolve mande, sea lo que sea. */
   collectionEntries(value: unknown): Array<[string, string]>;
   dictionaryCandidates(dictionary: unknown, pattern: RegExp, includeAll?: boolean): string[];
+  markRange(marks: unknown): { in: number; out: number } | null;
   recommendTrackSelection(tracks: Array<{ index: number; name: string; enabled: boolean; itemCount: number }>): number[];
   selectDictionaryValue(dictionary: Record<string, string>, pattern: RegExp): string | null;
   sanitizeTimelineName(value: string): string;
@@ -94,4 +96,24 @@ test("el formato WAV se encuentra en las cuatro formas, no sólo en un objeto pl
   }
   // Y no se inventa un formato cuando de verdad no hay ninguno: eso volvería a esconder el fallo.
   assert.deepEqual(dictionaryCandidates({ QuickTime: "mov" }, /wav|wave/iu), []);
+});
+
+test("el rango In/Out manda sobre el cabezal, y una marca imposible se descarta", () => {
+  // Forma real de `GetMarkInOut()` según el SDK de Resolve 20.2, con las claves omitidas cuando no
+  // hay marca. Se prefiere la de audio porque lo que se renderiza son pistas de diálogo.
+  assert.deepEqual(markRange({ video: { in: 0, out: 134 }, audio: { in: 48, out: 240 } }), { in: 48, out: 240 });
+  assert.deepEqual(markRange({ video: { in: 10, out: 99 } }), { in: 10, out: 99 });
+
+  // Sin marcas se cae al cabezal, que es el comportamiento anterior y el que ya usaban los trabajos
+  // hechos: null significa «no hay rango», no «rango vacío».
+  for (const sinRango of [{}, null, undefined, { audio: {} }, "in-out", 42]) {
+    assert.equal(markRange(sinRango), null, JSON.stringify(sinRango) ?? String(sinRango));
+  }
+
+  // Una marca imposible se descarta en vez de corregirse: renderizar un tramo que el usuario no
+  // marcó es peor que caer al cabezal, y arreglarlo en silencio escondería la marca mal puesta.
+  assert.equal(markRange({ audio: { in: 300, out: 100 } }), null, "invertida");
+  assert.equal(markRange({ audio: { in: 50, out: 50 } }), null, "de duración cero");
+  assert.equal(markRange({ audio: { in: -5, out: 100 } }), null, "antes del inicio");
+  assert.equal(markRange({ audio: { in: 1.5, out: 100 } }), null, "fotograma fraccionario");
 });
