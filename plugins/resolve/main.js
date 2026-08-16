@@ -988,7 +988,29 @@ async function importSrt(srtPath) {
      * 25 fps si empieza en 01:00:00:00—, así que cero caería una hora antes del principio.
      */
     const primerFotograma = Number(await timeline.GetStartFrame().catch(() => 0)) || 0;
-    log.info("colocación del subtítulo", { primerFotograma, trackIndex });
+
+    /**
+     * **Las marcas In/Out se quitan antes de colocar, y se devuelven después.**
+     *
+     * Una sola causa explicaba los dos síntomas que se vieron: el subtítulo caía al doble de su
+     * posición —3:18 marcados, colocado hacia 6:38— y las marcas desaparecían de la timeline.
+     * `AppendToTimeline` inserta **en el punto In cuando hay marcas**, ignorando `recordFrame`, y de
+     * paso las consume. Como el SRT ya viene con tiempos absolutos, insertarlo en el In le suma el
+     * offset por segunda vez: 198 s de marca + 198 s ya dentro del archivo dan los ~396 observados.
+     *
+     * Se restauran en el `finally` porque son trabajo del usuario: marcó ese tramo a mano y perderlo
+     * por una operación nuestra es peor que no colocar el subtítulo.
+     */
+    const marcasPrevias = await timeline.GetMarkInOut().catch(() => null);
+    const rangoPrevio = markRange(marcasPrevias);
+    if (rangoPrevio) {
+      const limpiado = await timeline.ClearMarkInOut("all").catch((error) => {
+        log.error("no se pudieron quitar las marcas antes de colocar", error);
+        return false;
+      });
+      log.info("marcas apartadas para colocar", { rango: `${rangoPrevio.in}-${rangoPrevio.out}`, limpiado: Boolean(limpiado) });
+    }
+    log.info("colocación del subtítulo", { primerFotograma, trackIndex, teniaMarcas: Boolean(rangoPrevio) });
 
     // Tres formas de la misma llamada, de la más específica a la más simple. La documentación las
     // describe todas para clips normales; cuál de ellas acepta un subtítulo —si alguna— es lo que se
@@ -999,6 +1021,7 @@ async function importSrt(srtPath) {
       ["clipInfo con pista", () => mediaPool.AppendToTimeline([{ mediaPoolItem: item, trackIndex }])],
       ["lista simple", () => mediaPool.AppendToTimeline([item])]
     ];
+    try {
     for (const [nombre, ejecutar] of intentos) {
       let devuelto = null;
       try {
@@ -1024,6 +1047,17 @@ async function importSrt(srtPath) {
         placed = true;
         log.info(`el SRT quedó colocado en la pista de subtítulos ${trackIndex} con «${nombre}»`);
         break;
+      }
+    }
+    } finally {
+      // El tramo lo marcó el usuario a mano. Perderlo por una operación nuestra es peor que no
+      // colocar el subtítulo, así que se devuelve pase lo que pase: acierte, falle o lance.
+      if (rangoPrevio) {
+        const devueltas = await timeline.SetMarkInOut(rangoPrevio.in, rangoPrevio.out, "all").catch((error) => {
+          log.error("no se pudieron devolver las marcas In/Out", error);
+          return false;
+        });
+        log.info("marcas devueltas", { rango: `${rangoPrevio.in}-${rangoPrevio.out}`, ok: Boolean(devueltas) });
       }
     }
     if (!placed) log.info("ninguna forma de AppendToTimeline colocó el subtítulo; queda el arrastre manual");

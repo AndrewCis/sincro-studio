@@ -444,3 +444,21 @@ test("colocar el subtítulo en la pista se intenta, se comprueba contando, y no 
   assert.match(panel, /result\.placed[\s\S]{0,120}colocados en la pista de subtítulos/u);
   assert.match(panel, /result\.imported[\s\S]{0,200}Arrástralos a la pista de subtítulos/u);
 });
+
+test("colocar el subtítulo no puede costarle al usuario sus marcas In/Out", async () => {
+  // Los dos síntomas del 16 de agosto de 2026 tenían una sola causa: el subtítulo caía al doble de
+  // su posición —3:18 marcados, colocado hacia 6:38— y las marcas desaparecían. `AppendToTimeline`
+  // inserta **en el punto In cuando hay marcas**, ignorando `recordFrame`, y de paso las consume.
+  // Como el SRT ya trae tiempos absolutos, insertarlo en el In le suma el offset por segunda vez:
+  // 198 s de marca más 198 s ya dentro del archivo dan los ~396 observados.
+  const codigo = codigoSinComentarios(await source("plugins/resolve/main.js"));
+
+  // Se apartan antes...
+  assert.match(codigo, /const marcasPrevias = await timeline\.GetMarkInOut\(\)/u);
+  assert.match(codigo, /timeline\.ClearMarkInOut\("all"\)/u);
+  // ...y se devuelven en un `finally`, que es lo que las protege de un fallo a mitad. El tramo lo
+  // marcó el usuario a mano: perderlo por una operación nuestra es peor que no colocar nada.
+  assert.match(codigo, /\} finally \{[\s\S]{0,400}SetMarkInOut\(rangoPrevio\.in, rangoPrevio\.out, "all"\)/u);
+  // Y sólo se tocan si de verdad había un rango que devolver.
+  assert.match(codigo, /if \(rangoPrevio\) \{/u);
+});
