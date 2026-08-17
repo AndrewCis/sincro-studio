@@ -469,3 +469,17 @@ Cada pieza degradaba con elegancia por separado, y eso fue exactamente el proble
 **La decisión:** el puente publica `contract` en el archivo de descubrimiento y en `/v1/status`, y el plugin lo comprueba **antes de renderizar**. Si es menor del que necesita, se detiene y dice en una frase qué pasa y qué hacer. Se sube ese número cada vez que el plugin pase a necesitar algo que un puente anterior no da.
 
 **El criterio general:** degradar en silencio sólo vale cuando el resultado sigue siendo correcto. Cuando la degradación produce un resultado equivocado —un subtítulo tres horas más allá— hay que pararse y decirlo. Tres respaldos razonables uno a uno se compusieron en un fallo que no se parecía a ninguno de los tres.
+
+## D-043 — Las marcas del usuario se pueden mover si devolverlas no exige borrarlas
+
+**Fecha:** 17 de agosto de 2026. **Estado:** aplicado.
+
+D-039 decidió no tocar las marcas In/Out **nunca**, porque una corrección que hay que deshacer depende de poder deshacerla y en este equipo está medido que `ClearMarkInOut` lanza «Clearing marks failed». La medida era correcta; la conclusión, demasiado gruesa.
+
+Escribir marcas **sí** funciona: `SetMarkInOut` devolvió `true` y la relectura lo confirmó. Lo que falla es borrarlas. Así que la pregunta no es si tocarlas sino si **restaurarlas necesita un borrado**, y eso lo contesta `planMarkRestore` sin adivinar: con marcas ya puestas y el mismo rango en vídeo y audio —el caso del usuario— devolverlas es un solo `SetMarkInOut` con los valores originales. Sin marcas previas, en cambio, restaurar exige borrar, y ahí se sigue sin tocar nada.
+
+**Importa porque era el único mecanismo que quedaba.** Medido el 17 de agosto: la timeline acaba en el fotograma 287315 y `AppendToTimeline` dejó el bloque en el **287316**, 1459 fotogramas *por delante* del sitio pedido. Desplazar el SRT no puede corregir eso —haría falta un desplazamiento negativo y un SRT no tiene tiempos negativos—, así que mover las marcas hacia atrás es la única palanca que queda.
+
+**Y planificar una corrección que no se va a ejecutar es peor que no planificarla.** Con las marcas bloqueadas, `planPlacementCorrection` devolvía `via: "marcas"`, el bucle no las escribía, el intento siguiente repetía el anterior con todo idéntico y la comprobación de «insertó en el mismo fotograma con marcas distintas» concluía en firme sobre un experimento que **nunca ocurrió** — además de colocar y retirar dieciséis cues por segunda vez para nada. El planificador recibe ahora `puedeMoverMarcas` y se rinde diciendo la verdad en vez de proponer lo imposible.
+
+**Lo que todavía no se sabe, y cómo se va a saber.** El punto de inserción medido (287316) coincide a la vez con «final de la timeline + 1» y con «final del contenido de la pista», porque el usuario tiene subtitulado hasta el final. Son dos hipótesis con consecuencias opuestas —la segunda se arregla colocando en una pista vacía, la primera no se arregla desde el plugin— y hasta ahora nada las separaba. El registro anota desde esta versión `finDeLaPista` junto a `finDeLaTimeline`, que es una llamada y las separa.

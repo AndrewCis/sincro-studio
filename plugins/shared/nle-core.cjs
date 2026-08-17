@@ -420,6 +420,16 @@ function planPlacementCorrection(estado) {
     puntoInsercionPrevio = null,
     marcas = null,
     inicioTimeline = 0,
+    /**
+     * Si el plugin puede mover las marcas **y devolverlas**. Lo decide `colocarSrt` con
+     * `planMarkRestore`, no este planificador.
+     *
+     * Está aquí porque planificar una corrección que quien llama no va a ejecutar es peor que no
+     * planificarla: el intento siguiente repite el anterior con todo idéntico, y la comprobación de
+     * «insertó en el mismo fotograma con marcas distintas» concluye en firme sobre un experimento
+     * que nunca ocurrió. Además de colocar y retirar los cues una segunda vez para nada.
+     */
+    puedeMoverMarcas = true,
     tolerancia = PLACEMENT_TOLERANCE_FRAMES
   } = estado || {};
 
@@ -457,6 +467,14 @@ function planPlacementCorrection(estado) {
       estado: "rendirse",
       delta,
       motivo: `cayó ${delta} fotogramas después de lo pedido y no había marcas In/Out que mover hacia atrás`
+    };
+  }
+  if (!puedeMoverMarcas) {
+    return {
+      estado: "rendirse",
+      delta,
+      motivo: `cayó ${delta} fotogramas después de lo pedido, y lo único que podría moverlo hacia atrás son `
+        + "las marcas In/Out, que aquí no se pueden devolver a como estaban"
     };
   }
   const nuevoIn = Number(marcas.in) - delta;

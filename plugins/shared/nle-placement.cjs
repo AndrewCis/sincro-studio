@@ -408,24 +408,35 @@ async function colocarSrt(contexto, peticion) {
   const lecturaInicial = await leerMarcas(timeline);
   const marcasIniciales = lecturaInicial.marcas;
   /**
-   * **Las marcas In/Out no se tocan nunca. Ni para leerlas de referencia, ni para colocar.**
+   * ¿Se pueden mover las marcas del usuario, sabiendo que hay que devolverlas exactamente?
    *
-   * Se intentó y salió mal de las dos formas posibles. Escribirlas y restaurarlas depende de poder
-   * borrarlas, y en este equipo está **medido** que `ClearMarkInOut` devuelve `false`: el registro
-   * del 16 de agosto lo dice literalmente. Con eso, el modo cabezal acababa escribiendo unas marcas
-   * que el usuario nunca hizo y siendo incapaz de quitarlas después. Y en el modo con marcas, una
-   * restauración que falle le borra un tramo que marcó a mano.
+   * La versión anterior contestaba que **no, nunca**, y era demasiado gruesa. El fallo medido es
+   * concreto: `ClearMarkInOut` lanza «Clearing marks failed» en este equipo. Escribir marcas sí
+   * funciona —`SetMarkInOut` devolvió `true` y la relectura lo confirmó—. Así que la pregunta no es
+   * si tocarlas, sino si **restaurarlas necesita borrarlas**, y eso lo contesta `planMarkRestore`
+   * sin adivinar nada: con marcas puestas y el mismo rango en vídeo y audio —el caso del usuario—
+   * la restauración es un solo `SetMarkInOut` con los valores originales, y no hay ningún borrado
+   * por medio. Sin marcas previas, en cambio, devolver la timeline a como estaba exige borrarlas, y
+   * ahí se sigue sin tocar nada.
    *
-   * El tramo marcado es trabajo suyo. La colocación se juega entonces con lo que no le pertenece a
-   * nadie: `recordFrame` y desplazar el propio SRT. Si eso no basta, se retira lo colocado y se le
-   * dice que arrastre —que es donde estábamos— en vez de arriesgar su montaje por automatizar un
-   * arrastre.
+   * Importa porque era el único mecanismo que quedaba para mover el punto de inserción. Con esto
+   * apagado, la corrección por marcas se planificaba y no se ejecutaba: el intento siguiente repetía
+   * exactamente el anterior, el plugin lo leía como «insertó igual con marcas distintas» —que era
+   * falso, las marcas nunca cambiaron— y concluía en firme algo que no había comprobado, después de
+   * colocar y retirar dieciséis cues por segunda vez para nada.
    */
-  const puedeTocarMarcas = false;
-  log.info("las marcas In/Out no se tocan: son trabajo del usuario y ClearMarkInOut falla en este equipo", {
-    marcasDetectadas: describeMarks(marcasIniciales),
-    lecturaOk: lecturaInicial.ok
-  });
+  const restauracionPrevista = planMarkRestore(marcasIniciales);
+  const puedeTocarMarcas = lecturaInicial.ok && !restauracionPrevista.some((paso) => paso.accion === "clear");
+  log.info(
+    puedeTocarMarcas
+      ? "las marcas del usuario se pueden mover: devolverlas no necesita ClearMarkInOut"
+      : "las marcas In/Out no se tocan: devolverlas exigiría ClearMarkInOut, que falla en este equipo",
+    {
+      marcasDetectadas: describeMarks(marcasIniciales),
+      lecturaOk: lecturaInicial.ok,
+      restauracion: restauracionPrevista.map((paso) => paso.accion).join(" + ")
+    }
+  );
   const objetivo = Number(placement?.targetFrame);
   log.info("estado antes de colocar", {
     pagina,
@@ -528,8 +539,9 @@ async function colocarSrt(contexto, peticion) {
           const puestas = await ponerMarcas(timeline, marcasObjetivo);
           marcasActuales = markRange(puestas.marcas) || marcasObjetivo;
         } else {
-          log.info("no se tocan las marcas porque no se pudo leer su estado de partida", {
-            error: errorText(lecturaInicial.error)
+          log.info("las marcas se quedan donde están: no se podrían devolver a como estaban", {
+            restauracion: restauracionPrevista.map((paso) => paso.accion).join(" + "),
+            error: lecturaInicial.ok ? undefined : errorText(lecturaInicial.error)
           });
         }
       } else {
@@ -562,6 +574,19 @@ async function colocarSrt(contexto, peticion) {
           motivo: "se retirará sólo lo que este intento añada, identificado uno a uno"
         });
       }
+
+      /**
+       * Dónde acaba lo que ya hay en la pista, que es el dato que falta para saber QUÉ es el punto
+       * de inserción.
+       *
+       * Medido: el bloque cayó en el fotograma 287316 y la timeline acaba en el 287315. Eso encaja
+       * con «al final de la timeline» y también con «al final del contenido de la pista», porque el
+       * usuario tiene subtitulado hasta el final y los dos números coinciden. Son dos hipótesis
+       * distintas con consecuencias opuestas —la segunda se arregla colocando en una pista vacía, la
+       * primera no se arregla— y hasta ahora nada las separaba. Una llamada las separa.
+       */
+      const ultimoDeLaPista = antesDelIntento.items[antesDelIntento.items.length - 1];
+      const finDeLaPista = ultimoDeLaPista ? (await llamarResolve(ultimoDeLaPista, "GetEnd")).valor : null;
 
       const item = await importarAlMediaPool(mediaPool, rutaActual);
       resultado.imported = resultado.imported || Boolean(item);
@@ -617,6 +642,10 @@ async function colocarSrt(contexto, peticion) {
         cues: colocacion.cuantos,
         muestra: `${validos.length} de ${nuestros.length} nuestros${completa ? "" : " (muestreada)"}`,
         yaHabia: colocacion.items.length - nuestros.length,
+        // Separa «al final de la timeline» de «al final del contenido de la pista». Si el punto de
+        // inserción coincide con esto, es lo segundo, y entonces una pista vacía lo arregla.
+        finDeLaPista: describeValue(finDeLaPista),
+        finDeLaTimeline: placement?.endFrameCrudo,
         inicios: inicios.slice(0, 4).map((valor) => describeValue(valor)).join(", "),
         ultimo: describeValue(inicios[inicios.length - 1]),
         primerFotograma: describeValue(primerFotograma),
@@ -637,6 +666,7 @@ async function colocarSrt(contexto, peticion) {
         puntoInsercion,
         puntoInsercionPrevio,
         marcas: marcasActuales,
+        puedeMoverMarcas: puedeTocarMarcas,
         inicioTimeline: minimoDeMarca
       });
       resultado.landedFrame = Number.isFinite(aterrizaje) ? aterrizaje : null;

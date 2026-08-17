@@ -260,27 +260,100 @@ test("H1 · si Resolve inserta en el punto In, el SRT relativo cae exacto a la p
   assert.equal(resultado.marksRestored, true);
 });
 
-test("H2 · si inserta en el punto Out, se mide el desfase, se retira lo mal colocado y NO se tocan las marcas", async () => {
-  // Esta prueba afirmaba antes que el plugin corregía moviendo las marcas del usuario. Ya no: se
-  // midió que `ClearMarkInOut` devuelve `false` en el equipo real, así que cualquier corrección que
-  // pase por escribir marcas depende de poder deshacerla y no se puede deshacer. El tramo lo marcó
-  // el usuario a mano y perderlo es peor que no colocar el subtítulo.
+test("H2 · si inserta en el punto Out, se corrige moviendo las marcas y se devuelven exactas", async () => {
+  /**
+   * Esta prueba ha cambiado de bando dos veces, y la segunda es la buena.
+   *
+   * Primero exigía corregir moviendo las marcas. Luego, al medirse que `ClearMarkInOut` **lanza** en
+   * el equipo real, pasó a exigir lo contrario: no tocarlas jamás, porque una corrección que hay que
+   * deshacer depende de poder deshacerla. Y eso era demasiado grueso: apagó el **único** mecanismo
+   * capaz de mover el punto de inserción hacia atrás, y con él apagado el reintento repetía el
+   * anterior con todo idéntico y el plugin concluía «insertó igual con marcas distintas» sobre un
+   * experimento que nunca había ocurrido.
+   *
+   * Lo correcto es más fino: escribir marcas funciona, borrarlas no. Con marcas ya puestas y el
+   * mismo rango en vídeo y audio —el caso del usuario— devolverlas es **un solo `SetMarkInOut`** con
+   * los valores originales, sin ningún borrado por medio. Ahí sí se pueden mover.
+   */
   const { resultado, pistas, llamadas, marcasActuales } = await colocar({
     hipotesis: "punto-out",
     cuesExistentes: 481,
     marcasIniciales: { video: { in: MARCA_IN, out: MARCA_OUT }, audio: { in: MARCA_IN, out: MARCA_OUT } }
   });
 
-  // Lo mal colocado se retira igual: dejarlo puesto es lo que fue llenando la timeline de basura.
-  assert.equal(pistas[0]!.length, 481, "la pista del usuario, intacta");
-  assert.ok((resultado.removedMisplaced ?? 0) >= 0, "lo que se colocó mal se cuenta y se retira");
-
-  // **Y las marcas siguen exactamente donde estaban.** Es la propiedad que esta prueba protege.
+  assert.equal(resultado.placed, true, "moviendo las marcas hacia atrás el bloque cae en su sitio");
+  assert.equal(resultado.deltaFrames, 0);
+  // Se corrige moviéndolas, así que tiene que haber constancia de la escritura.
+  assert.ok(llamadas.some((linea) => linea.startsWith("SetMarkInOut")), "sin escribir marcas no hay corrección");
+  // **Y vuelven exactas.** El tramo lo marcó el usuario a mano: perderlo es peor que no colocar.
   assert.deepEqual(marcasActuales(), { video: { in: MARCA_IN, out: MARCA_OUT }, audio: { in: MARCA_IN, out: MARCA_OUT } });
+  assert.equal(resultado.marksRestored, true);
+  // Devolverlas nunca puede pasar por borrarlas: es la llamada que lanza en el equipo real.
+  assert.ok(
+    !llamadas.some((linea) => linea.startsWith("ClearMarkInOut")),
+    `restaurar no puede necesitar ClearMarkInOut: ${llamadas.join(" | ")}`
+  );
+  assert.ok(pistas[0]!.length >= 481, "ni un cue suyo perdido");
+});
+
+test("sin marcas que devolver, no se mueve ninguna y se dice por qué", async () => {
+  // El otro lado de la decisión anterior, y el que la mantiene honesta: si el usuario NO tenía
+  // marcas, devolver la timeline a como estaba exige `ClearMarkInOut`, que aquí lanza. Entonces no
+  // se tocan, y —esto es lo nuevo— **tampoco se planifica** una corrección por marcas que no se va a
+  // ejecutar: repetir el intento idéntico gastaba una colocación entera y producía una conclusión
+  // en firme sobre un experimento que no ocurrió.
+  const { resultado, llamadas } = await colocar({
+    hipotesis: "fijo",
+    puntoFijo: MARCA_OUT + 2,
+    cuesExistentes: 481,
+    marcasIniciales: null
+  });
+
+  assert.equal(resultado.placed, false);
   assert.ok(
     !llamadas.some((linea) => linea.startsWith("SetMarkInOut") || linea.startsWith("ClearMarkInOut")),
-    `no se puede tocar ninguna marca: ${llamadas.join(" | ")}`
+    `sin marcas previas no se inventa ninguna: ${llamadas.join(" | ")}`
   );
+  // Una sola colocación: no se repite un intento que sería idéntico al anterior.
+  assert.equal(llamadas.filter((linea) => linea.startsWith("AppendToTimeline")).length, 1);
+  assert.doesNotMatch(resultado.placementIssue, /con marcas distintas/u, "no se concluye de un experimento no hecho");
+});
+
+test("H5 · el caso medido: Resolve inserta al final de la timeline, y eso se comprueba moviendo las marcas", async () => {
+  /**
+   * Los números exactos del 17 de agosto de 2026, leídos del registro del plugin.
+   *
+   * La timeline acaba en el fotograma 287315 y el bloque cayó en el **287316**: uno más. Es
+   * `AppendToTimeline` haciendo literalmente lo que su nombre dice, y está 1459 fotogramas **por
+   * delante** del sitio pedido (285857). Desplazar el SRT no puede arreglar eso —haría falta un
+   * desplazamiento negativo, y un SRT no tiene tiempos negativos—, así que el único mecanismo que
+   * queda es mover las marcas hacia atrás y ver si el punto de inserción las sigue.
+   *
+   * Aquí se simula el caso en que **no** las sigue, que es lo que ocurre si el punto es el final de
+   * la timeline. Lo que se exige entonces no es acertar —no se puede— sino que el experimento se
+   * haga de verdad, que la conclusión se saque de él, que no quede ni un cue suelto y que las marcas
+   * del usuario vuelvan exactas.
+   */
+  const FIN_DE_TIMELINE = 287_316;
+  const { resultado, pistas, llamadas, marcasActuales } = await colocar({
+    hipotesis: "fijo",
+    puntoFijo: FIN_DE_TIMELINE,
+    cuesExistentes: 481,
+    marcasIniciales: { video: { in: MARCA_IN, out: MARCA_OUT }, audio: { in: MARCA_IN, out: MARCA_OUT } }
+  });
+
+  assert.equal(resultado.placed, false, "no se puede acertar, y no se puede fingir que sí");
+  assert.equal(resultado.landedFrame, FIN_DE_TIMELINE);
+  assert.equal(resultado.deltaFrames, FIN_DE_TIMELINE - MARCA_IN, "1459 fotogramas por delante");
+  // El experimento se hace: se escriben marcas distintas y se vuelve a medir.
+  assert.ok(llamadas.filter((linea) => linea.startsWith("SetMarkInOut")).length >= 2, "hay que moverlas y devolverlas");
+  assert.equal(llamadas.filter((linea) => linea.startsWith("AppendToTimeline")).length, 2, "dos intentos, no más");
+  // Y la conclusión sale de ese experimento, no de suponerlo.
+  assert.match(resultado.placementIssue, /con marcas distintas/u);
+  // Nada suelto en la timeline del usuario, y sus marcas exactas.
+  assert.equal(pistas[0]!.length, 481, "los 481 suyos, ni uno más ni uno menos");
+  assert.deepEqual(marcasActuales(), { video: { in: MARCA_IN, out: MARCA_OUT }, audio: { in: MARCA_IN, out: MARCA_OUT } });
+  assert.equal(resultado.marksRestored, true);
 });
 
 test("H3 · si «append» significa el final de la pista, el corregido es el propio SRT", async () => {
