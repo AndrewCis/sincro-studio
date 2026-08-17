@@ -443,3 +443,29 @@ De ahí la decisión: **el requisito y el pico medido son dos números distintos
 **Los checkpoints se invalidan sólo hacia abajo.** Un bloque hecho con menos fidelidad de la pedida se descarta y se vuelve a transcribir; uno con más se conserva. Invalidar en los dos sentidos rompería la invariante 10 donde sí funciona —bajar a nf4 por falta de memoria y reutilizar lo confirmado en float16, que es más fiel que lo que ese intento pide— y obligaría a repetir horas de GPU para empeorar el texto.
 
 **Lo que NO se puede afirmar todavía, y conviene que conste:** no hay transcripción humana de referencia en este repositorio, así que **no se ha calculado WER**. El 0,34 % es divergencia respecto a float16, que es otra cosa: float16 es la referencia por convención, no por ser correcta. Si float16 se equivoca y la cuantizada acierta, ahí cuenta como divergencia igual. Y el suelo de evidencia sale de **una** tarjeta con **un** controlador: WDDM desaloja memoria a la RAM del equipo, y eso es justo lo que permitió que float16 sobreviviera; en Linux o con TCC esa red no existe.
+
+## D-041 — Lo que se mide es lo que este intento colocó, no lo que hay en la pista
+
+**Fecha:** 17 de agosto de 2026. **Estado:** aplicado.
+
+Colocar un SRT en Resolve es a ciegas: `AppendToTimeline` ignora `trackIndex` y `recordFrame` para un clip de subtítulo y devuelve un solo elemento aunque haya creado dieciséis. La única forma de saber dónde cayó es leer la pista después. Mientras se exigió que la pista destino estuviera **vacía**, «lo que hay en la pista» y «lo que acabamos de colocar» eran lo mismo, así que medir con `Math.min` sobre sus elementos funcionaba.
+
+Al permitir colocar sobre una pista con trabajo del usuario —D-039, porque él va subtitulando varias cosas seguidas en la misma pista y exigirla vacía equivalía a no colocar nunca— esa igualdad dejó de valer, y nadie lo notó porque **la prueba que cubría el caso comprobaba que ya no se rechazara, no que se midiera bien**. Con 481 cues suyos empezando en el fotograma 356, el mínimo pasó a ser el primero de ellos: el plugin concluyó que Resolve había dejado el subtítulo 285.501 fotogramas —3 h 18 min— antes de lo pedido, retiró una colocación que podía estar perfecta y le enseñó al usuario un error largo sobre un desfase que no existía. Desde su lado: «no importó nada».
+
+**La decisión:** el conjunto de cues propios se calcula **una sola vez** por intento, comparando por identidad (`GetUniqueId`, con respaldo por inicio/fin/nombre) una foto de la pista de antes con otra de después, y ese conjunto es el que se mide **y** el que se retira. Se calcula una vez porque cada clave cuesta una llamada a Resolve por elemento y la pista del usuario puede tener centenares.
+
+**Y si no se puede saber cuáles son los nuestros, no se hace ninguna de las dos cosas.** Ni medir ni borrar: las dos necesitan el mismo dato, y equivocarse en la segunda cuesta trabajo ajeno. El panel dice que se colocaron y que hay que mirarlo.
+
+**Lo que esto enseña, que es lo que importa para la próxima:** la compuerta de pista vacía no era sólo prudencia, era el supuesto del que dependía una medida que no lo decía en ninguna parte. Quitar una restricción obliga a buscar qué se apoyaba en ella; aquí el precio de no buscarlo fue una vuelta entera del usuario y una colocación buena destruida.
+
+## D-042 — El puente declara qué sabe hacer, y una versión anterior se dice en vez de degradar
+
+**Fecha:** 17 de agosto de 2026. **Estado:** aplicado.
+
+El plugin instalado estaba al día y la aplicación que arrancó era una compilación de dos días antes: `dist` no se había regenerado. No mandaba `relativeSrtPath` ni `firstCueMs` y no tenía la ruta `GET /v1/jobs/:id/srt`.
+
+Cada pieza degradaba con elegancia por separado, y eso fue exactamente el problema. Sin SRT relativo el plugin cae al absoluto, que lleva los tiempos de la timeline dentro y sale desplazado por el punto de inserción. Sin `firstCueMs` da el primer cue por cero, así que la corrección que debía arreglarlo calcula mal. Y al pedir el SRT desplazado, la ruta no existía y el usuario recibió, al final de una transcripción de un minuto, «Ruta del puente NLE no encontrada» — una frase que no le dice nada de lo que ocurre.
+
+**La decisión:** el puente publica `contract` en el archivo de descubrimiento y en `/v1/status`, y el plugin lo comprueba **antes de renderizar**. Si es menor del que necesita, se detiene y dice en una frase qué pasa y qué hacer. Se sube ese número cada vez que el plugin pase a necesitar algo que un puente anterior no da.
+
+**El criterio general:** degradar en silencio sólo vale cuando el resultado sigue siendo correcto. Cuando la degradación produce un resultado equivocado —un subtítulo tres horas más allá— hay que pararse y decirlo. Tres respaldos razonables uno a uno se compusieron en un fallo que no se parecía a ninguno de los tres.

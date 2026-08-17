@@ -13,6 +13,25 @@ import { SUPPORTED_LOCALES } from "./validation.js";
 
 export type NleHost = "davinci-resolve" | "adobe-premiere-pro";
 
+/**
+ * Qué sabe hacer este puente, para que el plugin pueda comprobarlo **antes** de trabajar.
+ *
+ * Existe por un fallo real y caro. El plugin instalado estaba al día y la aplicación que arrancó era
+ * una compilación de dos días antes: no mandaba `relativeSrtPath` ni `firstCueMs` y no tenía la ruta
+ * `/srt`. Cada pieza degradaba con elegancia por separado —el plugin caía al SRT absoluto, daba el
+ * primer cue por cero y pedía el desplazado— y el conjunto colocaba el subtítulo en el sitio
+ * equivocado y luego no podía corregirlo. Lo que el usuario vio al final de una transcripción de un
+ * minuto fue «Ruta del puente NLE no encontrada», que no le dice nada de lo que pasa.
+ *
+ * Degradar sin avisar sólo vale cuando el resultado sigue siendo correcto. Aquí no lo era, así que
+ * la desigualdad se declara y se dice en una frase. **Subir este número cada vez que el plugin pase
+ * a necesitar algo que un puente anterior no da.**
+ *
+ * 1 · primera versión.
+ * 2 · `relativeSrtPath`, `firstCueMs` y `GET /v1/jobs/:id/srt?offsetMs=` para colocar en su sitio.
+ */
+export const NLE_BRIDGE_CONTRACT = 2;
+
 export interface NleBridgeJobRequest {
   host: NleHost;
   audioPath: string;
@@ -281,6 +300,7 @@ export class NleBridge {
     await mkdir(resolve(this.#options.discoveryPath, ".."), { recursive: true });
     await writeFile(this.#options.discoveryPath, `${JSON.stringify({
       version: 1,
+      contract: NLE_BRIDGE_CONTRACT,
       endpoint,
       token: this.#token,
       pid: process.pid,
@@ -309,6 +329,7 @@ export class NleBridge {
       json(response, 200, {
         name: "Sincro Studio",
         version: 1,
+        contract: NLE_BRIDGE_CONTRACT,
         ...(await this.#options.status())
       });
       return;

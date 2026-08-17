@@ -358,10 +358,12 @@ DaVinci Resolve Studio:
 - escribe su propio registro en `%APPDATA%\Sincro Studio\logs\resolve-plugin.log`, redactado, porque Resolve no muestra la salida del plugin en ninguna parte (ver D-037);
 - **transcribe el tramo In→Out** cuando hay marcas, y del cabezal al final cuando no las hay; el panel dice cuál de los dos va a usar y cuánto dura (ver D-038);
 - **arranca Sincro Studio solo** si no está abierto, con la ruta que el instalador dejó en `engine.json`; sin ese archivo lo pide a mano en vez de inventarse una ruta;
-- deja el SRT en el Media Pool y **crea la pista de subtítulos** si no hay ninguna. **La API de Resolve no permite colocar los cues en esa pista desde un plugin** —revisadas las tres vías en el SDK 20.2— así que ese arrastre queda manual y el panel lo dice;
+- **coloca los cues en la pista de subtítulos**, y está medido sobre Resolve Studio 20.2.1: la pista pasó de 481 a 497 elementos en una sola llamada. La afirmación anterior de este documento —«la API no permite colocarlos desde un plugin»— era falsa; lo que la API no permite es *elegir* dónde caen. `AppendToTimeline` ignora `trackIndex` y `recordFrame` para un clip de subtítulo, así que la posición se consigue con el SRT **relativo** y, si aun así cae mal, desplazando el propio archivo y reintentando (ver D-039);
+- **coloca sobre la pista 1 aunque tenga trabajo del usuario**, porque es la única que Resolve usa y exigirla vacía equivalía a no colocar nunca en un proyecto real. Lo que lo hace seguro no es la pista vacía sino poder deshacerlo: se toma una foto por identidad (`GetUniqueId`) antes de colocar, y lo que se mide y lo que se retira son **sólo los cues que aparecieron** (ver D-041);
+- **comprueba que la aplicación abierta sea suficientemente nueva** antes de renderizar nada, comparando `contract` de `/v1/status` con lo que el plugin necesita; una aplicación anterior se dice en una frase en vez de degradar en silencio hasta un resultado incorrecto (ver D-042);
+- si no puede confirmar dónde cayó, **no retira nada** y lo dice: podrían estar bien, y borrarlos sería tocar el montaje del usuario;
 - sin la aplicación de escritorio abierta el panel lo dice y se desactiva: **nunca simula datos ni transcripciones**;
-- ejercido de verdad por `tests/resolve-plugin-harness.test.ts`, que arranca el plugin con Electron sustituyendo sólo el módulo nativo de Resolve;
-- importa al Media Pool.
+- ejercido de verdad por `tests/resolve-plugin-harness.test.ts`, que arranca el plugin con Electron sustituyendo sólo el módulo nativo de Resolve, y por `tests/resolve-placement.test.ts`, que ejecuta el motor de colocación completo contra un Resolve simulado con las cuatro hipótesis de inserción medidas.
 
 Premiere Pro:
 

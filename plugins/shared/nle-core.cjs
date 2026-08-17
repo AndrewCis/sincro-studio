@@ -333,11 +333,8 @@ function chooseSubtitleTrack(pistas) {
    * `{"pistaDestino":2, "crecimiento":"pista 1: +16, pista 2: +0"}`. **`trackIndex` se ignora para un
    * clip de subtítulo**, igual que `recordFrame`: los 16 cues fueron a parar a la pista 1.
    *
-   * Por eso crear una pista vacía más abajo no sirve de nada —se queda vacía y el subtítulo cae
-   * igualmente en la primera— y por eso, cuando la pista 1 tiene cues, **no se coloca**. Esa pista es
-   * el trabajo del usuario: en el equipo de prueba tenía 481 cues de un programa montado. Meter ahí
-   * dieciséis cues sueltos en una posición que tampoco se controla no es una función, es ensuciarle
-   * el proyecto. El SRT queda en el Media Pool y el panel dice por qué.
+   * Por eso crear una pista vacía más abajo no sirve de nada: se queda vacía y el subtítulo cae
+   * igualmente en la primera.
    */
   const primera = lista.reduce((menor, pista) => (Number(pista.index) < Number(menor.index) ? pista : menor), lista[0]);
   // «No se pudo leer» no es «vacía»: sin saber qué hay dentro no se coloca, porque tampoco se podría

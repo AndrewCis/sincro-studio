@@ -453,9 +453,17 @@ test("nada de lo que el plugin coloca puede costarle al usuario lo que ya tenía
   //    trabajo del usuario no se retiraba nada y cada intento fallido dejaba dieciséis cues sueltos
   //    dentro de su montaje.
   assert.match(placer, /const clavesPrevias = await clavesDePista\(timeline, indicePista\)/u);
-  assert.match(placer, /aBorrar = \[\.\.\.ahora\.entries\(\)\]\.filter\(\(\[clave\]\) => !clavesPrevias\.has\(clave\)\)/u);
-  // 3. Y si no se puede releer la pista para distinguirlo, no se borra nada.
-  assert.match(placer, /no se pudo releer la pista para distinguir lo nuestro; no se borra nada/u);
+  assert.match(placer, /const nuestros = \[\.\.\.ahora\.entries\(\)\]\.filter\(\(\[clave\]\) => !clavesPrevias\.has\(clave\)\)/u);
+  // 2b. Y esa misma lista es la que se MIDE. Medir sobre la pista entera con trabajo del usuario
+  //     delante daba el primer cue suyo por punto de aterrizaje, declaraba mal colocado un
+  //     subtítulo que estaba en su sitio y lo retiraba: una colocación buena destruida por una
+  //     medida contaminada. Ver la prueba de `resolve-placement`.
+  assert.match(placer, /leerIniciosDeItems\(nuestros\)/u);
+  assert.doesNotMatch(placer, /leerIniciosDeItems\(colocacion\.items\)/u);
+  assert.match(placer, /borrarLoColocado\(timeline, indicePista, plan\.motivo, nuestros\)/u);
+  // 3. Y si no se puede releer la pista para distinguirlo, ni se mide ni se borra nada.
+  assert.match(placer, /no se pudo releer la pista para distinguir lo nuestro/u);
+  assert.match(placer, /!nuestros \|\| nuestros\.length === 0/u);
   // 3. Y si Resolve enrutó a otra pista, tampoco: ahí puede haber trabajo suyo.
   assert.match(placer, /colocacion\.fuera\.length > 0/u);
   // 4. Las marcas se restauran en un `finally`, que es lo que las protege de un fallo a mitad, y la

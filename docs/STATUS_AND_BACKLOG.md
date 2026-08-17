@@ -226,9 +226,11 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Restaurar pistas tras fallo | ✅ | `finally`. |
 | Offset desde cabezal | ✅ | Incluye drop-frame en Resolve. |
 | Resolve Workflow Integration | 🧪 | Instalable y validado; necesita prueba editorial final repetible. |
+| Colocar el SRT en la pista de subtítulos | 🧪 | Colocación medida sobre Resolve Studio 20.2.1 y probada contra un doble en las cuatro hipótesis de inserción; coloca sobre la pista 1 aunque tenga trabajo del usuario y retira sólo lo suyo por identidad (D-039, D-041). Falta confirmarlo con una pasada real del usuario. |
+| Contrato de versión del puente NLE | ✅ | El plugin comprueba `contract` antes de renderizar; una app anterior se dice en una frase (D-042). |
 | Ventana ligada a Resolve | ✅ | No queda sobre otras apps. |
 | Premiere UXP 25.6+ | 🧪 | Bundle/validación estática; falta cargarlo en Premiere real. |
-| Insertar cues automáticamente | ⛔ | APIs actuales permiten importar SRT, no crear cues documentadamente. |
+| Insertar cues automáticamente | 🧪 | En Resolve sí: `AppendToTimeline` con el SRT crea un TimelineItem por cue (medido, 481 → 497). Lo que la API **no** permite es elegir dónde caen —ignora `trackIndex` y `recordFrame`— ni mover un elemento ya colocado, así que la posición se consigue con el SRT relativo y desplazándolo si hace falta. En Premiere sigue siendo importar al bin. |
 | Final Cut Pro/FCPXML | ➖ | Requiere macOS. |
 | Avid | ➖ | Empezar por SRT/AAF si se prioriza. |
 

@@ -42,13 +42,17 @@ interface HarnessReport {
 /** El descubrimiento real del usuario. El banco no puede tocarlo: ver el comentario de `env`. */
 const realDiscoveryPath = join(process.env.APPDATA ?? "", "Sincro Studio", "nle-bridge.json");
 
-async function runHarness(options: { conPuente: boolean }): Promise<HarnessReport> {
+async function runHarness(options: { conPuente: boolean; contrato?: number }): Promise<HarnessReport> {
   const directory = await mkdtemp(join(tmpdir(), "sincro-resolve-"));
   const reportPath = join(directory, "informe.json");
   const logDirectory = join(directory, "logs");
   const appDataDirectory = join(directory, "appdata");
   const harnessPath = join(directory, "harness.cjs");
-  await writeFile(harnessPath, harnessSource(options.conPuente, reportPath, logDirectory, appDataDirectory), "utf8");
+  await writeFile(
+    harnessPath,
+    harnessSource(options.conPuente, options.contrato ?? 2, reportPath, logDirectory, appDataDirectory),
+    "utf8"
+  );
 
   try {
     await new Promise<void>((resolveRun, rejectRun) => {
@@ -81,7 +85,13 @@ async function runHarness(options: { conPuente: boolean }): Promise<HarnessRepor
 }
 
 /** El guion del banco. Vive como cadena porque tiene que ejecutarse dentro de Electron, no aquí. */
-function harnessSource(conPuente: boolean, reportPath: string, logDirectory: string, appDataDirectory: string): string {
+function harnessSource(
+  conPuente: boolean,
+  contrato: number,
+  reportPath: string,
+  logDirectory: string,
+  appDataDirectory: string
+): string {
   const pluginDirectory = join(repositoryRoot, "plugins", "resolve").replace(/\\/gu, "\\\\");
   const sharedDirectory = join(repositoryRoot, "plugins", "shared").replace(/\\/gu, "\\\\");
   return `"use strict";
@@ -147,11 +157,12 @@ Module._load = function (peticion, padre, esPrincipal) {
 };
 
 ${conPuente
-  ? `// Con puente: se responde al estado como lo haria Sincro Studio abierto.
+  ? `// Con puente: se responde al estado como lo haria Sincro Studio abierto. El "contract" es lo que
+// permite simular una aplicacion mas antigua que el plugin, que es un caso REAL y no hipotetico.
 const http = require("http");
 const servidor = http.createServer((peticion, respuesta) => {
   respuesta.writeHead(200, { "Content-Type": "application/json" });
-  respuesta.end(JSON.stringify({ azureReady: false, busy: false }));
+  respuesta.end(JSON.stringify({ azureReady: false, busy: false, contract: ${contrato} }));
 });
 servidor.listen(0, "127.0.0.1", () => {
   const puerto = servidor.address().port;
@@ -218,6 +229,26 @@ test("el plugin de Resolve abre su panel con datos reales cuando el puente respo
   assert.match(informe.textoDelPanel, /Dialogo VO/u);
   assert.doesNotMatch(informe.textoDelPanel, /Kakao|Revolución del Cacao/u);
   assert.equal(informe.botonDesactivado, false, "con contexto y puente, se puede transcribir");
+});
+
+test("con una Sincro Studio anterior al plugin, el panel lo dice y no deja transcribir", { skip: hayElectron ? false : "Electron no está descargado en esta máquina" }, async () => {
+  /**
+   * El caso exacto del 17 de agosto de 2026, y el más engañoso de todos: la aplicación **estaba
+   * abierta y respondía**. Lo que pasaba es que era una compilación de dos días antes, sin el SRT
+   * relativo ni la ruta del SRT desplazado. Cada pieza degradaba con elegancia por su cuenta, así
+   * que el plugin transcribió un minuto entero, colocó el subtítulo en el sitio equivocado, lo
+   * retiró y terminó diciendo «Ruta del puente NLE no encontrada», que no significa nada para
+   * quien lo lee.
+   *
+   * Ahora se comprueba antes de gastar el render, y se dice qué hacer.
+   */
+  const informe = await runHarness({ conPuente: true, contrato: 1 });
+
+  assert.equal(informe.ventanas, 1, "el panel abre igual, para poder explicar qué falta");
+  assert.doesNotMatch(informe.mensaje, /Ruta del puente|fetch failed|TypeError/u);
+  assert.match(informe.mensaje, /anterior a este plugin/u);
+  assert.match(informe.mensaje, /Actualiza la aplicación/u);
+  assert.equal(informe.botonDesactivado, true, "transcribir acabaría colocando el subtítulo donde no va");
 });
 
 test("el banco no escribe en los datos reales del usuario", { skip: hayElectron ? false : "Electron no está descargado en esta máquina" }, async () => {

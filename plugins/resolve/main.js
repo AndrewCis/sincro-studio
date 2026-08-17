@@ -307,13 +307,34 @@ async function ensureEngine() {
   return engineStart;
 }
 
+/**
+ * Qué versión del puente necesita este plugin. Ver `NLE_BRIDGE_CONTRACT` en `nle-bridge.ts`.
+ *
+ * Con el 1, todo «funcionaba»: la aplicación contestaba, transcribía y devolvía un SRT. Lo que no
+ * mandaba eran el SRT relativo y el milisegundaje del primer cue, y sin eso el subtítulo se coloca
+ * en un sitio que no es. Un desajuste que produce un resultado incorrecto tiene que detenerse aquí,
+ * antes de gastarle al usuario el render y la transcripción, y no degradar en silencio.
+ */
+const CONTRATO_NECESARIO = 2;
+
+function comprobarContrato(status) {
+  const contrato = Number(status?.contract) || 0;
+  if (contrato >= CONTRATO_NECESARIO) return status;
+  log.error("el puente es anterior a lo que necesita el plugin", { contrato, necesario: CONTRATO_NECESARIO });
+  throw new Error(
+    "La copia de Sincro Studio que se abrió es anterior a este plugin y le faltan las piezas que hacen "
+    + "falta para colocar el subtítulo en su sitio, así que no se empieza. Actualiza la aplicación "
+    + "—`pnpm build` si la ejecutas desde el repositorio—, ciérrala y vuelve a abrir el panel."
+  );
+}
+
 async function bridgeStatus() {
   // Se intenta arrancar antes de rendirse: es la diferencia entre «no funciona» y «espera un momento».
   if (!await bridgeIsUp()) {
     emitProgress("starting-engine", 0, "Arrancando el motor de transcripción…");
     await ensureEngine();
   }
-  return bridgeRequest("/v1/status");
+  return comprobarContrato(await bridgeRequest("/v1/status"));
 }
 
 async function getContext() {
@@ -977,6 +998,9 @@ async function transcribe(_event, request) {
     emitProgress("starting-engine", 0.01, "Arrancando el motor de transcripción…");
     if (!await ensureEngine()) throw new Error(BRIDGE_CLOSED_MESSAGE);
   }
+  // Y por el mismo motivo se comprueba QUÉ motor arrancó, no sólo que arrancara: una llamada local
+  // de milisegundos frente a un render de minutos que acabaría colocando el subtítulo donde no va.
+  comprobarContrato(await bridgeRequest("/v1/status"));
   const rendered = await renderSelectedAudio(request.trackIndexes || []);
   emitProgress("transcribing", 0.32, "Enviando audio al motor local");
   const started = await bridgeRequest("/v1/jobs", {
@@ -1005,8 +1029,8 @@ async function transcribe(_event, request) {
       const colocacion = await importSrt({
         // El que se ENTREGA sigue siendo el absoluto: fuera de Resolve es el único que sirve.
         srtAbsoluto: snapshot.result.srtPath,
-        // El que se COLOCA es el relativo. Un puente anterior a este campo no lo manda, y entonces se
-        // cae al de siempre en vez de romperse; el registro dirá que se colocó el absoluto.
+        // El que se COLOCA es el relativo, y el contrato 2 garantiza que venga: caer al absoluto
+        // «para no romperse» es exactamente lo que colocaba el subtítulo tres horas más allá.
         srtRelativo: snapshot.result.relativeSrtPath || snapshot.result.srtPath,
         primerCueMs: Number(snapshot.result.firstCueMs) || 0,
         placement: rendered.placement,

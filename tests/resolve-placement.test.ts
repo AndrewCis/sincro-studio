@@ -429,3 +429,33 @@ test("con cues del usuario en la pista se coloca igual, y se retira sólo lo nue
   // Y los 481 del usuario siguen ahí: lo que se añada se cuenta aparte.
   assert.ok(pistas[0]!.length >= 481, "no puede perderse ni un cue suyo");
 });
+
+test("con cues del usuario delante, se mide dónde cayó LO NUESTRO y no el primero de la pista", async () => {
+  /**
+   * La regresión que le costó una vuelta entera, y la más cara de todas: **una colocación correcta
+   * dada por mala y retirada**.
+   *
+   * Medir era `Math.min` sobre los elementos de la pista. Con la pista obligatoriamente vacía eso
+   * era exactamente «lo que acabamos de poner», así que la prueba anterior pasaba. Al permitir
+   * colocar sobre el trabajo del usuario, el mínimo pasó a ser **su primer cue**: 481 suyos
+   * empezando en el fotograma 356 daban un veredicto de «cayó 285.501 fotogramas antes» sobre un
+   * subtítulo que estaba en su sitio, y el plugin lo borraba. Desde su lado: «no importó nada».
+   *
+   * Aquí los cues del usuario empiezan en 0 —muy por delante del objetivo— justamente para que un
+   * mínimo sobre la pista entera no pueda dar el número correcto ni por casualidad.
+   */
+  const { resultado, pistas, llamadas } = await colocar({
+    hipotesis: "punto-in",
+    cuesExistentes: 481,
+    marcasIniciales: { video: { in: MARCA_IN, out: MARCA_OUT }, audio: { in: MARCA_IN, out: MARCA_OUT } }
+  });
+
+  assert.equal(resultado.placed, true, "cayó donde se pidió: tiene que darse por buena");
+  assert.equal(resultado.placementIssue, "");
+  assert.equal(resultado.deltaFrames, 0, "el desfase se mide contra lo nuestro, no contra el cue 0 del usuario");
+  assert.equal(resultado.landedFrame, MARCA_IN);
+  // Lo que de verdad se le rompía: no se retira nada de una colocación buena.
+  assert.equal(resultado.removedMisplaced, 0);
+  assert.deepEqual(llamadas.filter((linea) => linea.startsWith("DeleteClips")), []);
+  assert.equal(pistas[0]!.length, 481 + 4, "sus 481 más los 4 nuestros");
+});

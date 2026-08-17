@@ -27,7 +27,7 @@ Azure Speech permanece como proveedor opcional. Solo se habilita después de con
 - Azure Speech Batch configurable mediante clave de API o cuenta Microsoft, con secretos cifrados, prueba de conexión, carga temporal, recuperación del trabajo remoto, limpieza y coste estimado.
 - Puntuación de Cohere transferida a las palabras temporizadas de Qwen.
 - Resultados en `Documentos\Sincro Studio\Subtítulos` desde la aplicación.
-- Panel compacto en modo oscuro para DaVinci Resolve Studio y adaptador UXP para Premiere Pro 25.6+, con detección de pistas de voz, aislamiento temporal de la mezcla e importación del SRT al proyecto.
+- Panel compacto en modo oscuro para DaVinci Resolve Studio y adaptador UXP para Premiere Pro 25.6+, con detección de pistas de voz, aislamiento temporal de la mezcla e importación del SRT al proyecto. En Resolve transcribe el tramo In→Out y **coloca los cues en la pista de subtítulos**, comprobando dónde cayeron de verdad; si no puede dejarlos en su sitio los retira y lo dice, en vez de anunciar una colocación que no ocurrió.
 
 El vídeo sólo se inspecciona. FFmpeg extrae la pista elegida a PCM mono/16 kHz con `-map 0:a:n -vn`; el vídeo nunca se vuelve a comprimir.
 
