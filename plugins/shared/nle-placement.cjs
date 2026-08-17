@@ -534,13 +534,29 @@ async function colocarSrt(contexto, peticion) {
         });
       }
 
-      // 2. La pista destino tiene que estar vacía: es lo que hace seguro retirar lo mal colocado.
+      /**
+       * 2. La pista destino **puede tener trabajo del usuario**, y eso ya no detiene nada.
+       *
+       * Aquí se exigía que estuviera vacía, y era una segunda compuerta —además de la de
+       * `chooseSubtitleTrack`— que sobrevivió a relajar la primera. El resultado era el peor de los
+       * dos mundos: el usuario veía «no se coloca nada más» sobre una pista que él mismo usa para ir
+       * subtitulando varias cosas seguidas, que es su forma de trabajar.
+       *
+       * Lo que hace seguro colocar ahí no es que la pista esté vacía, sino **poder retirar sólo lo
+       * nuestro**: la foto por identidad de `clavesPrevias` lo permite aunque haya 481 cues suyos
+       * delante. Lo único que sigue deteniendo es no poder leer la pista, porque sin esa foto no se
+       * podría distinguir después qué borrar.
+       */
       const antesDelIntento = (await subtitleTracks(timeline)).find((pista) => pista.index === indicePista);
-      if (!antesDelIntento || antesDelIntento.itemCount !== 0) {
-        resultado.placementIssue = `La pista de subtítulos ${indicePista} dejó de estar vacía entre intentos `
-          + `(${antesDelIntento?.itemCount ?? "no se pudo leer"} cues), así que no se coloca nada más para no `
-          + "mezclar el resultado con lo que haya ahí.";
+      if (!antesDelIntento || antesDelIntento.itemCount < 0) {
+        resultado.placementIssue = `No se pudo leer el contenido de la pista de subtítulos ${indicePista}, así que `
+          + "no se coloca: sin saber qué había antes tampoco se podría retirar lo que se añada.";
         break;
+      }
+      if (antesDelIntento.itemCount > 0) {
+        log.info(`la pista ${indicePista} tiene ${antesDelIntento.itemCount} cues del usuario; se coloca igual`, {
+          motivo: "se retirará sólo lo que este intento añada, identificado uno a uno"
+        });
       }
 
       const item = await importarAlMediaPool(mediaPool, rutaActual);

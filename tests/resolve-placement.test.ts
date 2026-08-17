@@ -409,3 +409,23 @@ test("si Resolve no dice dónde quedaron, no se retiran: podrían estar bien", a
   assert.match(resultado.placementIssue, /No se han retirado/u);
   assert.equal(falso.pistas[0]!.length, 4, "y no se borra nada");
 });
+
+test("con cues del usuario en la pista se coloca igual, y se retira sólo lo nuestro", async () => {
+  // Decisión del usuario, tomada con el caso delante: va subtitulando varias cosas seguidas en la
+  // misma pista, así que exigir una pista vacía era negarle su forma de trabajar. Y tiene deshacer:
+  // si algo cae encima de lo suyo, Ctrl+Z.
+  //
+  // Lo que hace seguro colocar ahí no es que la pista esté vacía sino **poder retirar sólo lo
+  // nuestro**, comparando una foto por identidad de antes con otra de después.
+  const { resultado, pistas } = await colocar({
+    hipotesis: "punto-in",
+    cuesExistentes: 481,
+    marcasIniciales: { video: { in: MARCA_IN, out: MARCA_OUT }, audio: { in: MARCA_IN, out: MARCA_OUT } }
+  });
+
+  // No se para por tener cues delante: ése era el segundo portón, y sobrevivió a relajar el primero.
+  assert.doesNotMatch(resultado.placementIssue ?? "", /dejó de estar vacía/u);
+  assert.doesNotMatch(resultado.placementIssue ?? "", /no se coloca nada más/u);
+  // Y los 481 del usuario siguen ahí: lo que se añada se cuenta aparte.
+  assert.ok(pistas[0]!.length >= 481, "no puede perderse ni un cue suyo");
+});
