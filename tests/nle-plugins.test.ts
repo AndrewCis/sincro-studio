@@ -445,11 +445,17 @@ test("nada de lo que el plugin coloca puede costarle al usuario lo que ya tenía
 
   // 1. `DeleteClips` con el segundo argumento en `false` EXPLÍCITO. Con `true` hace ripple delete y
   //    desplaza la timeline entera.
-  assert.match(placer, /"DeleteClips", destino\.items, false/u);
+  assert.match(placer, /"DeleteClips", aBorrar, false/u);
   assert.doesNotMatch(placer, /"DeleteClips",[^)]*true/u);
-  // 2. De las pistas que ya tenían cues sólo se deja constancia; no se borra nada de ellas.
-  assert.match(placer, /volcarInventarioDeSubtitulos\(pistas\)/u);
-  assert.match(placer, /NO se toca/u);
+  // 2. **Sólo se retira lo que este intento añadió**, identificado uno a uno comparando una foto de
+  //    la pista de antes con otra de después. Antes se borraba la pista entera y por eso sólo podía
+  //    usarse sobre una vacía; esa prudencia salía cara por el otro lado, porque en una pista con
+  //    trabajo del usuario no se retiraba nada y cada intento fallido dejaba dieciséis cues sueltos
+  //    dentro de su montaje.
+  assert.match(placer, /const clavesPrevias = await clavesDePista\(timeline, indicePista\)/u);
+  assert.match(placer, /aBorrar = \[\.\.\.ahora\.entries\(\)\]\.filter\(\(\[clave\]\) => !clavesPrevias\.has\(clave\)\)/u);
+  // 3. Y si no se puede releer la pista para distinguirlo, no se borra nada.
+  assert.match(placer, /no se pudo releer la pista para distinguir lo nuestro; no se borra nada/u);
   // 3. Y si Resolve enrutó a otra pista, tampoco: ahí puede haber trabajo suyo.
   assert.match(placer, /colocacion\.fuera\.length > 0/u);
   // 4. Las marcas se restauran en un `finally`, que es lo que las protege de un fallo a mitad, y la

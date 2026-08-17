@@ -205,21 +205,76 @@ async function leerIniciosDeItems(items) {
  * El segundo argumento va en `false` **explícito**: con `true`, `DeleteClips` hace ripple delete y
  * le desplaza al usuario la timeline entera.
  */
-async function borrarLoColocado(timeline, indicePista, motivo) {
+/**
+ * Identidad de un cue, para distinguir los nuestros de los del usuario.
+ *
+ * `GetUniqueId()` es lo correcto cuando existe; el respaldo por inicio/fin/nombre basta porque lo
+ * único que se compara son dos fotos de la MISMA pista separadas por una llamada.
+ */
+async function claveDeItem(item) {
+  const unico = await llamarResolve(item, "GetUniqueId");
+  if (unico.ok && unico.valor) return `id:${String(unico.valor)}`;
+  const [inicio, fin, nombre] = await Promise.all([
+    llamarResolve(item, "GetStart"),
+    llamarResolve(item, "GetEnd"),
+    llamarResolve(item, "GetName")
+  ]);
+  return `pos:${describeValue(inicio.valor)}-${describeValue(fin.valor)}:${describeValue(nombre.valor)}`;
+}
+
+async function clavesDePista(timeline, indicePista) {
+  const destino = (await subtitleTracks(timeline)).find((pista) => pista.index === indicePista);
+  if (!destino || !Array.isArray(destino.items)) return null;
+  return new Map(await Promise.all(destino.items.map(async (item) => [await claveDeItem(item), item])));
+}
+
+/**
+ * Retira **sólo lo que este intento acaba de colocar**, aunque la pista tenga trabajo del usuario.
+ *
+ * Antes borraba la pista entera, y por eso sólo podía usarse sobre una vacía. Esa prudencia salía
+ * cara por el otro lado: con la pista ocupada no se retiraba nada, así que cada intento fallido
+ * dejaba dieciséis cues sueltos dentro del montaje del usuario y se fueron acumulando.
+ *
+ * Dos cues que aparecen entre dos lecturas separadas por una sola llamada son **demostrablemente
+ * nuestros**: nadie más está editando esa timeline en ese instante. Comparar por identidad es lo que
+ * permite limpiar sin tocar lo suyo. Si no se puede leer alguna de las dos fotos, no se borra nada.
+ */
+async function borrarLoColocado(timeline, indicePista, motivo, clavesPrevias = null) {
   const pistas = await subtitleTracks(timeline);
   const destino = pistas.find((pista) => pista.index === indicePista);
   if (!destino || destino.itemCount <= 0) return { borrados: 0, limpio: true };
-  const llamada = await llamarResolve(timeline, "DeleteClips", destino.items, false);
+
+  let aBorrar = destino.items;
+  if (clavesPrevias) {
+    const ahora = await clavesDePista(timeline, indicePista);
+    if (!ahora) {
+      log.error("no se pudo releer la pista para distinguir lo nuestro; no se borra nada", { pista: indicePista });
+      return { borrados: 0, limpio: false };
+    }
+    aBorrar = [...ahora.entries()].filter(([clave]) => !clavesPrevias.has(clave)).map(([, item]) => item);
+    log.info("cues que este intento añadió", {
+      pista: indicePista,
+      antes: clavesPrevias.size,
+      ahora: ahora.size,
+      nuestros: aBorrar.length
+    });
+    if (aBorrar.length === 0) return { borrados: 0, limpio: true };
+  }
+
+  const llamada = await llamarResolve(timeline, "DeleteClips", aBorrar, false);
   const despues = await subtitleTracks(timeline);
   const quedan = despues.find((pista) => pista.index === indicePista)?.itemCount ?? -1;
   log.info("se quita lo que el plugin acababa de colocar", {
     motivo,
     pista: indicePista,
-    pedidos: destino.itemCount,
+    pedidos: aBorrar.length,
     devuelto: llamada.ok ? describeValue(llamada.valor) : `lanzó (${errorText(llamada.error)})`,
     quedan
   });
-  return { borrados: quedan === 0 ? destino.itemCount : destino.itemCount - Math.max(0, quedan), limpio: quedan === 0 };
+  // Cuánto se quitó de verdad, medido por la diferencia de la pista y no por lo que se pidió: un
+  // `DeleteClips` que borra a medias tiene que verse como tal.
+  const borrados = Math.max(0, destino.itemCount - Math.max(0, quedan));
+  return { borrados, limpio: borrados >= aBorrar.length };
 }
 
 /**
@@ -458,6 +513,9 @@ async function colocarSrt(contexto, peticion) {
 
   try {
     for (let intento = 1; intento <= MAXIMOS_INTENTOS_DE_COLOCACION; intento += 1) {
+      // Foto de la pista ANTES de tocar nada. Es lo que permite retirar exactamente lo que este
+      // intento añada sin rozar los cues del usuario, incluso en una pista con trabajo suyo dentro.
+      const clavesPrevias = await clavesDePista(timeline, indicePista);
       // 1. Las marcas donde va el subtítulo. Si el usuario ya las tenía ahí no se tocan: cada
       //    escritura es una oportunidad de perderlas, y la suya ya está en el sitio correcto.
       if (!marcasActuales || marcasActuales.in !== marcasObjetivo.in || marcasActuales.out !== marcasObjetivo.out) {
@@ -569,7 +627,7 @@ async function colocarSrt(contexto, peticion) {
       }
 
       // 5. Mal colocado: se retira en el acto. Dejarlo puesto es lo que llena la timeline de basura.
-      const retirada = await borrarLoColocado(timeline, indicePista, plan.motivo);
+      const retirada = await borrarLoColocado(timeline, indicePista, plan.motivo, clavesPrevias);
       resultado.removedMisplaced += retirada.borrados;
       resultado.deltaLabel = describeFrameGap(plan.delta, frameRate);
       resultado.placementIssue = `Resolve dejó los subtítulos en el fotograma ${primerFotograma} en vez del `

@@ -340,14 +340,27 @@ function chooseSubtitleTrack(pistas) {
    * el proyecto. El SRT queda en el Media Pool y el panel dice por qué.
    */
   const primera = lista.reduce((menor, pista) => (Number(pista.index) < Number(menor.index) ? pista : menor), lista[0]);
-  if (Number(primera.itemCount) === 0) {
-    return { index: Number(primera.index), crear: false, motivo: `la pista de subtítulos ${primera.index} está vacía` };
+  // «No se pudo leer» no es «vacía»: sin saber qué hay dentro no se coloca, porque tampoco se podría
+  // distinguir después lo nuestro para retirarlo.
+  if (Number(primera.itemCount) < 0) {
+    return { index: null, crear: false, motivo: `no se pudo leer el contenido de la pista de subtítulos ${primera.index}` };
   }
+  /**
+   * Se usa la primera pista **aunque tenga cues del usuario**, y eso cambió a propósito.
+   *
+   * La versión anterior se negaba, y era demasiado prudente en la dirección equivocada: como Resolve
+   * coloca siempre en la primera, negarse ahí equivale a no colocar nunca en un proyecto real, que
+   * es justo lo que el usuario pide. Lo que hacía falta no era rehusar sino **poder deshacer**: se
+   * toma una foto de la pista antes, y si el subtítulo cae mal se retiran sólo los cues que
+   * aparecieron —identificados uno a uno—, sin rozar los suyos. Ver `borrarLoColocado`.
+   */
   return {
-    index: null,
+    index: Number(primera.index),
     crear: false,
-    motivo: `la pista de subtítulos ${primera.index} ya tiene ${primera.itemCount} cues y Resolve ignora la pista `
-      + "que se le pida: colocar ahí mezclaría los subtítulos nuevos con los tuyos"
+    motivo: Number(primera.itemCount) === 0
+      ? `la pista de subtítulos ${primera.index} está vacía`
+      : `la pista de subtítulos ${primera.index} tiene ${primera.itemCount} cues tuyos; se coloca ahí porque `
+        + "Resolve no deja elegir otra, y lo que se añada se retira solo si cae mal"
   };
 }
 
