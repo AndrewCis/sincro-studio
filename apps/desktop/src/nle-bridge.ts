@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -55,6 +55,14 @@ export interface NleBridgeJobSnapshot {
      * que sirve, porque lleva escrito dónde va cada cue dentro del programa montado.
      */
     srtPath: string;
+    /**
+     * Cómo se llamará el clip en el Media Pool, para que el panel diga **qué buscar**.
+     *
+     * Sin esto, el panel decía «arrástralo tú» sin decir qué: el clip se llamaba «local» —por
+     * `local.srt`, el identificador del proveedor— y se perdía entre el material del usuario. Un
+     * entregable que no se puede encontrar es indistinguible de uno que no existe.
+     */
+    mediaPoolClipName: string;
     /**
      * El mismo SRT **relativo**: los tiempos empiezan en cero, al principio del tramo renderizado.
      *
@@ -365,11 +373,25 @@ export class NleBridge {
       // con `result: null`. No es hipotético: la primera versión de este cambio metió la lectura del
       // primer cue dentro del literal y la prueba cazó justo esa ventana.
       const firstCueMs = firstCueStartMs(await readFile(result.srtPath, "utf8").catch(() => ""));
+      // Los dos SRT se renombran con el nombre de la timeline antes de devolverlos.
+      //
+      // El motor los escribe como `local.srt` —el identificador del proveedor— y Resolve nombra el
+      // clip del Media Pool por el archivo. El usuario acababa con un clip llamado **«local»** entre
+      // su material, sin forma de saber cuál era: indistinguible de que el plugin no hubiera hecho
+      // nada, que fue literalmente lo que reportó. El nombre del entregable es parte del entregable.
+      const nombreDeSalida = nleSrtBaseName(request.timelineName);
+      const srtFinal = await renameForNle(alignedSrtPath, nombreDeSalida);
+      const relativoFinal = alignedSrtPath === result.srtPath
+        ? srtFinal
+        : await renameForNle(result.srtPath, `${nombreDeSalida} (sin alinear)`);
+
       snapshot.result = {
-        srtPath: alignedSrtPath,
+        srtPath: srtFinal,
+        /** Cómo se va a llamar el clip en el Media Pool, para que el panel diga qué buscar. */
+        mediaPoolClipName: nombreDeSalida,
         // El relativo es el que sale del motor, antes de alinear. Se conserva porque es el único que
         // se puede colocar dentro del NLE sin arrastrar horas de vacío por delante.
-        relativeSrtPath: result.srtPath,
+        relativeSrtPath: relativoFinal,
         firstCueMs,
         outputDirectory: result.outputDirectory,
         cueCount: result.cueCount,
@@ -385,4 +407,52 @@ export class NleBridge {
       snapshot.error = errorMessage(error);
     }
   }
+}
+
+/**
+ * El nombre con el que aparecerá el clip en el Media Pool del NLE.
+ *
+ * Resolve nombra el clip por el archivo, y el motor escribe `local.srt` —el identificador del
+ * proveedor—, así que el usuario acababa con un clip llamado **«local»** entre su material. Sin
+ * forma de reconocerlo, eso es indistinguible de que el plugin no hubiera hecho nada, que es
+ * literalmente lo que reportó.
+ *
+ * Se sanea con el mismo criterio que el resto del proyecto: fuera lo que Windows no admite en un
+ * nombre de archivo, y un tope para no chocar con el límite de ruta. Si no queda nada utilizable se
+ * usa un nombre genérico antes que uno vacío.
+ */
+export function nleSrtBaseName(timelineName: string): string {
+  const limpio = String(timelineName ?? "")
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/gu, "-")
+    .replace(/\s+/gu, " ")
+    .replace(/^[ .]+|[ .]+$/gu, "")
+    .slice(0, 80)
+    .trim();
+  return limpio.length > 0 ? `${limpio} - subtitulos` : "Subtitulos de Sincro Studio";
+}
+
+/**
+ * Deja el SRT con su nombre definitivo, y **nunca pisa un archivo que ya exista**.
+ *
+ * Dos transcripciones de la misma timeline producirían el mismo nombre, y sobrescribir la anterior
+ * sería destruir un entregable ya hecho (invariante 7). Se numera en vez de reemplazar.
+ *
+ * Si el renombrado falla se devuelve la ruta original: un nombre feo es un problema mucho menor que
+ * perder el SRT que se acaba de transcribir.
+ */
+async function renameForNle(sourcePath: string, baseName: string): Promise<string> {
+  const directorio = dirname(sourcePath);
+  const extension = extname(sourcePath) || ".srt";
+  for (let intento = 0; intento < 100; intento += 1) {
+    const candidato = join(directorio, `${baseName}${intento === 0 ? "" : ` (${intento + 1})`}${extension}`);
+    if (candidato === sourcePath) return sourcePath;
+    if (await stat(candidato).then(() => true).catch(() => false)) continue;
+    try {
+      await rename(sourcePath, candidato);
+      return candidato;
+    } catch {
+      return sourcePath;
+    }
+  }
+  return sourcePath;
 }

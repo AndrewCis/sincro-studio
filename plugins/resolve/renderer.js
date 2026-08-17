@@ -212,13 +212,23 @@ function placementSummary(result) {
   if (result.placed) {
     return `${result.cueCount} subtítulos colocados${pista}, en el fotograma ${result.targetFrame}.${marcas}`;
   }
+  // **Cómo se llama el clip, siempre que haya que buscarlo.**
+  //
+  // El panel decía «arrástralo tú» sin decir qué: el clip se llamaba «local» —por `local.srt`, el
+  // identificador interno del motor— y se perdía entre el material del usuario, en el bin que
+  // estuviera seleccionado. Desde su lado eso es indistinguible de que el plugin no hubiera hecho
+  // nada, y fue literalmente lo que reportó. Un entregable que no se puede encontrar no está
+  // entregado.
+  const comoSeLlama = result.mediaPoolClipName
+    ? ` Búscalo en el Media Pool como «${result.mediaPoolClipName}».`
+    : "";
   if (result.placementIssue) {
-    return `${result.placementIssue} El SRT alineado está listo${result.imported ? " y en el Media Pool" : ""}.${marcas}`;
+    return `${result.placementIssue} El SRT alineado está listo${result.imported ? " y en el Media Pool" : ""}.`
+      + `${result.imported ? comoSeLlama : ""}${marcas}`;
   }
   if (result.imported) {
-    return `${result.cueCount} subtítulos listos en el Media Pool. `
-      + `Arrástralos a la pista de subtítulos${result.subtitleTrackReady ? " que ya está creada" : ""}: `
-      + `la API de Resolve no permite colocarlos desde un plugin.${marcas}`;
+    return `${result.cueCount} subtítulos listos en el Media Pool.${comoSeLlama} `
+      + `Arrástralos a la pista de subtítulos${result.subtitleTrackReady ? " que ya está creada" : ""}.${marcas}`;
   }
   return `${result.cueCount} subtítulos alineados y listos.${marcas}`;
 }

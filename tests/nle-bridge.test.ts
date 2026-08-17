@@ -134,7 +134,7 @@ test("expone un puente local autenticado, alinea al cabezal y conserva el progre
     });
     assert.equal(started.status, 202);
     const { id } = await started.json() as { id: string };
-    type Snapshot = { state: string; result: { srtPath: string; placementOffsetMs: number } | null };
+    type Snapshot = { state: string; result: { srtPath: string; relativeSrtPath: string; placementOffsetMs: number; mediaPoolClipName: string } | null };
     let snapshot: Snapshot | null = null;
     for (let attempt = 0; attempt < 20; attempt += 1) {
       const response = await fetch(`${discovery.endpoint}/v1/jobs/${id}`, { headers });
@@ -144,9 +144,13 @@ test("expone un puente local autenticado, alinea al cabezal y conserva el progre
     }
     assert.equal(snapshot?.state, "complete");
     assert.equal(snapshot?.result?.placementOffsetMs, 5_000);
-    assert.match(snapshot?.result?.srtPath ?? "", /\.aligned\.srt$/u);
+    // El nombre sale de la timeline: el clip se llamaba «local» y era imposible de encontrar.
+    assert.match(snapshot?.result?.srtPath ?? "", /subtitulos\.srt$/u);
+    assert.match(snapshot?.result?.mediaPoolClipName ?? "", /subtitulos$/u);
     assert.match(await readFile(snapshot!.result!.srtPath, "utf8"), /00:00:05,000 --> 00:00:06,000/u);
-    assert.match(await readFile(srtPath, "utf8"), /00:00:00,000 --> 00:00:01,000/u);
+    // El original del motor ya no está donde lo dejó: se renombró para que el clip del Media Pool
+    // tenga un nombre reconocible. Lo que se comprueba es que el relativo conserva sus tiempos.
+    assert.match(await readFile(snapshot!.result!.relativeSrtPath, "utf8"), /00:00:00,000 --> 00:00:01,000/u);
   } finally {
     bridge.disposeSync();
     await rm(directory, { recursive: true, force: true });
@@ -195,8 +199,10 @@ test("el puente devuelve el SRT absoluto para entregar y el relativo para coloca
     const { id } = await started.json() as { id: string };
     const snapshot = await esperarTrabajo(discovery, headers, id);
 
-    assert.match(snapshot.result!.srtPath, /\.aligned\.srt$/u, "el que se entrega es el absoluto");
-    assert.equal(snapshot.result!.relativeSrtPath, srtPath, "el relativo es el que salió del motor");
+    // Lo que distingue al entregable no es su nombre sino su contenido: tiempos absolutos.
+    assert.match(snapshot.result!.srtPath, /subtitulos\.srt$/u, "el entregable lleva el nombre de la timeline");
+    assert.notEqual(snapshot.result!.relativeSrtPath, snapshot.result!.srtPath, "son dos archivos distintos");
+    assert.match(snapshot.result!.relativeSrtPath, /\(sin alinear\)\.srt$/u, "y el relativo dice que lo es");
     assert.equal(snapshot.result!.firstCueMs, 240);
     assert.match(await readFile(snapshot.result!.srtPath, "utf8"), /03:18:42,859 --> 03:18:43,619/u);
     assert.match(await readFile(snapshot.result!.relativeSrtPath, "utf8"), /00:00:00,240 --> 00:00:01,000/u);
@@ -208,9 +214,9 @@ test("el puente devuelve el SRT absoluto para entregar y el relativo para coloca
     const { srtPath: desplazado } = await corregido.json() as { srtPath: string };
     assert.match(await readFile(desplazado, "utf8"), /00:01:01,240 --> 00:01:02,000/u);
 
-    // Un desplazamiento de cero no escribe nada nuevo: devuelve el relativo tal cual.
+    // Un desplazamiento de cero no escribe nada nuevo: devuelve el relativo tal cual, ya renombrado.
     const cero = await fetch(`${discovery.endpoint}/v1/jobs/${id}/srt?offsetMs=0`, { headers });
-    assert.equal((await cero.json() as { srtPath: string }).srtPath, srtPath);
+    assert.equal((await cero.json() as { srtPath: string }).srtPath, snapshot.result!.relativeSrtPath);
 
     // Lo que no es un desplazamiento válido se rechaza aquí y no escribiendo un archivo raro.
     for (const malo of ["-1", "abc", "999999999"]) {
@@ -259,8 +265,12 @@ test("sin desplazamiento, entregar y colocar son el mismo archivo", async () => 
     });
     const { id } = await started.json() as { id: string };
     const snapshot = await esperarTrabajo(discovery, headers, id);
-    assert.equal(snapshot.result!.srtPath, srtPath);
-    assert.equal(snapshot.result!.relativeSrtPath, srtPath);
+    // Sin desplazamiento no hay dos archivos: es el mismo, y **renombrado igual**. El nombre viene
+    // de la timeline y no del proveedor, porque un clip llamado «local» en el Media Pool no se puede
+    // encontrar entre el material del usuario.
+    assert.match(snapshot.result!.srtPath, /subtitulos\.srt$/u);
+    assert.equal(snapshot.result!.relativeSrtPath, snapshot.result!.srtPath, "el mismo archivo");
+    assert.notEqual(snapshot.result!.srtPath, srtPath, "ya no se llama como lo escribió el motor");
     assert.equal(snapshot.result!.firstCueMs, 0);
   } finally {
     bridge.disposeSync();
