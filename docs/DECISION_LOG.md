@@ -472,7 +472,7 @@ Cada pieza degradaba con elegancia por separado, y eso fue exactamente el proble
 
 ## D-043 — Las marcas del usuario se pueden mover si devolverlas no exige borrarlas
 
-**Fecha:** 17 de agosto de 2026. **Estado:** aplicado.
+**Fecha:** 17 de agosto de 2026. **Estado:** REVERTIDA el mismo día por D-044, a petición del usuario. Se conserva porque la medición que contiene sigue siendo válida y explica por qué se llegó a D-044.
 
 D-039 decidió no tocar las marcas In/Out **nunca**, porque una corrección que hay que deshacer depende de poder deshacerla y en este equipo está medido que `ClearMarkInOut` lanza «Clearing marks failed». La medida era correcta; la conclusión, demasiado gruesa.
 
@@ -483,3 +483,19 @@ Escribir marcas **sí** funciona: `SetMarkInOut` devolvió `true` y la relectura
 **Y planificar una corrección que no se va a ejecutar es peor que no planificarla.** Con las marcas bloqueadas, `planPlacementCorrection` devolvía `via: "marcas"`, el bucle no las escribía, el intento siguiente repetía el anterior con todo idéntico y la comprobación de «insertó en el mismo fotograma con marcas distintas» concluía en firme sobre un experimento que **nunca ocurrió** — además de colocar y retirar dieciséis cues por segunda vez para nada. El planificador recibe ahora `puedeMoverMarcas` y se rinde diciendo la verdad en vez de proponer lo imposible.
 
 **Lo que todavía no se sabe, y cómo se va a saber.** El punto de inserción medido (287316) coincide a la vez con «final de la timeline + 1» y con «final del contenido de la pista», porque el usuario tiene subtitulado hasta el final. Son dos hipótesis con consecuencias opuestas —la segunda se arregla colocando en una pista vacía, la primera no se arregla desde el plugin— y hasta ahora nada las separaba. El registro anota desde esta versión `finDeLaPista` junto a `finDeLaTimeline`, que es una llamada y las separa.
+
+## D-044 — Las marcas In/Out no se escriben nunca, y el cabezal es la palanca
+
+**Fecha:** 17 de agosto de 2026. **Estado:** aplicado. **Sustituye a D-043.**
+
+Decisión del usuario, dicha con el caso delante: *«no quiero limpiar los marcadores in y out en ningún caso, quiero que se mantengan donde los dejé, pero siguen siendo referencia para la creación del subtítulo»*.
+
+D-043 había afinado la regla —mover las marcas sólo cuando devolverlas no exigía `ClearMarkInOut`— y técnicamente era correcta. Pero el tramo marcado es trabajo suyo y quien decide cuánto riesgo vale una función es él. Se revierte.
+
+**Y se revierte de forma estructural, no como política.** Se borraron `planMarkRestore` y `markClearAttempts` del núcleo y toda llamada a `SetMarkInOut`/`ClearMarkInOut` del plugin; una prueba lo comprueba sobre el fuente de los dos archivos. La diferencia importa: una política depende de que el código la respete en **todos** los caminos —incluidos los que ninguna prueba recorre, y un `finally` que no se alcanza—, mientras que una llamada que no existe no puede ejecutarse por accidente. Que las marcas sigan iguales se comprueba igualmente al terminar, releyendo.
+
+**Lo que queda como palanca es el cabezal.** Hace falta alguna: está medido que Resolve pega el bloque al final de la timeline, **por delante** del sitio pedido, y desplazar el SRT sólo empuja hacia delante porque no existen los tiempos negativos. El cabezal es de otra naturaleza —no es trabajo del usuario sino dónde está mirando—, se lee con `GetCurrentTimecode`, se escribe con `SetCurrentTimecode` y se devuelve al terminar, y ninguna de esas llamadas es la que falla en este equipo.
+
+**Que `AppendToTimeline` lo tenga en cuenta no está comprobado**, y el README dice «appends», que sugiere el final y no el cabezal. Por eso se prueba en vez de suponerse: si el punto de inserción no se mueve, el plugin lo dice habiéndolo comprobado. Es la diferencia con la vuelta anterior, donde se concluía «insertó igual con marcas distintas» sobre un experimento que nunca ocurrió.
+
+`SetCurrentTimecode` acepta timecode y la corrección se piensa en fotogramas, así que se añadió `framesToTimecode` como inverso **exacto** de `timecodeToFrames` —un fotograma perdido al convertir es un fotograma de desfase en el subtítulo—. La prueba que lo defiende es de ida y vuelta sobre miles de valores en cinco tasas, drop-frame incluido, donde el redondeo ingenuo se desvía y no se nota hasta pasada una hora de timeline.

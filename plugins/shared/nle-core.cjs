@@ -76,6 +76,50 @@ function timecodeToFrames(timecode, frameRate) {
   return totalFrames;
 }
 
+/**
+ * El inverso exacto de `timecodeToFrames`, para poder decirle a Resolve dónde poner el cabezal.
+ *
+ * `SetCurrentTimecode` acepta un timecode, no un número de fotograma, así que hace falta el camino
+ * de vuelta. Y tiene que ser el inverso **exacto**: un fotograma de diferencia al convertir es un
+ * fotograma de diferencia en el subtítulo, y toda la corrección se juega ahí. La prueba que lo
+ * defiende es de ida y vuelta sobre miles de valores, incluidas las tasas drop-frame, donde el
+ * redondeo ingenuo se desvía y no se nota hasta pasada una hora de timeline.
+ */
+function framesToTimecode(totalFrames, frameRate, dropFrame = false) {
+  const fps = Number(frameRate);
+  const numero = Math.round(Number(totalFrames));
+  if (!Number.isFinite(fps) || fps <= 0 || !Number.isFinite(numero) || numero < 0) {
+    throw new Error("Fotograma o frame rate no válido.");
+  }
+  const nominalFps = Math.round(fps);
+  let frames = numero;
+  if (dropFrame) {
+    const esTasaDrop = Math.abs(fps - 29.97) < 0.02 || Math.abs(fps - 59.94) < 0.02;
+    if (!esTasaDrop) throw new Error("El timecode drop-frame no coincide con el frame rate.");
+    // Se deshace el descuento sumando los fotogramas que la numeración drop-frame se salta: nueve
+    // minutos de cada diez llevan `dropFrames` menos, y el décimo no lleva ninguno.
+    const dropFrames = Math.round(nominalFps * 0.066666);
+    const porDiezMinutos = nominalFps * 600 - 9 * dropFrames;
+    const porMinuto = nominalFps * 60 - dropFrames;
+    const decenas = Math.floor(numero / porDiezMinutos);
+    const resto = numero % porDiezMinutos;
+    frames = numero + dropFrames * 9 * decenas
+      + (resto >= dropFrames ? dropFrames * Math.floor((resto - dropFrames) / porMinuto) : 0);
+  }
+  const fotograma = frames % nominalFps;
+  const totalSegundos = Math.floor(frames / nominalFps);
+  const segundos = totalSegundos % 60;
+  const minutos = Math.floor(totalSegundos / 60) % 60;
+  const horas = Math.floor(totalSegundos / 3600);
+  const dosDigitos = (valor) => String(valor).padStart(2, "0");
+  return `${dosDigitos(horas)}:${dosDigitos(minutos)}:${dosDigitos(segundos)}${dropFrame ? ";" : ":"}${dosDigitos(fotograma)}`;
+}
+
+/** ¿Este timecode está escrito en drop-frame? Lo dice el separador antes de los fotogramas. */
+function isDropFrameTimecode(timecode) {
+  return /^\d{2,}:[0-5]\d:[0-5]\d;\d{2}$/u.test(String(timecode || ""));
+}
+
 /* ------------------------------------------------------------------------------------------------
  * La tasa exacta. Es un error pequeño, y se dice de qué tamaño es exactamente.
  *
@@ -264,40 +308,18 @@ function describeMarks(marks) {
 }
 
 /**
- * Cómo devolver las marcas exactamente como estaban, en orden.
+ * **Aquí no hay nada para escribir marcas, y es a propósito.**
  *
- * Cuando sólo había una de las dos, hay que limpiar primero: dejar puesta la que el plugin añadió
- * sería cambiarle el estado al usuario tanto como perderle la suya.
- */
-function planMarkRestore(previo) {
-  const estado = markState(previo);
-  if (estado.vacio) return [{ accion: "clear" }];
-  if (estado.video && estado.audio && sameRange(estado.video, estado.audio)) {
-    return [{ accion: "set", tipo: "all", in: estado.video.in, out: estado.video.out }];
-  }
-  const pasos = [{ accion: "clear" }];
-  if (estado.video) pasos.push({ accion: "set", tipo: "video", in: estado.video.in, out: estado.video.out });
-  if (estado.audio) pasos.push({ accion: "set", tipo: "audio", in: estado.audio.in, out: estado.audio.out });
-  return pasos;
-}
-
-/**
- * Las formas de pedir que se quiten las marcas, en el orden en que vale la pena intentarlas.
+ * Hubo un `planMarkRestore` y un `markClearAttempts`: el plugin ponía marcas para colocar el
+ * subtítulo y las devolvía después. Se midió que `ClearMarkInOut` **lanza** en el equipo real
+ * —«Error response (errorStr:Clearing marks failed) (errorCode:3)»—, así que la devolución podía
+ * fallar y dejarle al usuario unas marcas que él nunca puso. Y el tramo marcado es trabajo suyo.
  *
- * El README documenta `ClearMarkInOut(type="all")` **con valor por defecto**, así que omitir el
- * argumento es tan literal como pasarlo, y no se sabe si el enlace de JavaScript aplica el valor por
- * defecto de C++. Se prueban las dos, y luego por tipo, porque un tipo que no existe podría ser la
- * causa del error. Quien llame tiene que **releer `GetMarkInOut()` después de cada intento**: el
- * valor de retorno ya demostró no ser fiable en este mismo plugin.
+ * Lo zanjó él: las marcas se quedan donde las dejó, en todos los casos, y siguen siendo la
+ * referencia de qué tramo se transcribe. Las dos funciones se borraron en vez de dejarse sin usar,
+ * porque un ayudante que sabe escribir marcas es una invitación a volver a hacerlo. Lo que mueve el
+ * punto de inserción ahora es el cabezal, que no le pertenece a nadie. Ver D-044.
  */
-function markClearAttempts() {
-  return [
-    { etiqueta: "ClearMarkInOut()", argumentos: [] },
-    { etiqueta: 'ClearMarkInOut("all")', argumentos: ["all"] },
-    { etiqueta: 'ClearMarkInOut("video")', argumentos: ["video"] },
-    { etiqueta: 'ClearMarkInOut("audio")', argumentos: ["audio"] }
-  ];
-}
 
 /* ------------------------------------------------------------------------------------------------
  * Colocar el SRT: elegir pista, medir dónde cayó y decidir el siguiente movimiento.
@@ -418,18 +440,18 @@ function planPlacementCorrection(estado) {
     offsetSrtMs = 0,
     puntoInsercion,
     puntoInsercionPrevio = null,
-    marcas = null,
     inicioTimeline = 0,
+    /** El timecode al que llevar el cabezal, ya calculado por quien llama. */
+    cabezalObjetivo = null,
     /**
-     * Si el plugin puede mover las marcas **y devolverlas**. Lo decide `colocarSrt` con
-     * `planMarkRestore`, no este planificador.
+     * Si el plugin puede mover el cabezal. Lo decide `colocarSrt`, no este planificador.
      *
      * Está aquí porque planificar una corrección que quien llama no va a ejecutar es peor que no
      * planificarla: el intento siguiente repite el anterior con todo idéntico, y la comprobación de
-     * «insertó en el mismo fotograma con marcas distintas» concluye en firme sobre un experimento
-     * que nunca ocurrió. Además de colocar y retirar los cues una segunda vez para nada.
+     * «insertó en el mismo fotograma» concluye en firme sobre un experimento que nunca ocurrió.
+     * Además de colocar y retirar los cues una segunda vez para nada. Pasó, y con las marcas.
      */
-    puedeMoverMarcas = true,
+    puedeMoverCabezal = true,
     tolerancia = PLACEMENT_TOLERANCE_FRAMES
   } = estado || {};
 
@@ -446,8 +468,8 @@ function planPlacementCorrection(estado) {
     return {
       estado: "rendirse",
       delta,
-      motivo: "Resolve insertó en el mismo fotograma con marcas distintas, así que el punto de inserción "
-        + "no depende de las marcas In/Out y desde el plugin no hay nada más que mover"
+      motivo: "Resolve insertó en el mismo fotograma con el cabezal en otro sitio, así que el punto de "
+        + "inserción no depende del cabezal y desde el plugin no queda nada que moverlo"
     };
   }
 
@@ -462,35 +484,32 @@ function planPlacementCorrection(estado) {
     };
   }
 
-  if (!marcas) {
+  /**
+   * Cayó **por delante** del sitio pedido, y ahí el SRT no sirve: empujarlo lo aleja más y no
+   * existen los tiempos negativos. Lo único que puede traer el punto de inserción hacia atrás es el
+   * cabezal — las marcas In/Out son trabajo del usuario y este plugin no las escribe nunca.
+   */
+  if (!puedeMoverCabezal || !cabezalObjetivo) {
     return {
       estado: "rendirse",
       delta,
-      motivo: `cayó ${delta} fotogramas después de lo pedido y no había marcas In/Out que mover hacia atrás`
+      motivo: `cayó ${delta} fotogramas después de lo pedido, y no hay forma de llevar el cabezal al sitio `
+        + "para volver a probar"
     };
   }
-  if (!puedeMoverMarcas) {
+  if (Number(objetivo) < Number(inicioTimeline)) {
     return {
       estado: "rendirse",
       delta,
-      motivo: `cayó ${delta} fotogramas después de lo pedido, y lo único que podría moverlo hacia atrás son `
-        + "las marcas In/Out, que aquí no se pueden devolver a como estaban"
-    };
-  }
-  const nuevoIn = Number(marcas.in) - delta;
-  if (!Number.isFinite(nuevoIn) || nuevoIn < Number(inicioTimeline)) {
-    return {
-      estado: "rendirse",
-      delta,
-      motivo: `cayó ${delta} fotogramas después de lo pedido y corregirlo exigiría marcar antes del inicio de la timeline`
+      motivo: `cayó ${delta} fotogramas después de lo pedido y el sitio pedido queda antes del inicio de la timeline`
     };
   }
   return {
     estado: "reintentar",
-    via: "marcas",
+    via: "cabezal",
     delta,
-    marcas: { in: nuevoIn, out: Number(marcas.out) - delta },
-    motivo: `cayó ${delta} fotogramas después de lo pedido; se tiran las marcas ese tanto hacia atrás`
+    cabezal: cabezalObjetivo,
+    motivo: `cayó ${delta} fotogramas después de lo pedido; se lleva el cabezal al sitio y se prueba otra vez`
   };
 }
 
@@ -871,13 +890,13 @@ const api = {
   framesToMs,
   interpretTargetFrame,
   losslessContainerCandidates,
-  markClearAttempts,
+  isDropFrameTimecode,
+  framesToTimecode,
   markRange,
   markState,
   marksEqual,
   msToFrames,
   normalizeRenderId,
-  planMarkRestore,
   planPlacementCorrection,
   presetNames,
   recommendTrackSelection,

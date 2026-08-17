@@ -466,11 +466,28 @@ test("nada de lo que el plugin coloca puede costarle al usuario lo que ya tenía
   assert.match(placer, /!nuestros \|\| nuestros\.length === 0/u);
   // 3. Y si Resolve enrutó a otra pista, tampoco: ahí puede haber trabajo suyo.
   assert.match(placer, /colocacion\.fuera\.length > 0/u);
-  // 4. Las marcas se restauran en un `finally`, que es lo que las protege de un fallo a mitad, y la
-  //    comprobación es releer y comparar: `SetMarkInOut` ya devolvió `true` mientras el usuario veía
-  //    desaparecer sus marcas.
-  assert.match(placer, /\} finally \{[\s\S]{0,400}restaurarMarcas\(timeline, marcasIniciales\)/u);
+  /**
+   * 4. **Las marcas In/Out del usuario no se pueden perder porque no hay ninguna llamada que las
+   *    escriba.** Decisión suya, dicha con el caso delante: se quedan donde las dejó, en todos los
+   *    casos, y siguen siendo la referencia de qué tramo se transcribe.
+   *
+   *    Se comprueba sobre el fuente y no ejercitándolo a propósito. Una política que el código
+   *    respeta depende de que la respete en todos los caminos —incluidos los que ninguna prueba
+   *    recorre, y un `finally` que no se alcanza—; que la llamada no exista no depende de nada. Se
+   *    llegó aquí después de dos intentos de hacerlo bien escribiéndolas: primero restaurándolas
+   *    —y `ClearMarkInOut` **lanza** en el equipo real, así que restaurar podía fallar—, y luego
+   *    moviéndolas sólo cuando devolverlas no exigía borrarlas.
+   */
+  assert.doesNotMatch(placer, /"SetMarkInOut"/u);
+  assert.doesNotMatch(placer, /"ClearMarkInOut"/u);
+  const nucleo = codigoSinComentarios(await source("plugins/shared/nle-core.cjs"));
+  assert.doesNotMatch(nucleo, /"SetMarkInOut"|"ClearMarkInOut"|markClearAttempts|planMarkRestore/u);
+  // Y que siguen igual se comprueba releyendo, no afirmándolo.
+  assert.match(placer, /\} finally \{[\s\S]{0,600}comprobarMarcasIntactas\(timeline, marcasIniciales\)/u);
   assert.match(placer, /marksEqual\(final\.marcas, previo\)/u);
+  // 5. Lo único que el plugin sí mueve es el cabezal, y lo devuelve donde estaba.
+  assert.match(placer, /"SetCurrentTimecode", plan\.cabezal/u);
+  assert.match(placer, /\} finally \{[\s\S]{0,400}"SetCurrentTimecode", cabezalInicial/u);
 
   const panel = codigoSinComentarios(await source("plugins/resolve/renderer.js"));
   assert.match(panel, /result\.placed[\s\S]{0,160}colocados[\s\S]{0,80}fotograma \$\{result\.targetFrame\}/u);

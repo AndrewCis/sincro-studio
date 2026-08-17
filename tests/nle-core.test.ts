@@ -29,9 +29,11 @@ interface LadderCall { ok: boolean; value?: unknown; error?: Error | null; ms: n
 interface MarkRange { in: number; out: number }
 interface PlacementPlan {
   estado: "colocado" | "reintentar" | "rendirse";
-  via?: "marcas" | "srt";
+  /** `marcas` ya no existe: este plugin no escribe marcas In/Out en ningún caso. Ver D-044. */
+  via?: "cabezal" | "srt";
   delta: number | null;
-  marcas?: MarkRange;
+  /** El timecode al que llevar el cabezal, cuando ésa es la corrección. */
+  cabezal?: string;
   offsetMs?: number;
   motivo?: string;
 }
@@ -52,12 +54,12 @@ const {
   framesToMs,
   interpretTargetFrame,
   losslessContainerCandidates,
-  markClearAttempts,
+  framesToTimecode,
+  isDropFrameTimecode,
   markRange,
   markState,
   marksEqual,
   msToFrames,
-  planMarkRestore,
   planPlacementCorrection,
   presetNames,
   recommendTrackSelection,
@@ -108,11 +110,11 @@ const {
     alternativa: number | null;
     ambiguo: boolean;
   };
-  markClearAttempts(): Array<{ etiqueta: string; argumentos: string[] }>;
+  framesToTimecode(totalFrames: number, frameRate: number, dropFrame?: boolean): string;
+  isDropFrameTimecode(timecode: unknown): boolean;
   markState(marks: unknown): { video: MarkRange | null; audio: MarkRange | null; vacio: boolean };
   marksEqual(izquierda: unknown, derecha: unknown): boolean;
   msToFrames(milliseconds: number, frameRate: number): number;
-  planMarkRestore(previo: unknown): Array<{ accion: "set" | "clear"; tipo?: string; in?: number; out?: number }>;
   planPlacementCorrection(estado: Record<string, unknown>): PlacementPlan;
 };
 
@@ -573,34 +575,42 @@ test("las marcas se leen enteras: quién tiene marca de vídeo y quién de audio
   assert.equal(marksEqual({}, null), true);
 });
 
-test("restaurar las marcas devuelve exactamente lo que había, incluido «no había nada»", () => {
-  assert.deepEqual(planMarkRestore({}), [{ accion: "clear" }]);
+test("el timecode y el fotograma son inversos EXACTOS, drop-frame incluido", () => {
+  // Hace falta porque `SetCurrentTimecode` acepta timecode y la corrección se piensa en fotogramas:
+  // un fotograma perdido al convertir es un fotograma de desfase en el subtítulo. Se comprueba de
+  // ida y vuelta en vez de con casos sueltos, que es lo único que descarta un redondeo que se
+  // desvía lentamente y no se nota hasta pasada una hora de timeline.
+  for (const fps of [24, 25, 23.976, 29.97, 59.94]) {
+    for (let frame = 0; frame < 300_000; frame += 997) {
+      const timecode = framesToTimecode(frame, fps);
+      assert.equal(timecodeToFrames(timecode, fps), frame, `${fps} fps · fotograma ${frame} · ${timecode}`);
+    }
+  }
+  // Drop-frame: la numeración se salta fotogramas al cambiar de minuto, salvo cada décimo.
+  for (const fps of [29.97, 59.94]) {
+    for (let frame = 0; frame < 300_000; frame += 991) {
+      const timecode = framesToTimecode(frame, fps, true);
+      assert.ok(isDropFrameTimecode(timecode), `${timecode} tiene que llevar punto y coma`);
+      assert.equal(timecodeToFrames(timecode, fps), frame, `${fps} DF · fotograma ${frame} · ${timecode}`);
+    }
+  }
 
-  // Las dos iguales se ponen de una vez: una escritura menos es una oportunidad menos de fallar.
-  assert.deepEqual(planMarkRestore({ video: { in: 48, out: 240 }, audio: { in: 48, out: 240 } }), [
-    { accion: "set", tipo: "all", in: 48, out: 240 }
-  ]);
+  // Los bordes exactos del descuento drop-frame a 29,97, que es donde falla el redondeo ingenuo.
+  assert.equal(framesToTimecode(0, 29.97, true), "00:00:00;00");
+  assert.equal(framesToTimecode(1798, 29.97, true), "00:00:59;28");
+  assert.equal(framesToTimecode(1800, 29.97, true), "00:01:00;02");
+  assert.equal(framesToTimecode(17_982, 29.97, true), "00:10:00;00");
 
-  // Con una sola de las dos hay que limpiar primero: si no, la que puso el plugin se queda.
-  assert.deepEqual(planMarkRestore({ video: { in: 10, out: 99 } }), [
-    { accion: "clear" },
-    { accion: "set", tipo: "video", in: 10, out: 99 }
-  ]);
-  assert.deepEqual(planMarkRestore({ video: { in: 10, out: 99 }, audio: { in: 20, out: 80 } }), [
-    { accion: "clear" },
-    { accion: "set", tipo: "video", in: 10, out: 99 },
-    { accion: "set", tipo: "audio", in: 20, out: 80 }
-  ]);
-});
+  // No drop-frame lleva dos puntos, y eso es lo que lo distingue al leerlo de vuelta.
+  assert.equal(framesToTimecode(1800, 30), "00:01:00:00");
+  assert.equal(isDropFrameTimecode("00:01:00:00"), false);
+  assert.equal(isDropFrameTimecode("01:00:00;00"), true);
+  assert.equal(isDropFrameTimecode(null), false);
 
-test("quitar las marcas se intenta de varias formas porque la documentada LANZÓ", () => {
-  // Medido en el registro del plugin: `ClearMarkInOut("all")` no devolvió false, lanzó
-  // «Error response (errorStr:Clearing marks failed) (errorCode:3)». El README documenta el
-  // argumento con valor por defecto, así que omitirlo es igual de literal que pasarlo y no se sabe
-  // si el enlace de JavaScript aplica el defecto de C++. Se prueban las dos, y luego por tipo.
-  const variantes = markClearAttempts();
-  assert.deepEqual(variantes.map((variante) => variante.argumentos), [[], ["all"], ["video"], ["audio"]]);
-  assert.equal(variantes[0]!.etiqueta, "ClearMarkInOut()");
+  // Y un disparate no se convierte en un timecode cualquiera.
+  assert.throws(() => framesToTimecode(-1, 25));
+  assert.throws(() => framesToTimecode(10, 0));
+  assert.throws(() => framesToTimecode(10, 25, true), /drop-frame/u);
 });
 
 test("se coloca en la PRIMERA pista, con cues o sin ellos, porque Resolve no deja elegir otra", () => {
@@ -656,7 +666,7 @@ test("la corrección de la colocación se decide con lo medido, no con la hipót
     frameRate: 23.976,
     objetivo: 285_857,
     offsetSrtMs: 0,
-    marcas: { in: 285_857, out: 287_314 },
+    cabezalObjetivo: "03:18:30:17",
     inicioTimeline: 0
   };
 
@@ -664,12 +674,16 @@ test("la corrección de la colocación se decide con lo medido, no con la hipót
   assert.equal(planPlacementCorrection({ ...base, aterrizaje: 285_858, puntoInsercion: 285_858 }).estado, "colocado");
   assert.equal(planPlacementCorrection({ ...base, aterrizaje: 285_860, puntoInsercion: 285_860 }).estado, "reintentar");
 
-  // Hipótesis «inserta en el punto Out»: cae exactamente la duración del tramo más tarde, y la
-  // corrección es tirar de las marcas ese tanto hacia atrás.
+  // Cae más tarde de lo pedido: el SRT no sirve —empujarlo lo aleja más y no hay tiempos
+  // negativos—, así que la corrección es llevar el cabezal al sitio y volver a probar. Las marcas
+  // In/Out no aparecen aquí para nada: este plugin no las escribe. Ver D-044.
   const tarde = planPlacementCorrection({ ...base, aterrizaje: 287_314, puntoInsercion: 287_314 });
   assert.equal(tarde.estado, "reintentar");
-  assert.equal(tarde.via, "marcas");
-  assert.deepEqual(tarde.marcas, { in: 284_400, out: 285_857 });
+  assert.equal(tarde.via, "cabezal");
+  // Y ese timecode es el del fotograma objetivo de verdad, no uno cualquiera: la conversión la
+  // defiende la prueba de ida y vuelta de más arriba.
+  assert.equal(framesToTimecode(285_857, 23.976), "03:18:30:17");
+  assert.equal(tarde.cabezal, "03:18:30:17");
 
   // Hipótesis «se añade al final del contenido de la pista»: en una pista vacía cae al principio, y
   // entonces lo que hay que empujar es el propio SRT. Funciona valga lo que valga el punto de
@@ -684,25 +698,28 @@ test("la corrección de la colocación se decide con lo medido, no con la hipót
   assert.equal(segundoEmpujon.via, "srt");
   assert.equal(segundoEmpujon.offsetMs, 11_920_244 + framesToMs(57, 23.976));
 
-  // El punto de inserción que no se mueve al cambiar las marcas ES la respuesta: no depende de
-  // ellas, y desde el plugin no queda nada que mover. Se dice en vez de insistir.
+  // El punto de inserción que no se mueve con el cabezal en otro sitio ES la respuesta: no depende
+  // de él, y desde el plugin no queda nada que mover. Se dice en vez de insistir.
   const inmovil = planPlacementCorrection({
     ...base, intento: 2, aterrizaje: 573_173, puntoInsercion: 573_173, puntoInsercionPrevio: 573_173
   });
   assert.equal(inmovil.estado, "rendirse");
-  assert.match(String(inmovil.motivo), /no depende de las marcas/u);
+  assert.match(String(inmovil.motivo), /no depende del cabezal/u);
 
-  // Cayó después de lo pedido y no había marcas que mover: no hay nada que intentar.
-  const sinMarcas = planPlacementCorrection({ ...base, marcas: null, aterrizaje: 400_000, puntoInsercion: 400_000 });
-  assert.equal(sinMarcas.estado, "rendirse");
-  assert.match(String(sinMarcas.motivo), /no había marcas/u);
-
-  // Corregirlo exigiría marcar antes del inicio de la timeline: tampoco se inventa nada.
-  const imposible = planPlacementCorrection({
-    ...base, objetivo: 100, marcas: { in: 100, out: 200 }, aterrizaje: 5_000, puntoInsercion: 5_000
+  // **Y no se planifica una corrección que quien llama no va a ejecutar.** Es el fallo que costó
+  // una vuelta entera: con la palanca apagada, el intento siguiente repetía el anterior con todo
+  // idéntico y el plugin concluía en firme sobre un experimento que nunca ocurrió, después de
+  // colocar y retirar dieciséis cues por segunda vez para nada.
+  const sinPalanca = planPlacementCorrection({
+    ...base, puedeMoverCabezal: false, aterrizaje: 400_000, puntoInsercion: 400_000
   });
-  assert.equal(imposible.estado, "rendirse");
-  assert.match(String(imposible.motivo), /antes del inicio de la timeline/u);
+  assert.equal(sinPalanca.estado, "rendirse");
+  assert.match(String(sinPalanca.motivo), /llevar el cabezal/u);
+  // Sin timecode calculado tampoco: llevar el cabezal a un sitio inventado es peor que rendirse.
+  const sinTimecode = planPlacementCorrection({
+    ...base, cabezalObjetivo: null, aterrizaje: 400_000, puntoInsercion: 400_000
+  });
+  assert.equal(sinTimecode.estado, "rendirse");
 
   // Y no se insiste para siempre.
   assert.equal(planPlacementCorrection({ ...base, intento: 3, aterrizaje: 999, puntoInsercion: 999 }).estado, "rendirse");

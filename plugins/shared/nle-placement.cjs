@@ -7,13 +7,12 @@ const {
   describeFrameGap,
   describeMarks,
   describeValue,
-  markClearAttempts,
-  markRange,
-  markState,
+  framesToTimecode,
+  isDropFrameTimecode,
   marksEqual,
   msToFrames,
-  planMarkRestore,
-  planPlacementCorrection
+  planPlacementCorrection,
+  timecodeToFrames
 } = require("./nle-core.cjs");
 
 /**
@@ -122,63 +121,33 @@ async function leerMarcas(timeline) {
 }
 
 /**
- * Quita las marcas probando las formas documentadas, y **comprueba leyendo** cuál funcionó.
+ * Comprueba que las marcas In/Out siguen **exactamente** donde el usuario las dejó.
  *
- * El valor de retorno no vale como prueba —ya se midió que esta misma llamada lanza en vez de
- * devolver `false`—, así que la única fuente de verdad es releer `GetMarkInOut()` después de cada
- * intento. Si la primera forma ya deja la timeline sin marcas no se prueban las demás.
- */
-async function limpiarMarcas(timeline) {
-  const intentos = [];
-  for (const variante of markClearAttempts()) {
-    const llamada = await llamarResolve(timeline, "ClearMarkInOut", ...variante.argumentos);
-    const despues = await leerMarcas(timeline);
-    intentos.push(
-      `${variante.etiqueta} → ${llamada.ok ? describeValue(llamada.valor) : `lanzó (${errorText(llamada.error)})`}`
-      + ` · quedó ${despues.ok ? describeMarks(despues.marcas) : `sin poder leer (${errorText(despues.error)})`}`
-    );
-    if (despues.ok && markState(despues.marcas).vacio) return { limpio: true, intentos };
-  }
-  return { limpio: false, intentos };
-}
-
-async function ponerMarcas(timeline, rango, tipo = "all") {
-  const llamada = await llamarResolve(timeline, "SetMarkInOut", rango.in, rango.out, tipo);
-  const despues = await leerMarcas(timeline);
-  log.info("marcas puestas por el plugin", {
-    pedido: `${tipo} ${rango.in}-${rango.out}`,
-    devuelto: llamada.ok ? describeValue(llamada.valor) : `lanzó (${errorText(llamada.error)})`,
-    quedo: despues.ok ? describeMarks(despues.marcas) : `sin poder leer (${errorText(despues.error)})`
-  });
-  return { ok: llamada.ok, marcas: despues.marcas };
-}
-
-/**
- * Devuelve las marcas exactamente como estaban, y dice si lo consiguió.
+ * No las restaura: las comprueba. Y la diferencia es la decisión de fondo de este archivo.
  *
- * El tramo lo marcó el usuario a mano: perderlo por una operación nuestra es peor que no colocar el
- * subtítulo. Y como quitar marcas puede fallar de verdad —está medido—, la comprobación final es
- * releer y comparar, no el booleano de `SetMarkInOut`, que ya devolvió `true` mientras el usuario
- * veía desaparecer sus marcas.
+ * **En este plugin no existe ninguna llamada a `SetMarkInOut` ni a `ClearMarkInOut`.** No es una
+ * política que el código respete, es que las llamadas no están escritas en ninguna parte —hay una
+ * prueba que lo comprueba sobre el fuente—, así que no hay ninguna vía por la que una marca del
+ * usuario pueda moverse o perderse: ni un fallo a mitad, ni una restauración que no llegue a
+ * ejecutarse, ni un `finally` que no se alcance.
+ *
+ * Se llegó aquí por el camino largo. Primero se escribían y se restauraban; se midió que
+ * `ClearMarkInOut` **lanza** en el equipo real, así que restaurar podía fallar y dejarle unas marcas
+ * que él nunca puso. Luego se afinó a moverlas sólo cuando devolverlas no exigía borrarlas. Y el
+ * usuario lo zanjó, que es lo que manda: las marcas se quedan donde las dejó, en todos los casos, y
+ * siguen siendo la referencia de qué tramo se transcribe.
+ *
+ * Que sigan igual se comprueba igualmente, porque afirmarlo sin mirar sería exactamente el tipo de
+ * cosa que este archivo lleva tres vueltas aprendiendo a no hacer.
  */
-async function restaurarMarcas(timeline, previo) {
-  const pasos = [];
-  for (const paso of planMarkRestore(previo)) {
-    if (paso.accion === "clear") {
-      const limpieza = await limpiarMarcas(timeline);
-      pasos.push(`clear → ${limpieza.limpio ? "sin marcas" : "NO se pudo"}`, ...limpieza.intentos.map((linea) => `  ${linea}`));
-      continue;
-    }
-    const puesta = await llamarResolve(timeline, "SetMarkInOut", paso.in, paso.out, paso.tipo);
-    pasos.push(`set ${paso.tipo} ${paso.in}-${paso.out} → ${puesta.ok ? describeValue(puesta.valor) : `lanzó (${errorText(puesta.error)})`}`);
-  }
+async function comprobarMarcasIntactas(timeline, previo) {
   const final = await leerMarcas(timeline);
   const igual = final.ok && marksEqual(final.marcas, previo);
-  log.info("marcas In/Out tras restaurar", {
+  log.info("marcas In/Out al terminar", {
     antes: describeMarks(previo),
     ahora: final.ok ? describeMarks(final.marcas) : `no se pudo leer (${errorText(final.error)})`,
     igual,
-    pasos
+    nota: "el plugin no tiene ninguna llamada que las escriba"
   });
   return { igual, marcas: final.marcas };
 }
@@ -408,40 +377,57 @@ async function colocarSrt(contexto, peticion) {
   const lecturaInicial = await leerMarcas(timeline);
   const marcasIniciales = lecturaInicial.marcas;
   /**
-   * ¿Se pueden mover las marcas del usuario, sabiendo que hay que devolverlas exactamente?
+   * El cabezal es la palanca; las marcas no.
    *
-   * La versión anterior contestaba que **no, nunca**, y era demasiado gruesa. El fallo medido es
-   * concreto: `ClearMarkInOut` lanza «Clearing marks failed» en este equipo. Escribir marcas sí
-   * funciona —`SetMarkInOut` devolvió `true` y la relectura lo confirmó—. Así que la pregunta no es
-   * si tocarlas, sino si **restaurarlas necesita borrarlas**, y eso lo contesta `planMarkRestore`
-   * sin adivinar nada: con marcas puestas y el mismo rango en vídeo y audio —el caso del usuario—
-   * la restauración es un solo `SetMarkInOut` con los valores originales, y no hay ningún borrado
-   * por medio. Sin marcas previas, en cambio, devolver la timeline a como estaba exige borrarlas, y
-   * ahí se sigue sin tocar nada.
+   * Decisión del usuario, con el caso delante: las marcas In/Out se quedan donde las dejó, en todos
+   * los casos, y siguen siendo la referencia de qué tramo se transcribe. Ver
+   * `comprobarMarcasIntactas`, donde está el porqué y la garantía.
    *
-   * Importa porque era el único mecanismo que quedaba para mover el punto de inserción. Con esto
-   * apagado, la corrección por marcas se planificaba y no se ejecutaba: el intento siguiente repetía
-   * exactamente el anterior, el plugin lo leía como «insertó igual con marcas distintas» —que era
-   * falso, las marcas nunca cambiaron— y concluía en firme algo que no había comprobado, después de
-   * colocar y retirar dieciséis cues por segunda vez para nada.
+   * Eso deja el punto de inserción sin nada que lo mueva hacia atrás, y hace falta algo: está medido
+   * que Resolve pega el bloque al final de la timeline, **por delante** del sitio pedido, y un SRT
+   * no admite tiempos negativos. El cabezal es lo único que queda y es de otra naturaleza: no es
+   * trabajo suyo sino dónde está mirando, se lee con `GetCurrentTimecode` y se devuelve con
+   * `SetCurrentTimecode` sin que ninguna de las dos dependa de una llamada rota.
+   *
+   * Que `AppendToTimeline` lo tenga en cuenta **no está comprobado**: el README dice «appends», que
+   * sugiere el final y no el cabezal. Por eso se prueba en vez de suponerse, y si no lo sigue el
+   * registro lo dirá con las dos posiciones al lado.
    */
-  const restauracionPrevista = planMarkRestore(marcasIniciales);
-  const puedeTocarMarcas = lecturaInicial.ok && !restauracionPrevista.some((paso) => paso.accion === "clear");
-  log.info(
-    puedeTocarMarcas
-      ? "las marcas del usuario se pueden mover: devolverlas no necesita ClearMarkInOut"
-      : "las marcas In/Out no se tocan: devolverlas exigiría ClearMarkInOut, que falla en este equipo",
-    {
-      marcasDetectadas: describeMarks(marcasIniciales),
-      lecturaOk: lecturaInicial.ok,
-      restauracion: restauracionPrevista.map((paso) => paso.accion).join(" + ")
-    }
-  );
+  const cabezalInicial = describeValue((await llamarResolve(timeline, "GetCurrentTimecode")).valor);
+  /**
+   * El timecode del sitio pedido, que es lo que `SetCurrentTimecode` entiende.
+   *
+   * `offsetFrames` cuenta desde el primer fotograma de la timeline y el timecode no tiene por qué
+   * empezar en cero —una timeline que arranca en 01:00:00:00 es lo normal en montaje—, así que se
+   * suma sobre el de inicio en vez de convertir el offset a secas. Si algo de esto no cuadra se
+   * queda en `null` y el planificador no propondrá mover el cabezal: es preferible rendirse a llevar
+   * el cabezal a un sitio inventado.
+   */
+  let cabezalObjetivo = null;
+  try {
+    const inicioEnTimecode = timecodeToFrames(placement?.startTimecode, frameRate);
+    cabezalObjetivo = framesToTimecode(
+      inicioEnTimecode + (Number(placement?.offsetFrames) || 0),
+      frameRate,
+      isDropFrameTimecode(placement?.startTimecode)
+    );
+  } catch (error) {
+    log.error("no se pudo calcular el timecode del sitio pedido; el cabezal no se moverá", error);
+  }
+  const puedeMoverCabezal = typeof timeline?.SetCurrentTimecode === "function"
+    && Boolean(cabezalObjetivo)
+    && /^\d{2,}:[0-5]\d:[0-5]\d[:;]\d{2}$/u.test(cabezalInicial);
+  log.info("las marcas In/Out no se tocan: el plugin no tiene ninguna llamada que las escriba", {
+    marcasDetectadas: describeMarks(marcasIniciales),
+    lecturaOk: lecturaInicial.ok,
+    cabezal: cabezalInicial,
+    cabezalObjetivo,
+    cabezalMovible: puedeMoverCabezal
+  });
   const objetivo = Number(placement?.targetFrame);
   log.info("estado antes de colocar", {
     pagina,
     marcas: describeMarks(marcasIniciales),
-    marcasLegibles: puedeTocarMarcas,
     marcasCrudas: describeValue(marcasIniciales),
     objetivo,
     interpretacion: placement?.targetFrameInterpretacion,
@@ -493,22 +479,16 @@ async function colocarSrt(contexto, peticion) {
     };
   }
 
-  // Las marcas se piensan en el espacio de `GetMarkInOut()`, y el objetivo en el de `GetStart()`.
-  // Los dos pueden diferir en el fotograma de inicio de la timeline; una RESTA entre fotogramas vale
-  // igual en los dos, que es lo único que necesita la corrección.
-  const duracion = Number(placement?.rangeDurationFrames) > 0
-    ? Number(placement.rangeDurationFrames)
-    : Math.max(1, msToFrames(5_000, frameRate));
-  const marcasObjetivo = { in: Number(placement?.offsetFrames) || 0, out: (Number(placement?.offsetFrames) || 0) + duracion - 1 };
+  // El cabezal se piensa en timecode y el objetivo en fotogramas de `GetStart()`. Una RESTA entre
+  // fotogramas vale igual en las dos numeraciones, que es lo único que necesita la corrección.
   const minimoDeMarca = placement?.targetFrameInterpretacion === "absoluta" ? Number(placement?.startFrame) || 0 : 0;
   const formas = FORMAS_DE_COLOCAR.filter((forma) => forma.usaPista || pistas.length <= 1);
 
   let rutaActual = srtRelativo || srtAbsoluto;
   let offsetActual = 0;
-  let marcasActuales = markRange(marcasIniciales);
   let puntoInsercionPrevio = null;
-  /** Sólo se restaura lo que se tocó: cada escritura sobre las marcas es una ocasión de perderlas. */
-  let marcasTocadas = false;
+  /** Sólo se devuelve el cabezal si se llegó a mover. */
+  let cabezalMovido = false;
   let resultado = {
     imported: false,
     subtitleTrackReady: true,
@@ -531,24 +511,6 @@ async function colocarSrt(contexto, peticion) {
       // Foto de la pista ANTES de tocar nada. Es lo que permite retirar exactamente lo que este
       // intento añada sin rozar los cues del usuario, incluso en una pista con trabajo suyo dentro.
       const clavesPrevias = await clavesDePista(timeline, indicePista);
-      // 1. Las marcas donde va el subtítulo. Si el usuario ya las tenía ahí no se tocan: cada
-      //    escritura es una oportunidad de perderlas, y la suya ya está en el sitio correcto.
-      if (!marcasActuales || marcasActuales.in !== marcasObjetivo.in || marcasActuales.out !== marcasObjetivo.out) {
-        if (puedeTocarMarcas) {
-          marcasTocadas = true;
-          const puestas = await ponerMarcas(timeline, marcasObjetivo);
-          marcasActuales = markRange(puestas.marcas) || marcasObjetivo;
-        } else {
-          log.info("las marcas se quedan donde están: no se podrían devolver a como estaban", {
-            restauracion: restauracionPrevista.map((paso) => paso.accion).join(" + "),
-            error: lecturaInicial.ok ? undefined : errorText(lecturaInicial.error)
-          });
-        }
-      } else {
-        log.info("las marcas del usuario ya están donde va el subtítulo; no se tocan", {
-          rango: `${marcasActuales.in}-${marcasActuales.out}`
-        });
-      }
 
       /**
        * 2. La pista destino **puede tener trabajo del usuario**, y eso ya no detiene nada.
@@ -653,7 +615,8 @@ async function colocarSrt(contexto, peticion) {
         aterrizaje,
         puntoInsercion,
         offsetSrtMs: offsetActual,
-        marcas: marcasActuales ? `${marcasActuales.in}-${marcasActuales.out}` : "sin marcas"
+        marcas: describeMarks(marcasIniciales),
+        cabezal: describeValue((await llamarResolve(timeline, "GetCurrentTimecode")).valor)
       });
 
       const plan = planPlacementCorrection({
@@ -665,8 +628,8 @@ async function colocarSrt(contexto, peticion) {
         offsetSrtMs: offsetActual,
         puntoInsercion,
         puntoInsercionPrevio,
-        marcas: marcasActuales,
-        puedeMoverMarcas: puedeTocarMarcas,
+        puedeMoverCabezal,
+        cabezalObjetivo,
         inicioTimeline: minimoDeMarca
       });
       resultado.landedFrame = Number.isFinite(aterrizaje) ? aterrizaje : null;
@@ -707,10 +670,32 @@ async function colocarSrt(contexto, peticion) {
       if (plan.estado !== "reintentar" || !retirada.limpio) break;
 
       puntoInsercionPrevio = puntoInsercion;
-      if (plan.via === "marcas") {
-        marcasObjetivo.in = plan.marcas.in;
-        marcasObjetivo.out = plan.marcas.out;
-        marcasActuales = null; // Fuerza la escritura en la vuelta siguiente.
+      if (plan.via === "cabezal") {
+        /**
+         * Se lleva el cabezal al sitio pedido y se vuelve a probar.
+         *
+         * Es la única palanca que queda para mover el punto de inserción **hacia atrás**, porque el
+         * SRT sólo se puede empujar hacia delante y las marcas no se tocan. Y es barata: el cabezal
+         * no es trabajo del usuario, se devuelve al final y devolverlo no depende de ninguna llamada
+         * de las que fallan en este equipo.
+         *
+         * Si Resolve no lo tiene en cuenta, el punto de inserción saldrá idéntico y el intento
+         * siguiente se rendirá diciendo eso mismo — pero esta vez habiéndolo comprobado de verdad.
+         */
+        const puesto = await llamarResolve(timeline, "SetCurrentTimecode", plan.cabezal);
+        const quedo = describeValue((await llamarResolve(timeline, "GetCurrentTimecode")).valor);
+        cabezalMovido = true;
+        log.info("se lleva el cabezal al sitio pedido para volver a probar", {
+          pedido: plan.cabezal,
+          devuelto: puesto.ok ? describeValue(puesto.valor) : `lanzó (${errorText(puesto.error)})`,
+          quedo,
+          coincide: quedo === plan.cabezal
+        });
+        if (quedo !== plan.cabezal) {
+          resultado.placementIssue += " Y el cabezal no se dejó llevar al sitio pedido, así que no queda nada "
+            + "más que probar desde el plugin.";
+          break;
+        }
       } else {
         if (typeof pedirSrtDesplazado !== "function") {
           resultado.placementIssue += " No hay forma de pedirle a Sincro Studio un SRT desplazado, así que no se "
@@ -731,19 +716,32 @@ async function colocarSrt(contexto, peticion) {
       }
     }
   } finally {
-    // Pase lo que pase: las marcas vuelven a como estaban, o se dice que no se pudo. Y si no se
-    // tocaron —el caso normal, porque el usuario ya las tenía donde va el subtítulo— no se escribe
-    // nada: la mejor forma de no perderlas es no haberlas movido.
-    const restauracion = marcasTocadas
-      ? await restaurarMarcas(timeline, marcasIniciales)
-      : { igual: true, marcas: marcasIniciales };
-    if (!marcasTocadas) log.info("las marcas In/Out no se tocaron en ningún momento");
-    resultado.marksRestored = restauracion.igual;
-    if (!restauracion.igual) {
-      resultado.marksNote = markState(marcasIniciales).vacio
-        ? "El plugin puso marcas In/Out para colocar el subtítulo y Resolve no dejó quitarlas: bórralas tú con "
-          + "Alt+I y Alt+O."
-        : `Las marcas In/Out no volvieron a como estaban (${describeMarks(marcasIniciales)}). Vuelve a marcarlas.`;
+    // Pase lo que pase: el cabezal vuelve donde estaba —si se movió— y se COMPRUEBA que las marcas
+    // del usuario siguen intactas. Comprobar y no restaurar, porque no hay nada que restaurar: el
+    // plugin no tiene ninguna llamada capaz de moverlas.
+    if (cabezalMovido) {
+      const vuelto = await llamarResolve(timeline, "SetCurrentTimecode", cabezalInicial);
+      const quedo = describeValue((await llamarResolve(timeline, "GetCurrentTimecode")).valor);
+      log.info("el cabezal vuelve donde estaba", {
+        pedido: cabezalInicial,
+        devuelto: vuelto.ok ? describeValue(vuelto.valor) : `lanzó (${errorText(vuelto.error)})`,
+        quedo,
+        coincide: quedo === cabezalInicial
+      });
+    }
+    const comprobacion = await comprobarMarcasIntactas(timeline, marcasIniciales);
+    resultado.marksRestored = comprobacion.igual;
+    if (!comprobacion.igual) {
+      /**
+       * No debería ocurrir nunca, y por eso se dice sin adornos.
+       *
+       * El plugin no escribe marcas. Si aquí salen distintas, o las movió el usuario mientras esto
+       * corría, o Resolve las tocó por su cuenta. En ninguno de los dos casos hay que «arreglarlo»
+       * escribiendo encima: se le dice lo que había y decide él.
+       */
+      resultado.marksNote = `Las marcas In/Out ya no están donde estaban al empezar `
+        + `(${describeMarks(marcasIniciales)}). El plugin no las escribe en ningún caso, así que las movió `
+        + "algo más: míralo antes de seguir.";
     }
   }
 
