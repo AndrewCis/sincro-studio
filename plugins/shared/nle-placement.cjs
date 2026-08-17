@@ -7,12 +7,9 @@ const {
   describeFrameGap,
   describeMarks,
   describeValue,
-  framesToTimecode,
-  isDropFrameTimecode,
   marksEqual,
   msToFrames,
-  planPlacementCorrection,
-  timecodeToFrames
+  planPlacementCorrection
 } = require("./nle-core.cjs");
 
 /**
@@ -377,52 +374,29 @@ async function colocarSrt(contexto, peticion) {
   const lecturaInicial = await leerMarcas(timeline);
   const marcasIniciales = lecturaInicial.marcas;
   /**
-   * El cabezal es la palanca; las marcas no.
+   * **El plugin no mueve nada de la timeline del usuario. Ni las marcas, ni el cabezal.**
    *
-   * Decisión del usuario, con el caso delante: las marcas In/Out se quedan donde las dejó, en todos
-   * los casos, y siguen siendo la referencia de qué tramo se transcribe. Ver
-   * `comprobarMarcasIntactas`, donde está el porqué y la garantía.
+   * El cabezal duró una vuelta y costó caro. Se metió como última palanca posible para traer el
+   * punto de inserción hacia atrás, y el registro del 17 de agosto a las 21:54 lo liquidó por los
+   * dos lados a la vez:
    *
-   * Eso deja el punto de inserción sin nada que lo mueva hacia atrás, y hace falta algo: está medido
-   * que Resolve pega el bloque al final de la timeline, **por delante** del sitio pedido, y un SRT
-   * no admite tiempos negativos. El cabezal es lo único que queda y es de otra naturaleza: no es
-   * trabajo suyo sino dónde está mirando, se lee con `GetCurrentTimecode` y se devuelve con
-   * `SetCurrentTimecode` sin que ninguna de las dos dependa de una llamada rota.
+   * - **No sirve.** Con el cabezal verificado en `03:18:30:17` —releído, `coincide: true`— el punto
+   *   de inserción salió `287316` en los dos intentos, exactamente igual que con el cabezal en su
+   *   sitio original. `AppendToTimeline` no lo mira.
+   * - **Y borró las marcas del usuario.** La pasada de las 19:40 tenía las mismas marcas, los
+   *   mismos dos `AppendToTimeline` y los mismos dos `DeleteClips`, y terminó con
+   *   `marksRestored: true`. La única llamada nueva a las 21:54 fue `SetCurrentTimecode`, y las
+   *   marcas acabaron en «sin marcas». El plugin trabaja desde la página Deliver, donde el rango
+   *   In/Out **es** el rango de render: mover el cabezal ahí lo resetea.
    *
-   * Que `AppendToTimeline` lo tenga en cuenta **no está comprobado**: el README dice «appends», que
-   * sugiere el final y no el cabezal. Por eso se prueba en vez de suponerse, y si no lo sigue el
-   * registro lo dirá con las dos posiciones al lado.
+   * Así que se quitó. El cabezal se lee para el registro —una lectura no le hace nada a nadie— y no
+   * se escribe en ninguna parte.
    */
   const cabezalInicial = describeValue((await llamarResolve(timeline, "GetCurrentTimecode")).valor);
-  /**
-   * El timecode del sitio pedido, que es lo que `SetCurrentTimecode` entiende.
-   *
-   * `offsetFrames` cuenta desde el primer fotograma de la timeline y el timecode no tiene por qué
-   * empezar en cero —una timeline que arranca en 01:00:00:00 es lo normal en montaje—, así que se
-   * suma sobre el de inicio en vez de convertir el offset a secas. Si algo de esto no cuadra se
-   * queda en `null` y el planificador no propondrá mover el cabezal: es preferible rendirse a llevar
-   * el cabezal a un sitio inventado.
-   */
-  let cabezalObjetivo = null;
-  try {
-    const inicioEnTimecode = timecodeToFrames(placement?.startTimecode, frameRate);
-    cabezalObjetivo = framesToTimecode(
-      inicioEnTimecode + (Number(placement?.offsetFrames) || 0),
-      frameRate,
-      isDropFrameTimecode(placement?.startTimecode)
-    );
-  } catch (error) {
-    log.error("no se pudo calcular el timecode del sitio pedido; el cabezal no se moverá", error);
-  }
-  const puedeMoverCabezal = typeof timeline?.SetCurrentTimecode === "function"
-    && Boolean(cabezalObjetivo)
-    && /^\d{2,}:[0-5]\d:[0-5]\d[:;]\d{2}$/u.test(cabezalInicial);
-  log.info("las marcas In/Out no se tocan: el plugin no tiene ninguna llamada que las escriba", {
+  log.info("ni las marcas ni el cabezal se escriben: el plugin no tiene ninguna llamada que lo haga", {
     marcasDetectadas: describeMarks(marcasIniciales),
     lecturaOk: lecturaInicial.ok,
-    cabezal: cabezalInicial,
-    cabezalObjetivo,
-    cabezalMovible: puedeMoverCabezal
+    cabezal: cabezalInicial
   });
   const objetivo = Number(placement?.targetFrame);
   log.info("estado antes de colocar", {
@@ -487,8 +461,6 @@ async function colocarSrt(contexto, peticion) {
   let rutaActual = srtRelativo || srtAbsoluto;
   let offsetActual = 0;
   let puntoInsercionPrevio = null;
-  /** Sólo se devuelve el cabezal si se llegó a mover. */
-  let cabezalMovido = false;
   let resultado = {
     imported: false,
     subtitleTrackReady: true,
@@ -501,6 +473,8 @@ async function colocarSrt(contexto, peticion) {
     deltaFrames: null,
     deltaLabel: "",
     removedMisplaced: 0,
+    /** Quedaron puestos, pero al final de la timeline en vez de en el sitio pedido. */
+    landedAtEnd: false,
     placementIssue: "",
     marksRestored: true,
     marksNote: ""
@@ -628,8 +602,6 @@ async function colocarSrt(contexto, peticion) {
         offsetSrtMs: offsetActual,
         puntoInsercion,
         puntoInsercionPrevio,
-        puedeMoverCabezal,
-        cabezalObjetivo,
         inicioTimeline: minimoDeMarca
       });
       resultado.landedFrame = Number.isFinite(aterrizaje) ? aterrizaje : null;
@@ -659,7 +631,46 @@ async function colocarSrt(contexto, peticion) {
         break;
       }
 
-      // 5. Mal colocado: se retira en el acto. Dejarlo puesto es lo que llena la timeline de basura.
+      /**
+       * 5. Mal colocado. Retirarlo o dejarlo ya no es la misma decisión en los dos casos.
+       *
+       * Retirar era lo correcto mientras se podía corregir y reintentar, y sigue siéndolo cuando el
+       * bloque cae **dentro** del montaje: ahí estorba, se confunde con el trabajo del usuario y
+       * dejarlo es lo que fue llenando la timeline de cues sueltos.
+       *
+       * Pero el caso real es el otro, y ya está medido: cae al **final de la timeline**, detrás de
+       * todo, donde no se superpone a nada. Ahí retirarlo deja al usuario sin nada después de
+       * esperar la transcripción entera, cuando lo que tiene delante son dieciséis cues correctos a
+       * los que sólo les falta la posición — y moverlos son cuatro teclas, con precisión de
+       * fotograma: seleccionarlos, Ctrl+X, llevar el cabezal al punto In y Ctrl+V. Eso es un
+       * entregable; una timeline vacía y un mensaje, no.
+       *
+       * Se deja sólo si cae detrás de todo lo que hay, que es lo que lo hace inofensivo, y el panel
+       * dice exactamente dónde está y qué hacer.
+       */
+      const finDeTodo = Math.max(
+        Number(placement?.endFrameCrudo) || 0,
+        Number(finDeLaPista) || 0
+      );
+      const caeDetrasDeTodo = Number.isFinite(aterrizaje) && finDeTodo > 0 && aterrizaje >= finDeTodo;
+      if (caeDetrasDeTodo && plan.estado === "rendirse") {
+        resultado.deltaLabel = describeFrameGap(plan.delta, frameRate);
+        resultado.landedAtEnd = true;
+        resultado.placementIssue = `Los ${colocacion.cuantos} subtítulos están en la pista ${indicePista}, pero al `
+          + `final de la timeline (fotograma ${primerFotograma}) y no en el ${objetivo}: ${resultado.deltaLabel} `
+          + "más tarde. Resolve pega los subtítulos al final y no deja elegir dónde. **Se han dejado ahí, detrás "
+          + "de todo, porque no estorban a nada y moverlos son cuatro teclas:** selecciónalos, Ctrl+X, lleva el "
+          + "cabezal a tu punto In y Ctrl+V. Si prefieres no tenerlos, Ctrl+Z.";
+        log.info("se dejan colocados al final: no estorban y moverlos es cuatro teclas", {
+          pista: indicePista,
+          cues: colocacion.cuantos,
+          aterrizaje,
+          finDeTodo,
+          objetivo
+        });
+        break;
+      }
+
       const retirada = await borrarLoColocado(timeline, indicePista, plan.motivo, nuestros);
       resultado.removedMisplaced += retirada.borrados;
       resultado.deltaLabel = describeFrameGap(plan.delta, frameRate);
@@ -670,33 +681,7 @@ async function colocarSrt(contexto, peticion) {
       if (plan.estado !== "reintentar" || !retirada.limpio) break;
 
       puntoInsercionPrevio = puntoInsercion;
-      if (plan.via === "cabezal") {
-        /**
-         * Se lleva el cabezal al sitio pedido y se vuelve a probar.
-         *
-         * Es la única palanca que queda para mover el punto de inserción **hacia atrás**, porque el
-         * SRT sólo se puede empujar hacia delante y las marcas no se tocan. Y es barata: el cabezal
-         * no es trabajo del usuario, se devuelve al final y devolverlo no depende de ninguna llamada
-         * de las que fallan en este equipo.
-         *
-         * Si Resolve no lo tiene en cuenta, el punto de inserción saldrá idéntico y el intento
-         * siguiente se rendirá diciendo eso mismo — pero esta vez habiéndolo comprobado de verdad.
-         */
-        const puesto = await llamarResolve(timeline, "SetCurrentTimecode", plan.cabezal);
-        const quedo = describeValue((await llamarResolve(timeline, "GetCurrentTimecode")).valor);
-        cabezalMovido = true;
-        log.info("se lleva el cabezal al sitio pedido para volver a probar", {
-          pedido: plan.cabezal,
-          devuelto: puesto.ok ? describeValue(puesto.valor) : `lanzó (${errorText(puesto.error)})`,
-          quedo,
-          coincide: quedo === plan.cabezal
-        });
-        if (quedo !== plan.cabezal) {
-          resultado.placementIssue += " Y el cabezal no se dejó llevar al sitio pedido, así que no queda nada "
-            + "más que probar desde el plugin.";
-          break;
-        }
-      } else {
+      {
         if (typeof pedirSrtDesplazado !== "function") {
           resultado.placementIssue += " No hay forma de pedirle a Sincro Studio un SRT desplazado, así que no se "
             + "puede corregir desde aquí.";
@@ -716,19 +701,9 @@ async function colocarSrt(contexto, peticion) {
       }
     }
   } finally {
-    // Pase lo que pase: el cabezal vuelve donde estaba —si se movió— y se COMPRUEBA que las marcas
-    // del usuario siguen intactas. Comprobar y no restaurar, porque no hay nada que restaurar: el
-    // plugin no tiene ninguna llamada capaz de moverlas.
-    if (cabezalMovido) {
-      const vuelto = await llamarResolve(timeline, "SetCurrentTimecode", cabezalInicial);
-      const quedo = describeValue((await llamarResolve(timeline, "GetCurrentTimecode")).valor);
-      log.info("el cabezal vuelve donde estaba", {
-        pedido: cabezalInicial,
-        devuelto: vuelto.ok ? describeValue(vuelto.valor) : `lanzó (${errorText(vuelto.error)})`,
-        quedo,
-        coincide: quedo === cabezalInicial
-      });
-    }
+    // Pase lo que pase, se COMPRUEBA que las marcas del usuario siguen intactas. Comprobar y no
+    // restaurar, porque no hay nada que restaurar: el plugin no tiene ninguna llamada capaz de
+    // moverlas —ni de mover el cabezal, que es lo que las borró cuando sí la tenía—.
     const comprobacion = await comprobarMarcasIntactas(timeline, marcasIniciales);
     resultado.marksRestored = comprobacion.igual;
     if (!comprobacion.igual) {
@@ -746,8 +721,9 @@ async function colocarSrt(contexto, peticion) {
   }
 
   // Si no se pudo colocar, el que sirve para arrastrar a mano es el ABSOLUTO: soltado al principio
-  // de la timeline, cada cue cae donde le toca.
-  if (!resultado.placed && srtAbsoluto && srtAbsoluto !== rutaActual) {
+  // de la timeline, cada cue cae donde le toca. No hace falta cuando los cues quedaron puestos al
+  // final: ahí lo que toca es moverlos, y un segundo clip en el Media Pool sólo despista.
+  if (!resultado.placed && !resultado.landedAtEnd && srtAbsoluto && srtAbsoluto !== rutaActual) {
     resultado.imported = Boolean(await importarAlMediaPool(mediaPool, srtAbsoluto)) || resultado.imported;
   }
   log.info("resultado de la colocación", resultado);

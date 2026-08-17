@@ -485,9 +485,18 @@ test("nada de lo que el plugin coloca puede costarle al usuario lo que ya tenía
   // Y que siguen igual se comprueba releyendo, no afirmándolo.
   assert.match(placer, /\} finally \{[\s\S]{0,600}comprobarMarcasIntactas\(timeline, marcasIniciales\)/u);
   assert.match(placer, /marksEqual\(final\.marcas, previo\)/u);
-  // 5. Lo único que el plugin sí mueve es el cabezal, y lo devuelve donde estaba.
-  assert.match(placer, /"SetCurrentTimecode", plan\.cabezal/u);
-  assert.match(placer, /\} finally \{[\s\S]{0,400}"SetCurrentTimecode", cabezalInicial/u);
+  /**
+   * 5. **Y tampoco el cabezal.** Duró una vuelta y le costó las marcas al usuario.
+   *
+   *    Se metió como última palanca para traer el punto de inserción hacia atrás. El registro del
+   *    17 de agosto a las 21:54 lo liquidó por los dos lados: con el cabezal verificado en el sitio
+   *    —releído, `coincide: true`— el punto de inserción salió idéntico, así que `AppendToTimeline`
+   *    no lo mira; y las marcas acabaron borradas. La pasada de las 19:40 tenía las mismas marcas y
+   *    los mismos appends y deletes y terminó con `marksRestored: true`: la única llamada nueva era
+   *    `SetCurrentTimecode`. El plugin trabaja desde la página Deliver, donde el rango In/Out **es**
+   *    el rango de render.
+   */
+  assert.doesNotMatch(placer, /"SetCurrentTimecode"/u);
 
   const panel = codigoSinComentarios(await source("plugins/resolve/renderer.js"));
   assert.match(panel, /result\.placed[\s\S]{0,160}colocados[\s\S]{0,80}fotograma \$\{result\.targetFrame\}/u);

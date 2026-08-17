@@ -29,11 +29,14 @@ interface LadderCall { ok: boolean; value?: unknown; error?: Error | null; ms: n
 interface MarkRange { in: number; out: number }
 interface PlacementPlan {
   estado: "colocado" | "reintentar" | "rendirse";
-  /** `marcas` ya no existe: este plugin no escribe marcas In/Out en ningún caso. Ver D-044. */
-  via?: "cabezal" | "srt";
+  /**
+   * Sólo queda una vía, y es desplazar el propio SRT.
+   *
+   * Hubo `marcas` y hubo `cabezal`. Las marcas son trabajo del usuario y no se escriben en ningún
+   * caso (D-044); el cabezal no mueve el punto de inserción y encima las borraba (D-045).
+   */
+  via?: "srt";
   delta: number | null;
-  /** El timecode al que llevar el cabezal, cuando ésa es la corrección. */
-  cabezal?: string;
   offsetMs?: number;
   motivo?: string;
 }
@@ -666,24 +669,23 @@ test("la corrección de la colocación se decide con lo medido, no con la hipót
     frameRate: 23.976,
     objetivo: 285_857,
     offsetSrtMs: 0,
-    cabezalObjetivo: "03:18:30:17",
     inicioTimeline: 0
   };
 
   // Dentro del margen: se da por bueno. Dos fotogramas son 83 ms.
   assert.equal(planPlacementCorrection({ ...base, aterrizaje: 285_858, puntoInsercion: 285_858 }).estado, "colocado");
-  assert.equal(planPlacementCorrection({ ...base, aterrizaje: 285_860, puntoInsercion: 285_860 }).estado, "reintentar");
+  // Fuera del margen y por DETRÁS: se corrige empujando el archivo, que es la única vía que queda.
+  assert.equal(planPlacementCorrection({ ...base, aterrizaje: 285_854, puntoInsercion: 285_854 }).estado, "reintentar");
+  // Fuera del margen y por DELANTE: no hay nada que probar, y decirlo es toda la respuesta.
+  assert.equal(planPlacementCorrection({ ...base, aterrizaje: 285_860, puntoInsercion: 285_860 }).estado, "rendirse");
 
-  // Cae más tarde de lo pedido: el SRT no sirve —empujarlo lo aleja más y no hay tiempos
-  // negativos—, así que la corrección es llevar el cabezal al sitio y volver a probar. Las marcas
-  // In/Out no aparecen aquí para nada: este plugin no las escribe. Ver D-044.
+  // Cae más tarde de lo pedido: **ahí se acaba**, y decirlo es toda la respuesta. Empujar el SRT lo
+  // alejaría más y no hay tiempos negativos; las otras cuatro palancas se descartaron MIDIENDO
+  // (recordFrame, trackIndex, las marcas y el cabezal). Ver D-045.
   const tarde = planPlacementCorrection({ ...base, aterrizaje: 287_314, puntoInsercion: 287_314 });
-  assert.equal(tarde.estado, "reintentar");
-  assert.equal(tarde.via, "cabezal");
-  // Y ese timecode es el del fotograma objetivo de verdad, no uno cualquiera: la conversión la
-  // defiende la prueba de ida y vuelta de más arriba.
-  assert.equal(framesToTimecode(285_857, 23.976), "03:18:30:17");
-  assert.equal(tarde.cabezal, "03:18:30:17");
+  assert.equal(tarde.estado, "rendirse");
+  assert.equal(tarde.via, undefined, "no queda ninguna vía que proponer");
+  assert.match(String(tarde.motivo), /final de la timeline/u);
 
   // Hipótesis «se añade al final del contenido de la pista»: en una pista vacía cae al principio, y
   // entonces lo que hay que empujar es el propio SRT. Funciona valga lo que valga el punto de
@@ -698,28 +700,13 @@ test("la corrección de la colocación se decide con lo medido, no con la hipót
   assert.equal(segundoEmpujon.via, "srt");
   assert.equal(segundoEmpujon.offsetMs, 11_920_244 + framesToMs(57, 23.976));
 
-  // El punto de inserción que no se mueve con el cabezal en otro sitio ES la respuesta: no depende
-  // de él, y desde el plugin no queda nada que mover. Se dice en vez de insistir.
+  // Corregir el SRT y volver a caer en el mismo fotograma ES la respuesta: el punto de inserción no
+  // se mueve con nada de lo que el plugin controla. Se dice en vez de insistir.
   const inmovil = planPlacementCorrection({
-    ...base, intento: 2, aterrizaje: 573_173, puntoInsercion: 573_173, puntoInsercionPrevio: 573_173
+    ...base, intento: 2, aterrizaje: 100, puntoInsercion: 100, puntoInsercionPrevio: 100
   });
   assert.equal(inmovil.estado, "rendirse");
-  assert.match(String(inmovil.motivo), /no depende del cabezal/u);
-
-  // **Y no se planifica una corrección que quien llama no va a ejecutar.** Es el fallo que costó
-  // una vuelta entera: con la palanca apagada, el intento siguiente repetía el anterior con todo
-  // idéntico y el plugin concluía en firme sobre un experimento que nunca ocurrió, después de
-  // colocar y retirar dieciséis cues por segunda vez para nada.
-  const sinPalanca = planPlacementCorrection({
-    ...base, puedeMoverCabezal: false, aterrizaje: 400_000, puntoInsercion: 400_000
-  });
-  assert.equal(sinPalanca.estado, "rendirse");
-  assert.match(String(sinPalanca.motivo), /llevar el cabezal/u);
-  // Sin timecode calculado tampoco: llevar el cabezal a un sitio inventado es peor que rendirse.
-  const sinTimecode = planPlacementCorrection({
-    ...base, cabezalObjetivo: null, aterrizaje: 400_000, puntoInsercion: 400_000
-  });
-  assert.equal(sinTimecode.estado, "rendirse");
+  assert.match(String(inmovil.motivo), /no se mueve con nada/u);
 
   // Y no se insiste para siempre.
   assert.equal(planPlacementCorrection({ ...base, intento: 3, aterrizaje: 999, puntoInsercion: 999 }).estado, "rendirse");

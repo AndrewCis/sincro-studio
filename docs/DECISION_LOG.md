@@ -499,3 +499,33 @@ D-043 había afinado la regla —mover las marcas sólo cuando devolverlas no ex
 **Que `AppendToTimeline` lo tenga en cuenta no está comprobado**, y el README dice «appends», que sugiere el final y no el cabezal. Por eso se prueba en vez de suponerse: si el punto de inserción no se mueve, el plugin lo dice habiéndolo comprobado. Es la diferencia con la vuelta anterior, donde se concluía «insertó igual con marcas distintas» sobre un experimento que nunca ocurrió.
 
 `SetCurrentTimecode` acepta timecode y la corrección se piensa en fotogramas, así que se añadió `framesToTimecode` como inverso **exacto** de `timecodeToFrames` —un fotograma perdido al convertir es un fotograma de desfase en el subtítulo—. La prueba que lo defiende es de ida y vuelta sobre miles de valores en cinco tasas, drop-frame incluido, donde el redondeo ingenuo se desvía y no se nota hasta pasada una hora de timeline.
+
+## D-045 — Colocar el subtítulo en un fotograma elegido es imposible con esta API, y qué se hace en su lugar
+
+**Fecha:** 17 de agosto de 2026. **Estado:** aplicado. **Cierra la investigación abierta en D-039.**
+
+El registro del 17 de agosto a las 21:54 separó por fin las dos hipótesis que llevaban tres vueltas confundidas, porque el plugin empezó a anotar las dos cifras juntas:
+
+```text
+finDeLaPista: 273714 · finDeLaTimeline: 287315 · punto de inserción: 287316
+```
+
+**El punto de inserción es el final de la TIMELINE más uno, no el final del contenido de la pista.** Eso descarta de paso la última idea que quedaba sin probar —colocar en una pista de subtítulos vacía—: una pista vacía no cambia dónde acaba la timeline.
+
+Las cinco palancas posibles están agotadas, y las cinco se descartaron **midiendo**:
+
+| Palanca | Veredicto |
+| --- | --- |
+| `recordFrame` | Se ignora para un clip de subtítulo (16 de agosto). |
+| `trackIndex` | Se ignora: se pidió la pista 2 y los cues fueron a la 1 (16 de agosto). |
+| Desplazar el SRT | Sólo empuja hacia delante, y el punto de inserción ya está por delante. Un SRT no tiene tiempos negativos. |
+| Marcas In/Out | No se escriben en ningún caso, por decisión del usuario (D-044). |
+| Cabezal | No mueve el punto de inserción —verificado en el sitio, `coincide: true`, y el punto salió idéntico— **y borraba las marcas del usuario**. |
+
+Lo del cabezal merece quedar escrito porque fue un daño real. La pasada de las 19:40 tenía las mismas marcas, los mismos dos `AppendToTimeline` y los mismos dos `DeleteClips`, y terminó con `marksRestored: true`. La única llamada nueva a las 21:54 fue `SetCurrentTimecode`, y las marcas acabaron en «sin marcas». El plugin trabaja desde la página Deliver, donde el rango In/Out **es** el rango de render: mover el cabezal ahí lo resetea. Se quitó la llamada.
+
+**Qué se hace en su lugar.** No retirar los cues. Caen detrás de todo el contenido, donde no se superponen a nada, y son dieciséis cues correctos a los que sólo les falta la posición; moverlos son cuatro teclas con precisión de fotograma —seleccionarlos, `Ctrl+X`, cabezal al punto In, `Ctrl+V`—. Retirarlos deja al usuario sin nada después de esperar la transcripción entera. Se dejan **sólo** cuando caen detrás de todo, que es lo que los hace inofensivos; si caen dentro del montaje se siguen retirando, porque ahí sí estorban y se confunden con su trabajo.
+
+Y no se reintenta: sin ninguna palanca que probar, un segundo intento sólo gasta el tiempo del usuario y coloca y retira los cues una vez más para nada.
+
+**Lo que queda vivo como idea, sin implementar:** exportar la timeline a OTIO o FCPXML con los subtítulos ya colocados e importarla como timeline nueva. `ImportTimelineFromFile` los admite, pero crea una timeline aparte en vez de tocar la del usuario, así que es otra función y no un arreglo de ésta.

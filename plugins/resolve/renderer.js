@@ -222,6 +222,17 @@ function placementSummary(result) {
   const comoSeLlama = result.mediaPoolClipName
     ? ` Búscalo en el Media Pool como «${result.mediaPoolClipName}».`
     : "";
+  /**
+   * Quedaron puestos, pero al final de la timeline.
+   *
+   * Aquí el mensaje NO puede acabar en «el SRT está en el Media Pool»: eso manda al usuario a
+   * buscar un archivo cuando lo que tiene delante son sus dieciséis cues ya en la pista, a los que
+   * sólo les falta la posición. Lo que necesita es saber dónde están y qué teclas pulsar, y el
+   * motor ya se lo dice entero.
+   */
+  if (result.landedAtEnd) {
+    return `${result.placementIssue}${marcas}`;
+  }
   if (result.placementIssue) {
     return `${result.placementIssue} El SRT alineado está listo${result.imported ? " y en el Media Pool" : ""}.`
       + `${result.imported ? comoSeLlama : ""}${marcas}`;

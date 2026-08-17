@@ -226,7 +226,7 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Restaurar pistas tras fallo | ✅ | `finally`. |
 | Offset desde cabezal | ✅ | Incluye drop-frame en Resolve. |
 | Resolve Workflow Integration | 🧪 | Instalable y validado; necesita prueba editorial final repetible. |
-| Colocar el SRT en la pista de subtítulos | 🧪 | Colocación medida sobre Resolve Studio 20.2.1 y probada contra un doble en las cuatro hipótesis de inserción; coloca sobre la pista 1 aunque tenga trabajo del usuario y retira sólo lo suyo por identidad (D-039, D-041). Las marcas In/Out no se escriben nunca y la corrección se juega con el cabezal (D-044). Falta confirmar con una pasada real si el punto de inserción lo sigue. |
+| Colocar el SRT en la pista de subtítulos | 🧪 | Colocación medida sobre Resolve Studio 20.2.1 y probada contra un doble en las cuatro hipótesis de inserción; coloca sobre la pista 1 aunque tenga trabajo del usuario y retira sólo lo suyo por identidad (D-039, D-041). Las marcas In/Out no se escriben nunca (D-044). **Elegir el fotograma es imposible con esta API** y está cerrado midiendo (D-045): caen al final de la timeline y se dejan ahí con las instrucciones para moverlos. |
 | Contrato de versión del puente NLE | ✅ | El plugin comprueba `contract` antes de renderizar; una app anterior se dice en una frase (D-042). |
 | Ventana ligada a Resolve | ✅ | No queda sobre otras apps. |
 | Premiere UXP 25.6+ | 🧪 | Bundle/validación estática; falta cargarlo en Premiere real. |

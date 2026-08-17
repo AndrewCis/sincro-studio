@@ -440,18 +440,6 @@ function planPlacementCorrection(estado) {
     offsetSrtMs = 0,
     puntoInsercion,
     puntoInsercionPrevio = null,
-    inicioTimeline = 0,
-    /** El timecode al que llevar el cabezal, ya calculado por quien llama. */
-    cabezalObjetivo = null,
-    /**
-     * Si el plugin puede mover el cabezal. Lo decide `colocarSrt`, no este planificador.
-     *
-     * Está aquí porque planificar una corrección que quien llama no va a ejecutar es peor que no
-     * planificarla: el intento siguiente repite el anterior con todo idéntico, y la comprobación de
-     * «insertó en el mismo fotograma» concluye en firme sobre un experimento que nunca ocurrió.
-     * Además de colocar y retirar los cues una segunda vez para nada. Pasó, y con las marcas.
-     */
-    puedeMoverCabezal = true,
     tolerancia = PLACEMENT_TOLERANCE_FRAMES
   } = estado || {};
 
@@ -468,8 +456,8 @@ function planPlacementCorrection(estado) {
     return {
       estado: "rendirse",
       delta,
-      motivo: "Resolve insertó en el mismo fotograma con el cabezal en otro sitio, así que el punto de "
-        + "inserción no depende del cabezal y desde el plugin no queda nada que moverlo"
+      motivo: "Resolve volvió a insertar en el mismo fotograma después de corregir, así que el punto de "
+        + "inserción no se mueve con nada de lo que el plugin controla"
     };
   }
 
@@ -485,31 +473,28 @@ function planPlacementCorrection(estado) {
   }
 
   /**
-   * Cayó **por delante** del sitio pedido, y ahí el SRT no sirve: empujarlo lo aleja más y no
-   * existen los tiempos negativos. Lo único que puede traer el punto de inserción hacia atrás es el
-   * cabezal — las marcas In/Out son trabajo del usuario y este plugin no las escribe nunca.
+   * Cayó **por delante** del sitio pedido, y aquí se acaba: no hay nada que probar.
+   *
+   * Empujar el SRT lo alejaría más, y no existen los tiempos negativos. Y no queda ninguna otra
+   * palanca; las cuatro que había se descartaron **midiendo**, no razonando:
+   *
+   * - `recordFrame` y `trackIndex` se ignoran para un clip de subtítulo (16 de agosto).
+   * - Las marcas In/Out son trabajo del usuario y este plugin no las escribe en ningún caso (D-044).
+   * - El cabezal no mueve el punto de inserción, y encima borraba las marcas (D-045).
+   * - Una pista de subtítulos vacía tampoco valdría: el punto de inserción es el final de la
+   *   **timeline**, no el de la pista. Medido el 17 de agosto: `finDeLaPista: 273714`,
+   *   `finDeLaTimeline: 287315`, punto de inserción `287316`.
+   *
+   * `AppendToTimeline` pega al final de la timeline y no hay forma documentada de mover un elemento
+   * ya colocado. Insistir sólo gasta el tiempo del usuario, así que se dice el número exacto y se
+   * para. Quien llame decide si deja los cues donde cayeron —al final de todo, donde no estorban— o
+   * los retira.
    */
-  if (!puedeMoverCabezal || !cabezalObjetivo) {
-    return {
-      estado: "rendirse",
-      delta,
-      motivo: `cayó ${delta} fotogramas después de lo pedido, y no hay forma de llevar el cabezal al sitio `
-        + "para volver a probar"
-    };
-  }
-  if (Number(objetivo) < Number(inicioTimeline)) {
-    return {
-      estado: "rendirse",
-      delta,
-      motivo: `cayó ${delta} fotogramas después de lo pedido y el sitio pedido queda antes del inicio de la timeline`
-    };
-  }
   return {
-    estado: "reintentar",
-    via: "cabezal",
+    estado: "rendirse",
     delta,
-    cabezal: cabezalObjetivo,
-    motivo: `cayó ${delta} fotogramas después de lo pedido; se lleva el cabezal al sitio y se prueba otra vez`
+    motivo: `cayó ${delta} fotogramas después de lo pedido, y ahí no hay corrección posible: el punto de `
+      + "inserción es el final de la timeline y desde el plugin no se puede mover"
   };
 }
 
