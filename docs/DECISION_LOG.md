@@ -608,3 +608,25 @@ Las salvaguardas funcionaron: marcas intactas (`marksRestored: true`), cabezal d
 **La sonda de muestras falló y se rehízo.** `resolve.EXPORT_DRT` y `EXPORT_FCPXML_1_10` **no existen en el objeto JS**: las constantes están registradas dentro de Resolve.exe para el binding de Python (comprobado: los nombres aparecen en Resolve.exe y no en fusionscript.dll ni en `DaVinciResolveScript.py`) y el envoltorio de Workflow Integration no las expone. En su lugar quedó una sonda estilo escalera: `Timeline.Export(ruta, n)` para n = 0…16, un archivo por candidato con tamaño y primeros bytes anotados, marca de «ya corrió» para no repetirse. La identificación se hace leyendo los archivos desde fuera, sin gastar otra sesión.
 
 **La Ruta B pasa a ser el único camino** hacia «misma timeline, nada se mueve, sólo aparecen los subtítulos» — en su variante clon-y-respaldo, condicionada a que el viaje DRT sea sin pérdidas. La próxima transcripción del usuario deja las muestras en `artifacts/timeline-muestras/`.
+
+## D-050 — La Ruta B existe: el DRT es un ZIP con XML editable, y los cues se pueden mover ahí
+
+**Fecha:** 18 de agosto de 2026. **Estado:** cirugía hecha y verificada; pendiente la importación de prueba del usuario.
+
+**La sonda de exportación corrió en la pasada de las 15:07 y mapeó la API entera.** `Timeline.Export(ruta, n)` con n = 0…16, identificado por firma de archivo:
+
+```text
+0 = AAF (binario)              6,7 = vacíos (¿HDR sin metadatos?)   12-14 = Dolby Vision XML
+1 = DRT ← Resolve le añade     8,9 = JSON «JSONInfo» (HDR10)        15 = OTIO (JSON, 11 MB)
+    la extensión él mismo      10,11 = texto CSV / TAB              16 = ALE (extensión añadida)
+2 = EDL   3 = FCP7 XML         4 = FCPXML 1.8   5 = FCPXML 1.9
+```
+
+Dos hallazgos que deciden el plan:
+
+- **Los FCPXML exportados no llevan NI UN caption** (medido con la pista de 497 cues delante): esa vía muere.
+- **El DRT es un ZIP** (project.xml + MediaPool/Master/MpFolder.xml + SeqContainer/<uuid>.xml) y el XML de la secuencia lleva la pista de subtítulos entera y legible: `<SubtitleTrackVec>` → `Sm2TiTrack` → `Items` → un `Sm2TiGenerator` por cue con `<Name>` (el texto), `<Start>` (fotograma), `<Duration>`, más un `FieldsBlob` binario propietario que repite el texto y el estilo dentro (con pinta de protobuf + zlib).
+
+**La consecuencia práctica:** no hace falta sintetizar el blob —el riesgo grande— porque los 16 cues mal colocados **ya están en el DRT**; basta editarles el `<Start>`. Cirugía hecha sobre la muestra real: −1459 fotogramas a los 16 (287316→285857 … 288735→287276), sólo dentro de `SubtitleTrackVec`, verificada por relectura (16 nuevos presentes, 0 restos, 497 cues totales). Reempaquetado con un ZIP mínimo propio (método almacenado, barras normales) en `artifacts/timeline-muestras/Timeline 4 subtitulada.drt`.
+
+**Lo que decide la importación de prueba** (`File → Import → Timeline`, crea una timeline NUEVA, no toca la del usuario): si el `<Start>` manda sobre el timing que el blob pueda llevar dentro, y si el resto de la timeline sobrevive el viaje. Si sí, la Ruta B se automatiza entera en el plugin: exportar DRT (constante 1, medida), editar los Start de los cues recién colocados, reimportar y verificar por la API. El usuario acabaría con su timeline clonada, idéntica, con los subtítulos en su sitio, y la original como respaldo.
