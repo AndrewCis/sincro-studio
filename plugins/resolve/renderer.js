@@ -251,6 +251,16 @@ function placementSummary(result) {
    * sólo les falta la posición. Lo que necesita es saber dónde están y qué teclas pulsar, y el
    * motor ya se lo dice entero.
    */
+  /**
+   * La Ruta B ganó: hay una timeline nueva, clon exacto de la del usuario, con los subtítulos ya en
+   * su fotograma. Es el desenlace que cumple su objetivo —nada suyo se movió, la original queda de
+   * respaldo— y el panel lo cuenta como el éxito que es, diciendo A DÓNDE tiene que ir.
+   */
+  if (result.landedInClone) {
+    return `${result.cueCount} subtítulos colocados en su sitio, en una timeline nueva: «${result.cloneName}». `
+      + "Es una copia exacta de la tuya con los subtítulos ya puestos: ábrela desde el Media Pool y sigue el "
+      + `montaje ahí. Tu timeline original queda intacta como respaldo, sin cues sueltos.${marcas}`;
+  }
   if (result.landedAtEnd) {
     return `${result.placementIssue}${marcas}`;
   }

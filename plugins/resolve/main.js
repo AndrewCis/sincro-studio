@@ -1126,6 +1126,14 @@ async function transcribe(_event, request) {
         srtRelativo: snapshot.result.relativeSrtPath || snapshot.result.srtPath,
         primerCueMs: Number(snapshot.result.firstCueMs) || 0,
         placement: rendered.placement,
+        // La Ruta B (D-050): si los cues caen al final —que es lo medido—, el motor clona la
+        // timeline por archivo con los cues ya en su sitio. La carpeta lleva el id del trabajo
+        // para no pisar nada (invariante 7).
+        rutaB: {
+          carpeta: path.join(app.getPath("appData"), "Sincro Studio", "artifacts", "timeline-clones"),
+          jobId: started.id,
+          timelineName: request.timelineName
+        },
         pedirSrtDesplazado: (offsetMs) => bridgeRequest(`/v1/jobs/${started.id}/srt?offsetMs=${Math.round(offsetMs)}`)
       });
       // Las muestras de la Ruta B salen en la misma pasada, gane o pierda la colocación: es lo que

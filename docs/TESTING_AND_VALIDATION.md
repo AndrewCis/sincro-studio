@@ -55,6 +55,7 @@ Estas pruebas no equivalen a ejecutar Cohere/Qwen/Hy-MT2 completos ni a consumir
 | `media-e2e.test.ts` | segunda pista y WAV mono sin video | E2E FFmpeg real |
 | `nle-bridge.test.ts` | token loopback, offset y progreso | Integración local |
 | `nle-core.test.ts` | diálogo/música/SFX y timecode/drop-frame | Unitaria |
+| `nle-drt.test.ts` | el módulo DRT: ZIP propio de ida y vuelta, mover cues todo-o-nada, ambigüedad que no toca nada, y que los `Start` de vídeo/audio no se rozan aunque coincidan en número | Unitaria sobre DRT sintéticos con la estructura real medida |
 | `nle-plugins.test.ts` | estructura, estilo compacto y aislamiento/restauración, y el panel ejecutado de verdad sobre un DOM falso: que **pregunte** antes de bajar la precisión y que las tres respuestas hagan cosas distintas —cancelar no transcribe nada—, que no pregunte cuando no hay nada que decidir, y que al terminar diga que terminó | Estática + el renderer real en un `vm`; no host NLE real |
 | `provider-contracts.test.ts` | puntuación segura y TXT | Unitaria |
 | `remote-media.test.ts` | HTTPS, redes privadas y argumentos yt-dlp | Unitaria; smoke de red separado |

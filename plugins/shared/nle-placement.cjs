@@ -1,6 +1,8 @@
 "use strict";
 
 const path = require("path");
+const { mkdir, readFile: leerArchivo, stat: medirArchivo, writeFile: escribirArchivo } = require("fs/promises");
+const { iniciosDeSubtitulos, moverCuesEnDrt } = require("./nle-drt.cjs");
 const {
   chooseSubtitleTrack,
   collectionEntries,
@@ -407,8 +409,99 @@ async function importarAlMediaPool(mediaPool, ruta) {
  * las marcas volvieron a su sitio. Anunciar una colocación que no ocurrió haría que el usuario
  * cerrara el panel y entregara una timeline sin subtítulos —o con ellos a tres horas de distancia—.
  */
+/**
+ * El tipo de exportación DRT de `Timeline.Export`, medido con la sonda del 18 de agosto de 2026
+ * sobre Resolve Studio 20.2.1 (D-050): el 1 produjo el ZIP al que Resolve mismo añadió `.drt`.
+ * Las constantes EXPORT_* no existen en el objeto JS, así que no hay forma documentada de pedirlo
+ * por nombre. Si otra versión cambia la numeración, el archivo no aparecerá y el clonado se rinde
+ * diciendo por qué — nunca importa un archivo sin verificar.
+ */
+const TIPO_EXPORT_DRT = 1;
+
+/**
+ * La Ruta B (D-050): clona la timeline por archivo con los cues recién colocados YA en su sitio.
+ *
+ * Es la única vía que existe para elegir el fotograma. La API viva no puede —cinco palancas
+ * medidas y muertas— pero los cues mal colocados viajan dentro del DRT como XML, y ahí moverlos es
+ * cambiar un número. La importación crea una timeline NUEVA porque `ImportTimelineFromFile` no
+ * sabe hacer otra cosa: no hay «reemplazar» en la API, y editar la base de datos del proyecto por
+ * detrás sería arriesgar el proyecto entero del usuario.
+ *
+ * Todo o nada, con verificación en cada paso: el DRT exportado tiene que existir, los cues nuestros
+ * tienen que encontrarse en el XML exactamente una vez cada uno, y la timeline importada se relee
+ * por la API para confirmar que cada cue quedó en su fotograma antes de anunciar nada.
+ */
+async function clonarConCuesEnSuSitio({ timeline, mediaPool, rutaB, aterrizaje, delta, cuantos }) {
+  if (!rutaB?.carpeta || !rutaB?.jobId) return { ok: false, motivo: "sin configuración de clonado" };
+  await mkdir(rutaB.carpeta, { recursive: true }).catch(() => {});
+
+  // 1. Exportar la timeline tal cual está, con los cues nuestros dentro (al final).
+  const rutaExportada = path.join(rutaB.carpeta, `ruta-b-${rutaB.jobId}.drt`);
+  const exportada = await llamarResolve(timeline, "Export", rutaExportada, TIPO_EXPORT_DRT);
+  const hueso = await medirArchivo(rutaExportada).catch(() => null);
+  if (!hueso || hueso.size === 0) {
+    return {
+      ok: false,
+      motivo: `la exportación DRT no dejó archivo (Export devolvió ${exportada.ok ? describeValue(exportada.valor) : `error: ${errorText(exportada.error)}`})`
+    };
+  }
+
+  // 2. Identificar los cues nuestros DENTRO del archivo: todos los que están en el aterrizaje o
+  //    después. Tiene que salir exactamente el número colocado; cualquier otra cosa es ambigüedad
+  //    y con ambigüedad no se clona.
+  const drt = await leerArchivo(rutaExportada);
+  let inicios;
+  try {
+    inicios = iniciosDeSubtitulos(drt);
+  } catch (error) {
+    return { ok: false, motivo: `el DRT exportado no se pudo leer: ${errorText(error)}` };
+  }
+  const nuestrosEnXml = inicios.filter((inicio) => inicio >= aterrizaje);
+  if (nuestrosEnXml.length !== cuantos) {
+    return {
+      ok: false,
+      motivo: `en el DRT hay ${nuestrosEnXml.length} cues a partir del fotograma ${aterrizaje} y se colocaron ${cuantos}: `
+        + "con esa ambigüedad no se mueve nada"
+    };
+  }
+
+  // 3. Moverlos, todos o ninguno.
+  const movido = moverCuesEnDrt(drt, nuestrosEnXml.map((de) => ({ de, a: de - delta })));
+  if (!movido.ok) return { ok: false, motivo: movido.motivo };
+  const rutaClon = path.join(rutaB.carpeta, `ruta-b-${rutaB.jobId} subtitulada.drt`);
+  await escribirArchivo(rutaClon, movido.drt);
+
+  // 4. Importar como timeline nueva y VERIFICAR por la API antes de anunciar nada.
+  const nombrePedido = `${rutaB.timelineName || "Timeline"} · subtitulada`;
+  const importada = await llamarResolve(mediaPool, "ImportTimelineFromFile", rutaClon, { timelineName: nombrePedido });
+  const clon = importada.ok ? importada.valor : null;
+  if (!clon) {
+    return { ok: false, motivo: `Resolve no importó el clon (${importada.ok ? "devolvió vacío" : errorText(importada.error)})` };
+  }
+  const pistasDelClon = await subtitleTracks(clon);
+  const iniciosDelClon = [];
+  for (const pista of pistasDelClon) {
+    for (const item of pista.items) {
+      const lectura = await llamarResolve(item, "GetStart");
+      const valor = Number(lectura.valor);
+      if (Number.isFinite(valor)) iniciosDelClon.push(valor);
+    }
+  }
+  const objetivos = nuestrosEnXml.map((de) => de - delta);
+  const faltantes = objetivos.filter((objetivo) => !iniciosDelClon.includes(objetivo));
+  if (faltantes.length > 0) {
+    return {
+      ok: false,
+      motivo: `el clon se importó pero ${faltantes.length} de ${objetivos.length} cues no están en su fotograma `
+        + "(el primero que falta: " + faltantes[0] + ")"
+    };
+  }
+  const nombreReal = describeValue((await llamarResolve(clon, "GetName")).valor);
+  return { ok: true, nombre: nombreReal === "undefined" ? nombrePedido : nombreReal, primerFotograma: objetivos[0] };
+}
+
 async function colocarSrt(contexto, peticion) {
-  const { srtAbsoluto, srtRelativo, primerCueMs = 0, placement, pedirSrtDesplazado = null } = peticion;
+  const { srtAbsoluto, srtRelativo, primerCueMs = 0, placement, pedirSrtDesplazado = null, rutaB = null } = peticion;
   const { resolve, timeline, mediaPool } = contexto;
   const frameRate = Number(placement?.frameRate) || 24;
 
@@ -532,6 +625,9 @@ async function colocarSrt(contexto, peticion) {
     removedMisplaced: 0,
     /** Quedaron puestos, pero al final de la timeline en vez de en el sitio pedido. */
     landedAtEnd: false,
+    /** La Ruta B ganó: hay una timeline clonada con los cues en su fotograma. */
+    landedInClone: false,
+    cloneName: "",
     placementIssue: "",
     marksRestored: true,
     marksNote: ""
@@ -719,12 +815,42 @@ async function colocarSrt(contexto, peticion) {
       const caeDetrasDeTodo = Number.isFinite(aterrizaje) && finDeTodo > 0 && aterrizaje >= finDeTodo;
       if (caeDetrasDeTodo && plan.estado === "rendirse") {
         resultado.deltaLabel = describeFrameGap(plan.delta, frameRate);
+        /**
+         * Antes de conformarse con las cuatro teclas, la Ruta B: clonar la timeline por archivo con
+         * los cues ya en su sitio. Si el clon se verifica, los cues sueltos se retiran del original
+         * —queda limpio, de respaldo— y el panel anuncia la timeline nueva. Si algo del clonado no
+         * cuadra, no pasa nada: los cues se quedan al final con las instrucciones, como siempre.
+         */
+        const clon = await clonarConCuesEnSuSitio({
+          timeline, mediaPool, rutaB, aterrizaje, delta: plan.delta, cuantos: colocacion.cuantos
+        });
+        if (clon.ok) {
+          const limpieza = await borrarLoColocado(
+            timeline, indicePista, "los cues ya están en su sitio en la timeline clonada", nuestros
+          );
+          resultado.removedMisplaced += limpieza.borrados;
+          resultado.landedInClone = true;
+          resultado.cloneName = clon.nombre;
+          resultado.landedFrame = clon.primerFotograma;
+          resultado.deltaFrames = 0;
+          resultado.placementIssue = "";
+          log.info("Ruta B completada: timeline clonada con los cues en su sitio", {
+            clon: clon.nombre,
+            primerFotograma: clon.primerFotograma,
+            retiradosDelOriginal: limpieza.borrados
+          });
+          break;
+        }
+        log.info("el clonado no se pudo completar; los cues quedan al final con las instrucciones", {
+          motivo: clon.motivo
+        });
         resultado.landedAtEnd = true;
         resultado.placementIssue = `Los ${colocacion.cuantos} subtítulos están en la pista ${indicePista}, pero al `
           + `final de la timeline (fotograma ${primerFotograma}) y no en el ${objetivo}: ${resultado.deltaLabel} `
           + "más tarde. Resolve pega los subtítulos al final y no deja elegir dónde. **Se han dejado ahí, detrás "
           + "de todo, porque no estorban a nada y moverlos son cuatro teclas:** selecciónalos, Ctrl+X, lleva el "
-          + "cabezal a tu punto In y Ctrl+V. Si prefieres no tenerlos, Ctrl+Z.";
+          + "cabezal a tu punto In y Ctrl+V. Si prefieres no tenerlos, Ctrl+Z."
+          + (rutaB && clon && !clon.ok ? ` (El clonado automático tampoco pudo: ${clon.motivo}.)` : "");
         log.info("se dejan colocados al final: no estorban y moverlos es cuatro teclas", {
           pista: indicePista,
           cues: colocacion.cuantos,

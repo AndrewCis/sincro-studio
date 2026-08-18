@@ -624,6 +624,11 @@ test("nada de lo que el plugin coloca puede costarle al usuario lo que ya tenía
 });
 
 test("el panel distingue colocado, mal colocado y no colocado, y nunca anuncia lo que no pasó", async () => {
+  const clonado = await runResolvePanel({ precision: "float16", result: { placed: false, landedInClone: true, cloneName: "Timeline 4 · subtitulada", cueCount: 16, imported: true } });
+  assert.equal(clonado.state, "success", "el clon verificado ES el desenlace bueno");
+  assert.match(clonado.message, /Timeline 4 · subtitulada/u);
+  assert.match(clonado.message, /respaldo/u);
+
   // El caso medido: el panel anunció «subtítulos colocados en la pista de subtítulos» y estaban a
   // tres horas de distancia. Un «listo» que el usuario descubre falso al mirar la timeline es peor
   // que un error, porque cierra el panel y entrega la timeline.

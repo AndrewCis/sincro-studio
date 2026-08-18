@@ -7,8 +7,10 @@ $ErrorActionPreference = "Stop"
 $sourceRoot = Join-Path $RepositoryRoot "plugins\resolve"
 # La lista es explícita a propósito, y por eso hay que acordarse de ella al añadir un módulo: si
 # falta uno que `main.js` requiere, el plugin no da un error a medias —muere al cargar y el menú de
-# Resolve abre una ventana vacía o nada—. `nle-placement.cjs` entró el 16 de agosto de 2026.
-$sharedNames = @("nle-core.cjs", "nle-log.cjs", "nle-placement.cjs")
+# Resolve abre una ventana vacía o nada—. Una lista fija aquí ya mordió dos veces: `nle-placement.cjs`
+# entró el 16 de agosto de 2026 y `nle-drt.cjs` estuvo a punto de faltar el 18 —el plugin instalado
+# habría reventado en el require—. Por eso ahora se copia TODO `plugins/shared`.
+$sharedNames = Get-ChildItem -LiteralPath (Join-Path $RepositoryRoot "plugins\shared") -Filter *.cjs | ForEach-Object { $_.Name }
 $sdkBinary = "C:\ProgramData\Blackmagic Design\DaVinci Resolve\Support\Developer\Workflow Integrations\Examples\SamplePlugin\WorkflowIntegration.node"
 $pluginRoot = "C:\ProgramData\Blackmagic Design\DaVinci Resolve\Support\Workflow Integration Plugins\com.sincrostudio.resolve"
 $sharedTarget = Join-Path $pluginRoot "shared"

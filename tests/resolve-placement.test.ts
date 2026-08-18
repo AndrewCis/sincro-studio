@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 const require = createRequire(import.meta.url);
@@ -33,6 +36,10 @@ const require = createRequire(import.meta.url);
  * equipo real—, que las marcas que la colocación borra se devuelven exactas, y que el cabezal, si se
  * movió, vuelve a su sitio.
  */
+const { escribirZip, iniciosDeSubtitulos } = require("../plugins/shared/nle-drt.cjs") as {
+  escribirZip(entradas: Array<{ nombre: string; datos: Buffer }>): Buffer;
+  iniciosDeSubtitulos(drt: Buffer): number[];
+};
 const { createSubtitlePlacer } = require("../plugins/shared/nle-placement.cjs") as {
   createSubtitlePlacer(log: FakeLog): { colocarSrt(contexto: unknown, peticion: unknown): Promise<PlacementResult> };
 };
@@ -49,6 +56,8 @@ interface PlacementResult {
   targetFrame?: number;
   landedFrame?: number | null;
   landedAtEnd?: boolean;
+  landedInClone?: boolean;
+  cloneName?: string;
   deltaFrames?: number | null;
   removedMisplaced?: number;
   placementIssue: string;
@@ -92,6 +101,10 @@ interface Opciones {
   pagina?: string;
   /** Resolve no deja mover el cabezal: se detecta releyendo, no por el valor de retorno. */
   cabezalNoSeDeja?: boolean;
+  /** Activa la Ruta B con una carpeta temporal real. */
+  conRutaB?: boolean;
+  /** Export devuelve true pero no deja archivo, como haría una versión con otra numeración. */
+  exportFalla?: boolean;
 }
 
 interface FakeItem {
@@ -163,6 +176,29 @@ function crearResolveFalso(opciones: Opciones) {
       if (!opciones.cabezalNoSeDeja) cabezal = valor;
       return true; // Como la API real: el booleano no es prueba de nada; la prueba es releer.
     },
+    /**
+     * Exporta un DRT de verdad —construido con el mismo módulo que luego lo lee— con el estado
+     * ACTUAL de la pista. Así la Ruta B se ejercita entera: exportar, mover dentro del ZIP,
+     * reimportar y verificar, sin ningún atajo que esconda un fallo del formato.
+     */
+    Export: async (ruta: string, tipo: number) => {
+      llamadas.push(`Export(${tipo})`);
+      if (opciones.exportFalla) return true;
+      const cues = (pistas[0] ?? []).map((item) => `     <Element>
+      <Sm2TiGenerator DbId="x">
+       <PrettyType>Subtitle</PrettyType>
+       <Name>${item.nombre.replace(/&/gu, "&amp;").replace(/</gu, "&lt;")}</Name>
+       <Start>${item.start}</Start>
+       <Duration>${item.end - item.start}</Duration>
+      </Sm2TiGenerator>
+     </Element>`).join("\n");
+      const xml = `<?xml version="1.0"?>\n<SmSequenceContainer>\n <SubtitleTrackVec>\n  <Element>\n   <Sm2TiTrack>\n    <Items>\n${cues}\n    </Items>\n   </Sm2TiTrack>\n  </Element>\n </SubtitleTrackVec>\n</SmSequenceContainer>\n`;
+      writeFileSync(ruta, escribirZip([
+        { nombre: "project.xml", datos: Buffer.from("<project/>", "utf8") },
+        { nombre: "SeqContainer/seq.xml", datos: Buffer.from(xml, "utf8") }
+      ]));
+      return true;
+    },
     GetTrackCount: async (tipo: string) => (tipo === "subtitle" ? pistas.length : 0),
     AddTrack: async (tipo: string) => {
       if (tipo !== "subtitle") return false;
@@ -202,8 +238,24 @@ function crearResolveFalso(opciones: Opciones) {
     }
   };
 
+  /** El último clon importado, para que la prueba pueda inspeccionarlo. */
+  let clonImportado: { nombre: string; inicios: number[] } | null = null;
+
   const mediaPool = {
     ImportMedia: async ([ruta]: string[]) => [{ ruta, GetClipProperty: async () => ({ Start: "0", Frames: "1458" }) }],
+    /** Importa el DRT de verdad: lo que enseña el clon sale del archivo, no de la memoria del doble. */
+    ImportTimelineFromFile: async (ruta: string, opts: { timelineName?: string } = {}) => {
+      llamadas.push("ImportTimelineFromFile");
+      const inicios = iniciosDeSubtitulos(readFileSync(ruta));
+      clonImportado = { nombre: opts.timelineName ?? "Clon", inicios };
+      return {
+        GetName: async () => clonImportado!.nombre,
+        GetTrackCount: async (tipo: string) => (tipo === "subtitle" ? 1 : 0),
+        GetItemListInTrack: async (tipo: string) => (tipo === "subtitle"
+          ? clonImportado!.inicios.map((inicio) => crearItem(inicio, inicio + 20, "cue del clon"))
+          : [])
+      };
+    },
     AppendToTimeline: async (lista: Array<{ mediaPoolItem?: { ruta: string }; trackIndex?: number }>) => {
       const entrada = lista[0]!;
       const item = entrada.mediaPoolItem ?? (entrada as unknown as { ruta: string });
@@ -233,6 +285,7 @@ function crearResolveFalso(opciones: Opciones) {
     pistas,
     marcasActuales: () => marcas,
     cabezalActual: () => cabezal,
+    clon: () => clonImportado,
     registrarSrt
   };
 }
@@ -271,6 +324,9 @@ async function colocar(opciones: Opciones) {
       rangeSource: "in-out",
       rangeDurationFrames: MARCA_OUT - MARCA_IN + 1
     },
+    rutaB: opciones.conRutaB || opciones.exportFalla
+      ? { carpeta: mkdtempSync(join(tmpdir(), "sincro-rutab-")), jobId: "prueba", timelineName: "Timeline 4" }
+      : null,
     pedirSrtDesplazado: opciones.sinDesplazador
       ? null
       : async (offsetMs: number) => {
@@ -437,6 +493,66 @@ test("si el cabezal no se deja llevar, se dice y no se insiste", async () => {
   assert.equal(resultado.placed, false);
   assert.match(resultado.placementIssue, /no se dejó llevar/u);
   assert.equal(llamadas.filter((linea) => linea.startsWith("AppendToTimeline")).length, 1, "no se repite a ciegas");
+});
+
+test("Ruta B · si los cues quedan al final, nace un clon con ellos en su sitio y el original queda limpio", async () => {
+  /**
+   * El ciclo entero de D-050, ejercitado con archivos DRT reales: colocar cae al final (medido, no
+   * hay API que lo evite), se exporta la timeline, los cues se mueven DENTRO del archivo, se
+   * reimporta como timeline nueva y se verifica por la API que cada cue quedó en su fotograma.
+   * Sólo entonces se retiran los cues sueltos del original, que queda limpio como respaldo.
+   */
+  const FIN_DE_TIMELINE = 287_316;
+  const { resultado, pistas, llamadas, marcasActuales, clon } = await colocar({
+    hipotesis: "fijo",
+    puntoFijo: FIN_DE_TIMELINE,
+    finDeTimeline: FIN_DE_TIMELINE - 1,
+    conRutaB: true,
+    cuesExistentes: 481,
+    marcasIniciales: { video: { in: MARCA_IN, out: MARCA_OUT }, audio: { in: MARCA_IN, out: MARCA_OUT } }
+  });
+
+  assert.equal(resultado.landedInClone, true, "el clon es el desenlace bueno");
+  assert.equal(resultado.cloneName, "Timeline 4 · subtitulada");
+  assert.equal(resultado.landedAtEnd, false, "ya no hace falta dejar nada al final");
+  assert.equal(resultado.placementIssue, "", "no hay nada que reprochar");
+  assert.equal(resultado.deltaFrames, 0);
+  // El DRT se pidió con el tipo medido por la sonda, y el clon se verificó leyendo el archivo.
+  assert.ok(llamadas.includes("Export(1)"), llamadas.join(" | "));
+  assert.ok(llamadas.includes("ImportTimelineFromFile"));
+  const importado = clon();
+  assert.ok(importado, "hay un clon importado");
+  // Los 4 cues del doble, movidos exactamente el delta (1459) dentro del archivo. El primer cue
+  // vive 6 fotogramas DENTRO del bloque (los 240 ms del SRT), y eso se conserva: mover el bloque
+  // no puede comerse el hueco interno.
+  assert.ok(importado!.inicios.includes(FIN_DE_TIMELINE + 6 - 1_459), "el primer cue del clon está en el sitio pedido");
+  assert.ok(!importado!.inicios.some((inicio) => inicio >= FIN_DE_TIMELINE), "en el clon no queda nada al final");
+  // Y el original: limpio, con sus 481 y ni un cue suelto.
+  assert.equal(pistas[0]!.length, 481, "el original queda de respaldo, sin basura");
+  assert.deepEqual(marcasActuales(), { video: { in: MARCA_IN, out: MARCA_OUT }, audio: { in: MARCA_IN, out: MARCA_OUT } });
+  assert.equal(resultado.marksRestored, true);
+});
+
+test("Ruta B · si el clonado no se puede, los cues quedan al final y el porqué queda dicho", async () => {
+  // La numeración del Export es un dato MEDIDO en este equipo, no documentado: otra versión puede
+  // cambiarla y entonces el archivo no aparece. Eso no puede tumbar nada: se cae al desenlace de
+  // siempre y el mensaje dice que el clonado tampoco pudo, con el motivo.
+  const FIN_DE_TIMELINE = 287_316;
+  const { resultado, pistas } = await colocar({
+    hipotesis: "fijo",
+    puntoFijo: FIN_DE_TIMELINE,
+    finDeTimeline: FIN_DE_TIMELINE - 1,
+    exportFalla: true,
+    cuesExistentes: 481,
+    marcasIniciales: { video: { in: MARCA_IN, out: MARCA_OUT }, audio: { in: MARCA_IN, out: MARCA_OUT } }
+  });
+
+  assert.equal(resultado.landedInClone, false);
+  assert.equal(resultado.landedAtEnd, true, "el desenlace de siempre sigue en pie");
+  assert.equal(pistas[0]!.length, 481 + 4, "los cues se quedan, que es mejor que perderlos");
+  assert.match(resultado.placementIssue, /Ctrl\+X/u);
+  assert.match(resultado.placementIssue, /clonado automático tampoco pudo/u);
+  assert.match(resultado.placementIssue, /no dejó archivo/u);
 });
 
 test("H3 · si «append» significa el final de la pista, el corregido es el propio SRT", async () => {

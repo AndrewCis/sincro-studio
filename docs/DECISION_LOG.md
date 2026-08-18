@@ -630,3 +630,23 @@ Dos hallazgos que deciden el plan:
 **La consecuencia práctica:** no hace falta sintetizar el blob —el riesgo grande— porque los 16 cues mal colocados **ya están en el DRT**; basta editarles el `<Start>`. Cirugía hecha sobre la muestra real: −1459 fotogramas a los 16 (287316→285857 … 288735→287276), sólo dentro de `SubtitleTrackVec`, verificada por relectura (16 nuevos presentes, 0 restos, 497 cues totales). Reempaquetado con un ZIP mínimo propio (método almacenado, barras normales) en `artifacts/timeline-muestras/Timeline 4 subtitulada.drt`.
 
 **Lo que decide la importación de prueba** (`File → Import → Timeline`, crea una timeline NUEVA, no toca la del usuario): si el `<Start>` manda sobre el timing que el blob pueda llevar dentro, y si el resto de la timeline sobrevive el viaje. Si sí, la Ruta B se automatiza entera en el plugin: exportar DRT (constante 1, medida), editar los Start de los cues recién colocados, reimportar y verificar por la API. El usuario acabaría con su timeline clonada, idéntica, con los subtítulos en su sitio, y la original como respaldo.
+
+## D-051 — La Ruta B, automatizada: el clon nace con los subtítulos en su sitio
+
+**Fecha:** 18 de agosto de 2026. **Estado:** implementado y probado contra archivos DRT reales; pendiente la primera pasada real.
+
+La importación manual del usuario confirmó la mitad que faltaba de D-050: **el `<Start>` del XML manda** — los 16 cues movidos a mano aparecieron en su fotograma con el texto intacto y la timeline íntegra. Con eso, el ciclo entero pasó al plugin.
+
+**Por qué no puede ser «la misma timeline», dicho de una vez:** la timeline viva está en la base de datos del proyecto y la API sólo sabe añadirle subtítulos al final, borrarlos o leerlos (todo lo demás está medido y muerto: D-045, D-049). El archivo DRT es una foto; para materializarla sólo existe `ImportTimelineFromFile`, que **crea una timeline nueva** — no hay «reemplazar». Y editar la base de datos por detrás con Resolve abierto es la única línea que no se cruza: formato indocumentado, riesgo real de corromper el proyecto. El clon es la misma timeline bit a bit —nace de su propia exportación— más los subtítulos; el único coste es cambiarse a ella.
+
+**El flujo, con verificación en cada eslabón (`clonarConCuesEnSuSitio` en `nle-placement.cjs`):**
+
+1. Los cues caen al final (medido, inevitable) → se exporta la timeline con `Timeline.Export(ruta, 1)` — el 1 es el tipo DRT **medido por la sonda**, no documentado; si otra versión lo cambia, el archivo no aparece y el clonado se rinde diciendo por qué.
+2. Los cues nuestros se identifican **dentro del archivo** (todos los `Start` ≥ aterrizaje; tienen que ser exactamente los colocados, o ambigüedad y no se clona).
+3. `nle-drt.cjs` los mueve: ZIP leído y reescrito a mano, edición sólo dentro de `<SubtitleTrackVec>`, **todo o nada** — un clon a medio mover es una timeline que parece correcta y no lo es.
+4. `ImportTimelineFromFile` importa el clon y **se verifica por la API** que cada cue esté en su fotograma antes de anunciar nada.
+5. Sólo entonces se retiran los cues sueltos del original, que queda limpio como respaldo. Si cualquier eslabón falla, desenlace de siempre: cues al final, cuatro teclas, y el motivo del clonado fallido en el mensaje.
+
+Mutaciones comprobadas: delta roto lo caza la verificación; verificación quitada lo caza la prueba del contenido del clon; borrar el original con el clon fallido tumba cuatro pruebas. El doble de Resolve exporta e importa **DRT reales** construidos con el mismo módulo, así que el formato se ejercita de verdad en la suite.
+
+**De paso:** el instalador copiaba una lista fija de módulos compartidos y `nle-drt.cjs` no estaba — el plugin instalado habría muerto en el `require`. Ahora copia todo `plugins/shared/*.cjs`; es la segunda vez que esa lista muerde.
