@@ -686,3 +686,34 @@ Lista corta de lo que quedó pendiente mientras se arreglaba el plugin de Resolv
 3. **Matriz de duraciones real (2/10/60/90 min, OOM, recuperación).** Es la puerta de la fase 0 y sigue abierta: hay 10 min reales y un MP4 sintético de 61, pero no una hora real de punta a punta.
 4. **P1-20 · El compositor separa los caracteres CJK con espacios** (`字 字 字`). Tipografía incorrecta en chino, japonés y coreano.
 5. **Riesgo de retención de artefactos.** El SRT que entrega el plugin vive en `artifacts\<uuid>\`, una carpeta con política de caducidad. Está apagada de fábrica, pero encenderla rompería el clip que quedó en la timeline.
+
+#### P1-21 — Colocación exacta del subtítulo: plan de workaround (18 de agosto de 2026)
+
+D-045 cerró que `AppendToTimeline` pega al final de la timeline e ignora `recordFrame`/`trackIndex`. Pero el cierre tiene un agujero medible y una salida garantizada. Plan, por orden:
+
+**Ruta A — Colocar desde la página Edit. Un experimento, puede ganarlo todo.**
+
+Las 14 colocaciones medidas se hicieron con la página **Deliver** abierta (el plugin abre Deliver para renderizar y coloca antes de volver). La semántica de inserción de Resolve depende de la página en la interfaz —en Edit los edits normales van al cabezal; «Append at End» es una acción aparte— y **nadie ha medido qué hace `AppendToTimeline` con un subtítulo desde Edit**. Hipótesis de baja probabilidad (la llamada se llama «append», que sugiere final incondicional) pero de coste mínimo y premio total.
+
+Diseño del experimento, en UNA pasada del usuario:
+1. Tras renderizar, volver a Edit **antes** de colocar (el plugin ya restaura la página; es reordenar).
+2. Colocar y medir: ¿la inserción sigue al cabezal o sigue siendo el final de la timeline?
+3. Si sigue al cabezal: retirar lo colocado, llevar el cabezal al fotograma objetivo, colocar de nuevo → colocación exacta. El cabezal se restaura; las marcas ya se devuelven siempre (D-046), así que la cadena catastrófica de antes está desactivada.
+4. Si sigue siendo el final: se concluye con medición y la ruta muere. Los cues quedan al final con las instrucciones, como hoy.
+5. **En la misma pasada**, exportar la timeline a DRT y FCPXML 1.10 en `artifacts/` — son los archivos de muestra que decide la Ruta B, sin gastarle otra sesión al usuario.
+
+Requiere reintroducir `SetCurrentTimecode` con salvaguardas (sólo en Edit, restaurado en `finally`, verificado releyendo) y actualizar la prueba de fuente que hoy lo prohíbe. D-046 demostró que el asesino de marcas era la colocación, no el cabezal, y la devolución de marcas ya existe.
+
+**Ruta B — Timeline nueva por archivo. Gana seguro; es otra función.**
+
+`Timeline.Export(ruta, EXPORT_DRT)` exporta el formato nativo; `ImportTimelineFromFile` lo importa. El plan: exportar la timeline del usuario, inyectar la pista de subtítulos con los cues en sus timecodes absolutos, importar como **timeline nueva** («Timeline 4 · subtitulada»). La original no se toca jamás.
+
+Decisiones pendientes de los archivos de muestra (paso 5 de la Ruta A):
+- ¿El DRT es XML editable y lleva pistas de subtítulos? Si sí, es la vía sin pérdidas.
+- Si no, FCPXML 1.10, que soporta `<caption>`; **por comprobar** que Resolve importe captions como pista de subtítulos y qué pierde el viaje de ida y vuelta (etalonaje, Fusion). Mitigación: la original queda intacta y se compara.
+
+Límite honesto: el resultado es una timeline nueva a la que el usuario tiene que cambiarse, no la suya modificada en el sitio. A cambio, los cues quedan embebidos en la timeline (desaparece también el riesgo de retención de `artifacts/` sobre el clip SRT).
+
+**Descartado con medición, para que nadie lo reabra:** `recordFrame` y `trackIndex` (se ignoran), desplazar el SRT (sólo empuja hacia delante), marcas In/Out (decisión del usuario, y la colocación las borra igual — se devuelven), cabezal desde Deliver (no mueve la inserción), automatizar el ratón (invariante 12), `ImportIntoTimeline` (sólo AAF, conformado), `CreateSubtitlesFromAudio` (transcripción de Resolve, sin API para editar el texto de un cue).
+
+**Recomendación:** Ruta A primero — una pasada decide, y sale con los samples de B debajo del brazo. Si A pierde, B con los archivos ya en la mano.
