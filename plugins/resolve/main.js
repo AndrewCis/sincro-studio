@@ -3,7 +3,7 @@
 const { app, BrowserWindow, ipcMain, shell } = require("electron");
 const { spawn } = require("child_process");
 const { randomUUID } = require("crypto");
-const { mkdir, readFile, readdir, stat } = require("fs/promises");
+const { mkdir, open, readFile, readdir, stat, writeFile } = require("fs/promises");
 const path = require("path");
 const { createPluginLog } = require("./shared/nle-log.cjs");
 
@@ -1013,33 +1013,74 @@ async function importSrt(peticion) {
 }
 
 /**
- * Exporta la timeline a DRT y FCPXML 1.10, una vez por transcripción, para decidir la Ruta B.
+ * Exporta muestras de la timeline para decidir la Ruta B de P1-21, sondeando la API si hace falta.
  *
- * Son los archivos de muestra de P1-21: si el DRT resulta ser XML editable con pista de subtítulos,
- * existe una vía sin pérdidas para construir una timeline con los cues ya puestos; si no, queda el
- * FCPXML. Exportar no toca nada del proyecto —es sólo escribir archivos— y hacerlo aquí ahorra una
- * sesión entera del usuario. Cada archivo lleva el id del trabajo: el invariante 7 prohíbe
- * sobrescribir una exportación existente.
+ * La primera versión pedía `resolve.EXPORT_DRT` y `resolve.EXPORT_FCPXML_1_10`, y la pasada del 18
+ * de agosto midió que **no existen en el objeto JS**: las constantes están registradas dentro de
+ * Resolve.exe para el binding de Python y el envoltorio de Workflow Integration no las expone. Como
+ * adivinar un entero a ciegas es una conjetura, se hace lo mismo que con la escalera de render: se
+ * prueba cada candidato y se deja constancia de lo que salió, para que el resultado sea CONCLUYENTE.
+ *
+ * La sonda exporta `Timeline.Export(ruta, n)` para n = 0…16 —el README instalado lista 17 tipos— a
+ * un archivo por candidato, y anota tamaño y primeros bytes. Exportar sólo escribe archivos: no toca
+ * el proyecto, y cada archivo lleva nombre propio (invariante 7). La identificación no necesita otra
+ * sesión del usuario: los archivos quedan en `artifacts/timeline-muestras/` y se inspeccionan desde
+ * fuera. Si la carpeta ya tiene una sonda completa, no se repite.
  */
+const CANDIDATOS_DE_EXPORTACION = Array.from({ length: 17 }, (_, indice) => indice);
+
 async function exportarMuestrasDeTimeline(resolve, timeline, jobId) {
   const carpeta = path.join(app.getPath("appData"), "Sincro Studio", "artifacts", "timeline-muestras");
   await mkdir(carpeta, { recursive: true }).catch(() => {});
-  const variantes = [
+
+  // Por si alguna versión sí expone las constantes: la vía documentada primero.
+  const directas = [
     { etiqueta: "drt", constante: resolve?.EXPORT_DRT },
     { etiqueta: "fcpxml", constante: resolve?.EXPORT_FCPXML_1_10 }
-  ];
-  for (const variante of variantes) {
-    if (variante.constante === undefined) {
-      log.info("muestra de timeline no exportada: la constante no existe en esta versión", { tipo: variante.etiqueta });
+  ].filter((variante) => variante.constante !== undefined);
+  for (const variante of directas) {
+    const ruta = path.join(carpeta, `muestra-${jobId}.${variante.etiqueta}`);
+    const exportada = await Promise.resolve(timeline.Export(ruta, variante.constante)).catch(() => false);
+    log.info("muestra de timeline por constante documentada", { tipo: variante.etiqueta, ruta, devuelto: describeValue(exportada) });
+  }
+  if (directas.length > 0) return;
+
+  const yaSondeado = await readdir(carpeta).catch(() => []);
+  if (yaSondeado.some((nombre) => nombre.startsWith("sonda-fin-"))) {
+    log.info("la sonda de exportación ya se corrió; no se repite", { carpeta });
+    return;
+  }
+
+  const tabla = [];
+  for (const candidato of CANDIDATOS_DE_EXPORTACION) {
+    const ruta = path.join(carpeta, `sonda-${String(candidato).padStart(2, "0")}.dat`);
+    let devuelto;
+    try {
+      // Con tope: un tipo de exportación que abra un flujo pesado no puede colgar el plugin.
+      devuelto = await Promise.race([
+        Promise.resolve(timeline.Export(ruta, candidato)),
+        new Promise((_, reject) => { setTimeout(() => reject(new Error("tope de 15 s")), 15_000); })
+      ]);
+    } catch (error) {
+      tabla.push(`${candidato}: lanzó (${String(error?.message ?? error).slice(0, 60)})`);
       continue;
     }
-    const ruta = path.join(carpeta, `muestra-${jobId}.${variante.etiqueta}`);
-    const exportada = await Promise.resolve(timeline.Export(ruta, variante.constante)).catch((error) => {
-      log.error(`la exportación de la muestra ${variante.etiqueta} lanzó`, error);
-      return false;
-    });
-    log.info("muestra de timeline para la Ruta B", { tipo: variante.etiqueta, ruta, devuelto: describeValue(exportada) });
+    const hueso = await stat(ruta).catch(() => null);
+    if (!hueso || hueso.size === 0) {
+      tabla.push(`${candidato}: devolvió ${describeValue(devuelto)}, sin archivo`);
+      continue;
+    }
+    const cabeza = Buffer.alloc(Math.min(96, hueso.size));
+    const asa = await open(ruta, "r");
+    await asa.read(cabeza, 0, cabeza.length, 0);
+    await asa.close();
+    const texto = cabeza.toString("latin1").replace(/[^\x20-\x7e]/gu, ".");
+    tabla.push(`${candidato}: ${hueso.size} B · ${texto.slice(0, 70)}`);
   }
+  log.info("sonda de tipos de exportación (Ruta B)", { carpeta, tabla });
+  // La marca de «ya corrió», con el id del trabajo para poder rastrearla.
+  const cierre = path.join(carpeta, `sonda-fin-${jobId}.txt`);
+  await writeFile(cierre, `${tabla.join("\n")}\n`, "utf8").catch(() => {});
 }
 
 async function transcribe(_event, request) {

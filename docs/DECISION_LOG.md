@@ -598,3 +598,13 @@ El objetivo quedó dicho con sus palabras: *«que se monte en la misma línea de
 **Por qué esto no repite el accidente de las marcas:** D-046 demostró que las borraba la colocación, no `SetCurrentTimecode`, y la devolución de marcas ya existe y se verifica. Aun así la palanca queda detrás de tres candados: página Edit, movimiento verificado por relectura, y devolución en el `finally`. Una prueba sobre el fuente exige exactamente dos escrituras (mover y devolver) y la puerta de página escrita en la condición.
 
 **El plan de respaldo si el experimento pierde** (Ruta B de P1-21, reformulado al objetivo): clonar la timeline por archivo con los cues ya colocados y conservar la original renombrada como copia de seguridad. Perceptualmente es «la misma timeline con subtítulos», pero sólo si el viaje DRT es sin pérdidas — lo dirán las muestras. Hasta entonces, no es solución principal sino respaldo.
+
+### D-049 · Resultado del experimento (18 de agosto de 2026, 09:35)
+
+**La Ruta A está muerta, y esta vez con el experimento hecho de verdad.** Desde la página Edit, con el cabezal verificado en `03:18:30:17` (`coincide: true`), la inserción salió `287316` —el final de la timeline— en los dos intentos, idéntica. `AppendToTimeline` pega al final incondicionalmente: ni página, ni cabezal, ni marcas, ni `recordFrame`, ni `trackIndex`. **La API de scripting no permite colocar un subtítulo en un fotograma elegido. Cerrado.**
+
+Las salvaguardas funcionaron: marcas intactas (`marksRestored: true`), cabezal devuelto (`coincide: true`), el intento fallido retirado y los cues finales al final de la timeline con las instrucciones.
+
+**La sonda de muestras falló y se rehízo.** `resolve.EXPORT_DRT` y `EXPORT_FCPXML_1_10` **no existen en el objeto JS**: las constantes están registradas dentro de Resolve.exe para el binding de Python (comprobado: los nombres aparecen en Resolve.exe y no en fusionscript.dll ni en `DaVinciResolveScript.py`) y el envoltorio de Workflow Integration no las expone. En su lugar quedó una sonda estilo escalera: `Timeline.Export(ruta, n)` para n = 0…16, un archivo por candidato con tamaño y primeros bytes anotados, marca de «ya corrió» para no repetirse. La identificación se hace leyendo los archivos desde fuera, sin gastar otra sesión.
+
+**La Ruta B pasa a ser el único camino** hacia «misma timeline, nada se mueve, sólo aparecen los subtítulos» — en su variante clon-y-respaldo, condicionada a que el viaje DRT sea sin pérdidas. La próxima transcripción del usuario deja las muestras en `artifacts/timeline-muestras/`.

@@ -718,4 +718,4 @@ Límite honesto: el resultado es una timeline nueva a la que el usuario tiene qu
 
 **Recomendación:** Ruta A primero — una pasada decide, y sale con los samples de B debajo del brazo. Si A pierde, B con los archivos ya en la mano.
 
-**Estado 18 de agosto de 2026:** Ruta A **montada e instalada** (D-049): colocación desde Edit, palanca del cabezal con puerta de página y devolución verificada, y exportación de muestras DRT/FCPXML en la misma pasada. Pendiente: la pasada real del usuario, que decide A y entrega las muestras de B.
+**Estado 18 de agosto de 2026, tras la pasada real:** Ruta A **muerta con medición** — desde Edit, cabezal verificado en el sitio, inserción idéntica en el final de la timeline. La API no permite elegir el fotograma; cerrado del todo. Ruta B (clon con respaldo) pasa a ser el único camino; la sonda de tipos de exportación quedó instalada (las constantes EXPORT_* no existen en el objeto JS) y la próxima transcripción deja las muestras en artifacts/timeline-muestras/.
