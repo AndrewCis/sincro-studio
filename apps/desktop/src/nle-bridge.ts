@@ -8,6 +8,7 @@ import {
   isTranscriptionPrecision,
   type TranscriptionPrecision
 } from "../../../packages/provider-contracts/src/index.js";
+import type { LocalEngineMemoryReport } from "../../../packages/providers/src/index.js";
 import type { DesktopJobProgress, DesktopJobResult, StartLocalJobRequest } from "./contracts.js";
 import { SUPPORTED_LOCALES } from "./validation.js";
 
@@ -29,8 +30,9 @@ export type NleHost = "davinci-resolve" | "adobe-premiere-pro";
  *
  * 1 · primera versión.
  * 2 · `relativeSrtPath`, `firstCueMs` y `GET /v1/jobs/:id/srt?offsetMs=` para colocar en su sitio.
+ * 3 · `GET /v1/preflight?precision=` para poder PREGUNTAR antes de bajar la precisión.
  */
-export const NLE_BRIDGE_CONTRACT = 2;
+export const NLE_BRIDGE_CONTRACT = 3;
 
 export interface NleBridgeJobRequest {
   host: NleHost;
@@ -129,6 +131,18 @@ export interface NleBridgeOptions {
     onProgress: (progress: DesktopJobProgress) => void
   ) => Promise<DesktopJobResult>;
   status: () => Promise<{ azureReady: boolean; busy: boolean }> | { azureReady: boolean; busy: boolean };
+  /**
+   * Qué va a pasar con la memoria **antes** de empezar, para la precisión pedida.
+   *
+   * Existe para que el panel del NLE pueda preguntar en vez de decidir por su cuenta. Bajar la
+   * precisión cambia el resultado que el usuario va a entregar, y hasta ahora se hacía en silencio
+   * y se contaba al final: enterarse de que el SRT salió en nf4 cuando ya está entregado no es
+   * información, es una disculpa.
+   *
+   * El cálculo es el mismo que usa la aplicación —`localEngineMemoryReport`— y no una copia: dos
+   * reglas para la misma decisión acaban discrepando, y la que discrepe en silencio será ésta.
+   */
+  memoryReport: (precision: TranscriptionPrecision) => Promise<LocalEngineMemoryReport>;
 }
 
 function json(response: ServerResponse, statusCode: number, value: unknown): void {
@@ -347,6 +361,15 @@ export class NleBridge {
       this.#jobs.set(id, snapshot);
       void this.#runJob(snapshot, jobRequest);
       json(response, 202, { id });
+      return;
+    }
+    if (request.method === "GET" && url.pathname === "/v1/preflight") {
+      const pedida = url.searchParams.get("precision") ?? "";
+      if (!isTranscriptionPrecision(pedida)) {
+        json(response, 400, { error: "La precisión pedida para el preflight no es válida." });
+        return;
+      }
+      json(response, 200, await this.#options.memoryReport(pedida));
       return;
     }
     const match = /^\/v1\/jobs\/([0-9a-f-]+)$/iu.exec(url.pathname);

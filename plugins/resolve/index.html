@@ -68,6 +68,15 @@
       </section>
 
       <button id="transcribe" class="primary" type="button">Transcribir</button>
+      <!--
+        La pregunta vive dentro del panel y no en un `confirm()`: hacen falta tres respuestas, no
+        dos, y un diálogo nativo dentro de un plugin de Resolve se abre detrás de la ventana
+        equivocada más veces de las que conviene.
+      -->
+      <div id="ask" class="ask" hidden>
+        <p id="ask-text"></p>
+        <div id="ask-buttons" class="ask-buttons"></div>
+      </div>
       <p id="message" class="message">Se usarán sólo las pistas marcadas desde la posición actual.</p>
       <button id="open-output" class="output-button" type="button" hidden>Abrir SRT</button>
     </main>

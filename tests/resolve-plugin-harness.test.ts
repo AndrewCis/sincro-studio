@@ -50,7 +50,7 @@ async function runHarness(options: { conPuente: boolean; contrato?: number }): P
   const harnessPath = join(directory, "harness.cjs");
   await writeFile(
     harnessPath,
-    harnessSource(options.conPuente, options.contrato ?? 2, reportPath, logDirectory, appDataDirectory),
+    harnessSource(options.conPuente, options.contrato ?? 3, reportPath, logDirectory, appDataDirectory),
     "utf8"
   );
 
@@ -242,7 +242,7 @@ test("con una Sincro Studio anterior al plugin, el panel lo dice y no deja trans
    *
    * Ahora se comprueba antes de gastar el render, y se dice qué hacer.
    */
-  const informe = await runHarness({ conPuente: true, contrato: 1 });
+  const informe = await runHarness({ conPuente: true, contrato: 2 });
 
   assert.equal(informe.ventanas, 1, "el panel abre igual, para poder explicar qué falta");
   assert.doesNotMatch(informe.mensaje, /Ruta del puente|fetch failed|TypeError/u);

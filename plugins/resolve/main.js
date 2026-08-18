@@ -315,7 +315,7 @@ async function ensureEngine() {
  * en un sitio que no es. Un desajuste que produce un resultado incorrecto tiene que detenerse aquí,
  * antes de gastarle al usuario el render y la transcripción, y no degradar en silencio.
  */
-const CONTRATO_NECESARIO = 2;
+const CONTRATO_NECESARIO = 3;
 
 function comprobarContrato(status) {
   const contrato = Number(status?.contract) || 0;
@@ -1068,6 +1068,10 @@ function registerIpc() {
   // un mensaje suelto que desaparecía al pulsar cualquier otra cosa, y no quedaba rastro de ella.
   ipcMain.handle("resolve:get-context", log.guard("get-context", getContext));
   ipcMain.handle("sincro:bridge-status", log.guard("bridge-status", bridgeStatus));
+  // Qué va a pasar con la memoria ANTES de empezar, para que el panel pueda preguntar en vez de que
+  // el motor baje la precisión por su cuenta y se cuente cuando el SRT ya está entregado.
+  ipcMain.handle("sincro:preflight", log.guard("preflight", (_event, precision) =>
+    bridgeRequest(`/v1/preflight?precision=${encodeURIComponent(String(precision))}`)));
   ipcMain.handle("sincro:transcribe", log.guard("transcribe", transcribe));
   ipcMain.handle("sincro:open-output", log.guard("open-output", async (_event, outputPath) => {
     shell.showItemInFolder(outputPath);

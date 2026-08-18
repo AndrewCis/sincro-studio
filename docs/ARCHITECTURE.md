@@ -513,9 +513,10 @@ GET  /v1/status                     name, version, contract y estado del motor
 POST /v1/jobs                       encola un trabajo y devuelve su id
 GET  /v1/jobs/:id                   instantánea del trabajo
 GET  /v1/jobs/:id/srt?offsetMs=     el SRT desplazado, siempre a partir del RELATIVO
+GET  /v1/preflight?precision=       qué va a pasar con la memoria ANTES de empezar
 ```
 
-**`contract` dice qué sabe hacer este puente, y el plugin lo comprueba antes de renderizar** (D-042). El plugin y la aplicación se instalan por separado y pueden desincronizarse: ya ocurrió, con una aplicación dos días más vieja que el plugin. Sin declararlo, cada campo ausente degradaba con elegancia por su cuenta y el conjunto colocaba el subtítulo tres horas más allá. Se sube `NLE_BRIDGE_CONTRACT` cada vez que el plugin pase a necesitar algo que un puente anterior no da.
+**`contract` dice qué sabe hacer este puente, y el plugin lo comprueba antes de renderizar** (D-042). El plugin y la aplicación se instalan por separado y pueden desincronizarse: ya ocurrió, con una aplicación dos días más vieja que el plugin. Sin declararlo, cada campo ausente degradaba con elegancia por su cuenta y el conjunto colocaba el subtítulo tres horas más allá. Se sube `NLE_BRIDGE_CONTRACT` cada vez que el plugin pase a necesitar algo que un puente anterior no da. El **3** añadió el preflight, que es lo que permite al panel preguntar antes de bajar la precisión en vez de contarlo cuando el SRT ya está entregado (D-047).
 
 El trabajo terminado devuelve **dos** SRT: `srtPath` con tiempos absolutos de la timeline —el que sirve fuera de Resolve— y `relativeSrtPath` con los cues desde cero, que es el que se coloca; más `firstCueMs`, sin el cual no se puede distinguir dónde cayó el bloque de dónde empieza su primer cue. `?offsetMs=` parte siempre del relativo: encadenar desplazamientos sobre un archivo ya desplazado sumaría el offset dos veces.
 

@@ -551,3 +551,31 @@ es decir, cuando no había tocado las marcas afirmaba que seguían bien **sin re
 `ClearMarkInOut` sigue sin usarse nunca —es la llamada que lanza en este equipo—, y ya no hace falta: se restaura desde una timeline sin marcas, así que basta escribir por tipo. Una prueba comprueba sobre el fuente que sólo existe **una** llamada a `SetMarkInOut` y que vive dentro de `devolverMarcas`.
 
 **Además, el botón del panel mentía.** Llevaba «Transcribir desde cabezal» escrito a mano en el HTML, siempre, hubiera marcas o no. Con un tramo marcado transcribía el tramo correctamente y el rótulo prometía otra cosa, así que era imposible distinguir una etiqueta vieja de un plugin que ignoraba las marcas. Ahora lo pone el renderer desde el contexto, y el contexto se relee al recuperar el foco: las marcas se ponen en Resolve, o sea después de salir del panel.
+
+## D-047 — Bajar la precisión se pregunta antes, no se cuenta después
+
+**Fecha:** 18 de agosto de 2026. **Estado:** aplicado.
+
+Petición del usuario, y corrige un defecto de fondo. Bajar de float16 a cuatro bits **cambia el resultado que el montajista va a entregar**, y ocurría en silencio: una casilla lo autorizaba de una vez para siempre y el panel lo mencionaba al terminar. Enterarse de que el SRT salió en nf4 cuando ya está entregado no es información, es una disculpa.
+
+Ahora se pregunta **antes de empezar**, con los números encima: cuánta memoria libre hay, cuánta falta y qué precisión sí cabe. Tres respuestas, porque dos no bastan:
+
+- **Continuar con la reducida** — se transcribe con la que cabe.
+- **Intentarlo con la pedida** — respuesta legítima: puede haberse liberado memoria entre medias, y forzarle a aceptar la bajada sería decidir por él.
+- **Cancelar** — no se toca nada. Es la que hace que preguntar sirva de algo; sin ella, «preguntar» es avisar.
+
+**Y sólo se pregunta cuando hay algo que decidir.** El puente contesta con `localEngineMemoryReport`, el mismo cálculo que usa la aplicación y no una copia —dos reglas para la misma decisión acaban discrepando, y la que discrepe en silencio sería ésta—. Su campo `offered` sólo trae una precisión más baja cuando la pedida no cabe y la otra sí; si cabe, no se molesta a nadie. Preguntar cuando no hay nada que decidir es ruido, y el ruido acaba en que nadie lee los avisos.
+
+Hace falta contrato 3 del puente (`GET /v1/preflight?precision=`). Con una aplicación anterior no se puede preguntar, y entonces vale la casilla como antes: quitarle al usuario la autorización que acababa de dar sería peor que no preguntar. Ese retorno temprano llegó a fijar `fallback: false` y se comía la casilla; lo cazó una prueba.
+
+La pregunta se dibuja **dentro del panel** y no con `confirm()`: hacen falta tres respuestas y no dos, y un diálogo nativo dentro de un plugin de Resolve se abre detrás de la ventana equivocada más veces de las que conviene.
+
+## D-048 — Un trabajo que termina tiene que decir que terminó
+
+**Fecha:** 18 de agosto de 2026. **Estado:** aplicado.
+
+El panel dejaba el resumen de la colocación y volvía a habilitar el botón con el mismo rótulo que antes de empezar. La pantalla final era indistinguible de la inicial, así que parecía que faltaba algo por hacer — que es literalmente lo que reportó el usuario.
+
+Ahora el mensaje empieza por **«Transcripción completada · N subtítulos»**, o «terminada con avisos» cuando hay algo que mirar, y el botón pasa a decir «Transcribir otra vez». Repetir es legítimo —se puede cambiar el tramo o las pistas— pero tiene que verse como una repetición y no como una tarea pendiente.
+
+El rótulo se calcula en un solo sitio (`etiquetaDelBoton`) precisamente porque antes estaba escrito a mano en el HTML y no cambiaba nunca; ver D-046.

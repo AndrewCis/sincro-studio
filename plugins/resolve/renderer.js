@@ -21,6 +21,8 @@ function bridgeMissingError() {
 
 let context = null;
 let resultPath = "";
+/** Si ya terminó una transcripción en esta sesión del panel. Cambia lo que promete el botón. */
+let yaTranscribio = false;
 const selectedTracks = new Set();
 const $ = (selector) => document.querySelector(selector);
 
@@ -59,6 +61,18 @@ function rangeLabel(context) {
   return context.rangeSource === "in-out"
     ? `Tramo marcado In→Out · ${formatDuration(context.rangeDurationMs)}`
     : `Desde el cabezal (${context.currentTimecode}) hasta el final`;
+}
+
+/**
+ * Lo que el botón promete, en un solo sitio.
+ *
+ * Después de terminar decía otra vez «Transcribir el tramo In→Out», igual que antes de empezar, y
+ * eso se lee como que quedó algo pendiente. Repetir es legítimo —el usuario puede cambiar el tramo
+ * o las pistas— pero tiene que verse como una repetición y no como una tarea sin hacer.
+ */
+function etiquetaDelBoton(context) {
+  const que = context.rangeSource === "in-out" ? "el tramo In→Out" : "desde el cabezal";
+  return yaTranscribio ? `Transcribir otra vez ${que}` : `Transcribir ${que}`;
 }
 
 function renderTracks() {
@@ -124,9 +138,7 @@ async function loadContext() {
     // un rango In/Out puesto transcribía el tramo correctamente y el botón seguía prometiendo otra
     // cosa; el usuario lo leyó como un síntoma más del desastre, y con razón: un control que miente
     // sobre lo que hace impide distinguir qué está roto de verdad.
-    $("#transcribe").textContent = context.rangeSource === "in-out"
-      ? "Transcribir el tramo In→Out"
-      : "Transcribir desde el cabezal";
+    $("#transcribe").textContent = etiquetaDelBoton(context);
     renderTracks();
     resolveOk = true;
   } catch (error) {
@@ -261,6 +273,93 @@ function updateProgress(progress) {
   $("#progress-bar").style.width = `${fraction * 100}%`;
 }
 
+/**
+ * Qué autoriza la casilla por sí sola, sin preguntar.
+ *
+ * Sólo desde float16: con «Que quepa» ya se empieza en la reducida y no hay nada que bajar. Estaba
+ * escrito en la llamada y se perdió al meter la pregunta; una prueba lo cazó. Vive aquí para que la
+ * regla sea una sola y no dos copias que se separan.
+ */
+function casillaAutorizaBajar(precision) {
+  return precision === "float16" && $("#precision-fallback").checked;
+}
+
+/**
+ * Pregunta antes de bajar la precisión, en vez de contarlo cuando el SRT ya está entregado.
+ *
+ * Bajar de float16 a cuatro bits **cambia el resultado que el montajista va a entregar**, y hasta
+ * ahora ocurría en silencio: la casilla autorizaba el cambio de una vez para siempre y el panel lo
+ * mencionaba al final, cuando ya no hay decisión que tomar. Enterarse entonces no es información.
+ *
+ * Se pregunta sólo cuando de verdad va a pasar algo: el puente responde con el mismo cálculo que usa
+ * la aplicación, y `offered` sólo trae una precisión más baja cuando la pedida no cabe y la otra sí.
+ * Si cabe, no se molesta a nadie.
+ *
+ * Devuelve la precisión con la que arrancar, o `null` si el usuario cancela.
+ */
+async function decidirPrecision(precision, provider) {
+  // Azure no usa el motor local: no hay memoria que consultar ni nada que preguntar.
+  if (provider !== "local") return { precision, fallback: false };
+  // Sin la ruta de preflight --una aplicación anterior-- no se puede preguntar, pero la casilla del
+  // usuario sigue valiendo. Aquí estuvo a punto de colarse lo contrario: el retorno temprano fijaba
+  // `fallback: false` y se comía la autorización que él acababa de dar. Lo cazó una prueba.
+  if (!window.sincroResolve?.preflight) return { precision, fallback: casillaAutorizaBajar(precision) };
+  let informe = null;
+  try {
+    informe = await window.sincroResolve.preflight(precision);
+  } catch (error) {
+    // No poder mirar la memoria no puede impedir transcribir: se sigue como antes y se dice.
+    setMessage(`No se pudo comprobar la memoria antes de empezar (${readableError(error)}). Se intenta igual.`);
+    return { precision, fallback: casillaAutorizaBajar(precision) };
+  }
+  if (!informe?.offered) return { precision, fallback: casillaAutorizaBajar(precision) };
+
+  const faltan = Number(informe.requested?.missingMiB) || 0;
+  const libres = informe.freeMiB === null ? "una cantidad que no se pudo leer" : `${informe.freeMiB} MiB`;
+  const eleccion = await preguntar(
+    `No hay memoria suficiente en ${informe.deviceName} para transcribir con ${informe.requested.precision}: `
+    + `quedan ${libres} libres y faltan unos ${faltan} MiB. Se puede continuar con ${informe.offered.precision}, `
+    + "que ocupa menos y transcribe igual de rápido o más, pero con algo menos de fidelidad. "
+    + "¿Qué prefieres?",
+    [
+      { valor: "bajar", texto: `Continuar con ${informe.offered.precision}`, principal: true },
+      { valor: "insistir", texto: `Intentarlo con ${informe.requested.precision}` },
+      { valor: "cancelar", texto: "Cancelar" }
+    ]
+  );
+  if (eleccion === "cancelar") return null;
+  if (eleccion === "insistir") return { precision, fallback: false };
+  return { precision: informe.offered.precision, fallback: true };
+}
+
+/**
+ * Una pregunta con botones dentro del propio panel.
+ *
+ * No se usa `confirm()`: sólo admite dos respuestas y aquí hacen falta tres, y además un diálogo
+ * nativo dentro de un plugin de Resolve se abre detrás de la ventana equivocada más veces de las que
+ * conviene. Esto es HTML del panel, que ya está delante del usuario.
+ */
+function preguntar(texto, opciones) {
+  return new Promise((resolver) => {
+    const caja = $("#ask");
+    $("#ask-text").textContent = texto;
+    const botones = $("#ask-buttons");
+    botones.innerHTML = "";
+    for (const opcion of opciones) {
+      const boton = document.createElement("button");
+      boton.type = "button";
+      boton.textContent = opcion.texto;
+      if (opcion.principal) boton.className = "primary";
+      boton.addEventListener("click", () => {
+        caja.hidden = true;
+        resolver(opcion.valor);
+      });
+      botones.appendChild(boton);
+    }
+    caja.hidden = false;
+  });
+}
+
 async function transcribe() {
   if (!context || selectedTracks.size === 0) {
     setMessage("Selecciona al menos una pista de voz.", "error");
@@ -271,6 +370,12 @@ async function transcribe() {
   setMessage("Resolve aislará las pistas y alineará el SRT con la posición actual del cabezal.");
   const provider = $("#provider").value;
   const precision = $("#precision").value;
+  const decidida = await decidirPrecision(precision, provider);
+  if (!decidida) {
+    setMessage("Transcripción cancelada. No se ha tocado nada del proyecto.");
+    $("#transcribe").disabled = !context;
+    return;
+  }
   try {
     if (!window.sincroResolve) throw bridgeMissingError();
     const result = await window.sincroResolve.transcribe({
@@ -284,8 +389,8 @@ async function transcribe() {
       // cambiarlo. Desde aquí no hay a quién preguntar a mitad del trabajo, y la alternativa a
       // bajar no es la calidad máxima sino que la transcripción no termine; por eso la casilla
       // viene marcada, como en la aplicación. Lo que salga se dice al terminar, en este panel.
-      precision,
-      precisionFallback: precision === "float16" && $("#precision-fallback").checked
+      precision: decidida.precision,
+      precisionFallback: decidida.fallback
     });
     resultPath = result.srtPath;
     updateProgress({ fraction: 1, detail: result.imported ? "SRT en el Media Pool" : "SRT listo" });
@@ -302,14 +407,27 @@ async function transcribe() {
     // que se pidió, leído con `GetStart()`. Un aviso de colocación se marca como aviso y no como
     // éxito: el usuario tiene que mirar la timeline antes de entregar nada.
     const problema = Boolean(result.placementIssue) || result.marksRestored === false;
-    setMessage(placementSummary(result) + aviso + precisionSalida, problema ? "error" : "success");
+    /**
+     * **Se dice que terminó.** Es la mitad que faltaba.
+     *
+     * El panel dejaba el resumen de la colocación y volvía a habilitar el botón con el mismo rótulo,
+     * así que la pantalla final era indistinguible de la inicial: parecía que faltaba algo por
+     * hacer. Un trabajo que acaba tiene que decir que acabó, aunque lo que siga sea un aviso.
+     */
+    const titular = problema
+      ? `Transcripción terminada con avisos · ${result.cueCount} subtítulos.`
+      : `Transcripción completada · ${result.cueCount} subtítulos.`;
+    setMessage(`${titular} ${placementSummary(result)}${aviso}${precisionSalida}`, problema ? "error" : "success");
     $("#open-output").hidden = false;
+    // Y el botón deja de pedir lo que ya se hizo: si se vuelve a pulsar, es una repetición.
+    yaTranscribio = true;
   } catch (error) {
     setMessage(readableError(error), "error");
   } finally {
     // Se reactiva sólo si sigue habiendo con qué: reactivarlo siempre volvía a ofrecer transcribir
     // después de un fallo que dejó el panel sin timeline.
     $("#transcribe").disabled = !context;
+    if (context) $("#transcribe").textContent = etiquetaDelBoton(context);
   }
 }
 

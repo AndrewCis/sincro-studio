@@ -1149,6 +1149,16 @@ test("desde el NLE vuelve con qué se transcribió", async () => {
   const bridge = new NleBridge({
     discoveryPath,
     status: () => ({ azureReady: false, busy: false }),
+    // Obligatorio desde el contrato 3: el panel pregunta antes de bajar la precisión. Aquí no se
+    // ejercita, así que basta con que exista y devuelva algo coherente.
+    memoryReport: async (precision) => ({
+      deviceName: "GPU de prueba",
+      freeMiB: 2_669,
+      verified: true,
+      requested: { precision, requiredMiB: 5_900, outcome: "below-evidence" as const, missingMiB: 3_231 },
+      precisions: [],
+      offered: null
+    }),
     startJob: async (bridgeRequest) => {
       received = bridgeRequest;
       return jobResult;

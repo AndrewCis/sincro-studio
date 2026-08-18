@@ -30,3 +30,15 @@ header strong,header small { display:block; } header strong { font-family:Georgi
 .primary { height:42px;border:0;border-radius:9px;color:white;background:#4d8561;font-weight:800;box-shadow:0 8px 22px rgba(40,90,59,.2)}.primary:hover{background:#58956d}.primary:disabled{opacity:.45}
 .message { min-height:28px;margin:0;color:var(--muted);font-size:8px;line-height:1.5;text-align:center}.message[data-state="error"]{color:#e1a99d}.message[data-state="success"]{color:#a9d2b6}
 .output-button { justify-self:center;padding:0;border:0;color:#9ac5a8;background:transparent;font-size:9px;font-weight:700 }
+
+/* La pregunta antes de bajar la precisión. Compacta, como todo el panel (invariante 11). */
+.ask {
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid #6b5a2a;
+  border-radius: 6px;
+  background: #2a2415;
+}
+.ask p { margin: 0 0 8px; font-size: 12px; line-height: 1.45; }
+.ask-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.ask-buttons button { flex: 1 1 auto; padding: 6px 10px; font-size: 12px; }

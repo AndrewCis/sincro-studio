@@ -5,6 +5,20 @@ import { join } from "node:path";
 import test from "node:test";
 import { firstCueStartMs, NleBridge, offsetSrtTimestamps } from "../apps/desktop/src/nle-bridge.js";
 import type { DesktopJobResult } from "../apps/desktop/src/contracts.js";
+import type { LocalEngineMemoryReport } from "../packages/providers/src/index.js";
+
+/**
+ * Un informe de memoria cualquiera para los dobles: lo que se prueba aquí es el transporte, no la
+ * aritmética. La aritmética vive en `local-provider.test.ts`, que es donde tiene que estar.
+ */
+const INFORME_DE_MEMORIA: LocalEngineMemoryReport = {
+  deviceName: "GPU de prueba",
+  freeMiB: 2_669,
+  verified: true,
+  requested: { precision: "float16", requiredMiB: 5_900, outcome: "below-evidence", missingMiB: 3_231 },
+  precisions: [],
+  offered: { precision: "nf4", requiredMiB: 2_900, outcome: "below-requirement", missingMiB: 231 }
+};
 
 interface BridgeSnapshot {
   state: string;
@@ -107,6 +121,9 @@ test("expone un puente local autenticado, alinea al cabezal y conserva el progre
   const bridge = new NleBridge({
     discoveryPath,
     status: () => ({ azureReady: false, busy: false }),
+    // El informe de memoria es obligatorio en el contrato 3: el panel del NLE pregunta antes de
+    // bajar la precisión, así que un puente sin esto no puede servir a un plugin al día.
+    memoryReport: async () => INFORME_DE_MEMORIA,
     startJob: async (_request, onProgress) => {
       onProgress({ jobId: "desktop-job", stage: "transcribing", fraction: 0.5, detail: "Prueba", elapsedMs: 10 });
       return result;
@@ -179,6 +196,9 @@ test("el puente devuelve el SRT absoluto para entregar y el relativo para coloca
   const bridge = new NleBridge({
     discoveryPath: join(directory, "nle-bridge.json"),
     status: () => ({ azureReady: false, busy: false }),
+    // El informe de memoria es obligatorio en el contrato 3: el panel del NLE pregunta antes de
+    // bajar la precisión, así que un puente sin esto no puede servir a un plugin al día.
+    memoryReport: async () => INFORME_DE_MEMORIA,
     startJob: async () => ({ ...resultadoMinimo(directory, srtPath) })
   });
   try {
@@ -246,6 +266,9 @@ test("sin desplazamiento, entregar y colocar son el mismo archivo", async () => 
   const bridge = new NleBridge({
     discoveryPath: join(directory, "nle-bridge.json"),
     status: () => ({ azureReady: false, busy: false }),
+    // El informe de memoria es obligatorio en el contrato 3: el panel del NLE pregunta antes de
+    // bajar la precisión, así que un puente sin esto no puede servir a un plugin al día.
+    memoryReport: async () => INFORME_DE_MEMORIA,
     startJob: async () => ({ ...resultadoMinimo(directory, srtPath) })
   });
   try {
@@ -286,4 +309,39 @@ test("el primer cue se lee del SRT, y un SRT sin cues no tumba nada", () => {
   // de apoyo sería absurdo cuando lo único que se pierde es precisión en la comprobación.
   assert.equal(firstCueStartMs("sin cues"), 0);
   assert.equal(firstCueStartMs(""), 0);
+});
+
+test("el preflight dice qué va a pasar con la memoria antes de empezar", async () => {
+  /**
+   * Existe para que el panel del NLE pueda **preguntar** en vez de que el motor baje la precisión por
+   * su cuenta y se cuente cuando el SRT ya está entregado. Bajar de float16 a cuatro bits cambia el
+   * resultado que el montajista va a firmar, y enterarse después no es información.
+   */
+  const directory = await mkdtemp(join(tmpdir(), "sincro-preflight-"));
+  const bridge = new NleBridge({
+    discoveryPath: join(directory, "nle-bridge.json"),
+    status: () => ({ azureReady: false, busy: false }),
+    memoryReport: async () => INFORME_DE_MEMORIA,
+    startJob: async () => { throw new Error("aquí no se transcribe"); }
+  });
+  try {
+    const discovery = await bridge.start();
+    const headers = { Authorization: `Bearer ${discovery.token}` };
+
+    const ok = await fetch(`${discovery.endpoint}/v1/preflight?precision=float16`, { headers });
+    assert.equal(ok.status, 200);
+    const informe = await ok.json() as typeof INFORME_DE_MEMORIA;
+    assert.equal(informe.requested.precision, "float16");
+    assert.equal(informe.offered?.precision, "nf4", "hay algo que ofrecer, y por eso se puede preguntar");
+
+    // Una precisión inventada no puede colarse hasta el motor.
+    const mala = await fetch(`${discovery.endpoint}/v1/preflight?precision=fp8`, { headers });
+    assert.equal(mala.status, 400);
+    // Y sin token no se contesta, como el resto del puente.
+    const sinToken = await fetch(`${discovery.endpoint}/v1/preflight?precision=float16`);
+    assert.equal(sinToken.status, 401);
+  } finally {
+    bridge.disposeSync();
+    await rm(directory, { recursive: true, force: true });
+  }
 });

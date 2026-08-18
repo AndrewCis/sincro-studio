@@ -43,7 +43,11 @@ test("Resolve plugin stays compact, dark, and restores track state", async () =>
    */
   assert.doesNotMatch(html, /Transcribir desde cabezal/iu);
   const panel = codigoSinComentarios(await source("plugins/resolve/renderer.js"));
-  assert.ok(panel.includes('$("#transcribe").textContent = context.rangeSource === "in-out"'), "el rotulo sale del contexto");
+  assert.ok(panel.includes("function etiquetaDelBoton(context)"), "el rótulo se calcula, no se escribe a mano");
+  assert.ok(panel.includes('$("#transcribe").textContent = etiquetaDelBoton(context)'), "y el botón lo usa");
+  // Y al terminar dice que terminó, en vez de dejar la misma pantalla que antes de empezar.
+  assert.ok(panel.includes("Transcripción completada"), "un trabajo que acaba tiene que decir que acabó");
+  assert.ok(panel.includes("Transcribir otra vez"), "repetir tiene que verse como repetir");
   assert.ok(panel.includes('addEventListener("focus", () => { void loadContext(); })'), "y el contexto se relee al volver al panel");
   assert.doesNotMatch(html, /transcribir (?:desde )?(?:un )?link|sin timestamps|exportar texto/iu);
   assert.match(main, /finally\s*\{/u);
@@ -298,6 +302,12 @@ interface PanelRun {
   message: string;
   state: string;
   fallbackDisabled: boolean;
+  /** El texto de la pregunta que salió antes de empezar, si salió alguna. */
+  pregunta: string;
+  /** Los botones que ofreció esa pregunta, en orden. */
+  opciones: string[];
+  /** Cuántas veces se llamó al puente. Cero significa que no se transcribió nada. */
+  transcripciones: number;
 }
 
 /**
@@ -311,11 +321,15 @@ async function runResolvePanel(options: {
   fallbackChecked?: boolean;
   provider?: string;
   result?: Record<string, unknown>;
+  /** Lo que contesta `/v1/preflight`. Ausente: la ruta no existe y no se pregunta nada. */
+  preflight?: Record<string, unknown>;
+  /** Qué botón pulsa el usuario en la pregunta, por su texto. */
+  responde?: RegExp;
 }): Promise<PanelRun> {
   const ids = [
     "message", "tracks", "timeline-name", "project-name", "engine-status", "provider", "locale",
     "precision", "precision-fallback", "transcribe", "refresh", "open-output", "progress-card",
-    "progress-detail", "progress-value", "progress-bar"
+    "progress-detail", "progress-value", "progress-bar", "ask", "ask-text", "ask-buttons"
   ];
   const elements = new Map(ids.map((id) => [id, fakeElement(id)]));
   for (const element of elements.values()) element.parentElement = fakeElement();
@@ -344,6 +358,7 @@ async function runResolvePanel(options: {
         recommendedTrackIndexes: [1]
       }),
       refreshBridge: () => Promise.resolve({ azureReady: false }),
+      ...(options.preflight ? { preflight: () => Promise.resolve(options.preflight) } : {}),
       transcribe: (request: Record<string, unknown>) => {
         sent.push(request);
         return Promise.resolve({
@@ -366,15 +381,93 @@ async function runResolvePanel(options: {
   documentListeners.get("DOMContentLoaded")!({});
   // Un turno del bucle basta: `loadContext` sólo espera dos promesas ya resueltas.
   await new Promise((done) => { setTimeout(done, 0); });
-  await Promise.all(elements.get("transcribe")!.fire("click"));
+  const enMarcha = Promise.all(elements.get("transcribe")!.fire("click"));
+  // La pregunta bloquea a `transcribe` hasta que alguien pulse: hay que dejarla salir y responder
+  // desde fuera. Esperar la promesa antes de contestar colgaría el banco para siempre.
+  await new Promise((done) => { setTimeout(done, 0); });
+  const botones = elements.get("ask-buttons")!.children as FakeElement[];
+  const pregunta = elements.get("ask-text")!.textContent;
+  const opciones = botones.map((boton) => boton.textContent);
+  if (options.responde) {
+    const elegido = botones.find((boton) => options.responde!.test(boton.textContent));
+    assert.ok(elegido, `ninguna opción coincide con ${String(options.responde)}: ${opciones.join(" | ")}`);
+    elegido.fire("click");
+  }
+  await enMarcha;
 
   return {
     sent: sent[0] ?? {},
     message: elements.get("message")!.textContent,
     state: elements.get("message")!.dataset.state ?? "",
-    fallbackDisabled: elements.get("precision-fallback")!.disabled
+    fallbackDisabled: elements.get("precision-fallback")!.disabled,
+    pregunta,
+    opciones,
+    transcripciones: sent.length
   };
 }
+
+
+/** El informe que devuelve `/v1/preflight` cuando float16 no cabe y sí cabe la reducida. */
+const NO_CABE_FLOAT16 = {
+  deviceName: "NVIDIA GeForce RTX 3070",
+  freeMiB: 2_669,
+  verified: true,
+  requested: { precision: "float16", requiredMiB: 5_900, outcome: "below-evidence", missingMiB: 3_231 },
+  precisions: [],
+  offered: { precision: "nf4", requiredMiB: 2_900, outcome: "below-requirement", missingMiB: 231 }
+};
+
+test("antes de bajar la precisión se PREGUNTA, y las tres respuestas hacen cosas distintas", async () => {
+  /**
+   * Petición del usuario, y corrige un defecto de fondo: bajar de float16 a cuatro bits **cambia el
+   * resultado que va a entregar**, y ocurría en silencio. La casilla lo autorizaba de una vez para
+   * siempre y el panel lo mencionaba al terminar, cuando ya no hay ninguna decisión que tomar.
+   * Enterarse entonces no es información.
+   */
+  const bajando = await runResolvePanel({
+    precision: "float16",
+    preflight: NO_CABE_FLOAT16,
+    responde: /Continuar con nf4/u
+  });
+  // La pregunta lleva los números con los que se decide, no un «no hay memoria» a secas.
+  assert.match(bajando.pregunta, /RTX 3070/u);
+  assert.match(bajando.pregunta, /2669 MiB/u);
+  assert.match(bajando.pregunta, /3231 MiB/u);
+  assert.deepEqual(bajando.opciones, ["Continuar con nf4", "Intentarlo con float16", "Cancelar"]);
+  assert.equal(bajando.sent.precision, "nf4", "se transcribe con la que sí cabe");
+  assert.equal(bajando.sent.precisionFallback, true);
+
+  // Insistir es una respuesta legítima: puede haberse liberado memoria entre medias.
+  const insistiendo = await runResolvePanel({
+    precision: "float16",
+    preflight: NO_CABE_FLOAT16,
+    responde: /Intentarlo con float16/u
+  });
+  assert.equal(insistiendo.sent.precision, "float16");
+  assert.equal(insistiendo.sent.precisionFallback, false, "insistir es insistir: no se baja a escondidas");
+
+  // **Cancelar no toca nada.** Es la respuesta que faltaba y la que hace que preguntar sirva.
+  const cancelando = await runResolvePanel({
+    precision: "float16",
+    preflight: NO_CABE_FLOAT16,
+    responde: /Cancelar/u
+  });
+  assert.equal(cancelando.transcripciones, 0, "cancelar no puede lanzar la transcripción igual");
+  assert.match(cancelando.message, /cancelada/iu);
+  assert.doesNotMatch(cancelando.message, /completada/iu);
+});
+
+test("si la precisión pedida cabe, no se molesta a nadie", async () => {
+  // Preguntar cuando no hay nada que decidir es ruido, y el ruido acaba en que nadie lee los avisos.
+  // `offered` en `null` es justo eso: el puente ya calculó que no hay alternativa que ofrecer.
+  const cabe = await runResolvePanel({
+    precision: "float16",
+    preflight: { ...NO_CABE_FLOAT16, offered: null }
+  });
+  assert.equal(cabe.pregunta, "", "sin nada que decidir no hay pregunta");
+  assert.equal(cabe.sent.precision, "float16");
+  assert.equal(cabe.transcripciones, 1);
+});
 
 test("elegir «Calidad máxima» en el panel de Resolve NO enciende la bajada automática", async () => {
   // El fallo era una condición invertida: la bajada se deducía del desplegable y se encendía

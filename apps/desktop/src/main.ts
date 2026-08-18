@@ -1385,7 +1385,10 @@ void app.whenReady().then(async () => {
     status: async () => ({
       azureReady: (await azureRuntime.status()).connected,
       busy: controllers.size > 0
-    })
+    }),
+    // El mismo cálculo que ve la aplicación, servido al panel del NLE para que pueda PREGUNTAR
+    // antes de bajar la precisión en vez de contarlo cuando el SRT ya está entregado.
+    memoryReport: async (precision) => localEngineMemoryReport(await detectComputeCapabilities(), precision)
   });
   await nleBridge.start().catch((error: unknown) => {
     console.error("[nle] No se pudo iniciar el puente local:", error);
