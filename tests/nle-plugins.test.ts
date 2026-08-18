@@ -32,7 +32,19 @@ test("Resolve plugin stays compact, dark, and restores track state", async () =>
   ]);
   assert.match(css, /color-scheme:\s*dark/iu);
   assert.match(html, /Pistas de voz/iu);
-  assert.match(html, /Transcribir desde cabezal/iu);
+  /**
+   * El botón NO puede llevar el texto escrito a mano.
+   *
+   * Decía «Transcribir desde cabezal» fijo en el HTML, hubiera marcas In/Out o no. Con un tramo
+   * marcado transcribía el tramo correctamente y el botón seguía prometiendo otra cosa, así que el
+   * usuario no podía distinguir un rótulo desactualizado de un plugin que ignoraba sus marcas. Lo
+   * pone el renderer a partir del contexto, y el contexto se relee al recuperar el foco porque las
+   * marcas se ponen en Resolve, no en el panel.
+   */
+  assert.doesNotMatch(html, /Transcribir desde cabezal/iu);
+  const panel = codigoSinComentarios(await source("plugins/resolve/renderer.js"));
+  assert.ok(panel.includes('$("#transcribe").textContent = context.rangeSource === "in-out"'), "el rotulo sale del contexto");
+  assert.ok(panel.includes('addEventListener("focus", () => { void loadContext(); })'), "y el contexto se relee al volver al panel");
   assert.doesNotMatch(html, /transcribir (?:desde )?(?:un )?link|sin timestamps|exportar texto/iu);
   assert.match(main, /finally\s*\{/u);
   assert.match(main, /GetCurrentTimecode\(\)/u);
@@ -478,8 +490,13 @@ test("nada de lo que el plugin coloca puede costarle al usuario lo que ya tenía
    *    —y `ClearMarkInOut` **lanza** en el equipo real, así que restaurar podía fallar—, y luego
    *    moviéndolas sólo cuando devolverlas no exigía borrarlas.
    */
-  assert.doesNotMatch(placer, /"SetMarkInOut"/u);
+  // `ClearMarkInOut` NUNCA: es la que lanza en el equipo real y la que podría dejarle unas marcas
+  // imposibles de quitar. `SetMarkInOut` sólo dentro de `devolverMarcas`, que escribe exactamente
+  // las que él tenía después de que Resolve se las llevara por delante al colocar.
   assert.doesNotMatch(placer, /"ClearMarkInOut"/u);
+  assert.equal([...placer.matchAll(/"SetMarkInOut"/gu)].length, 1, "sólo la escritura de devolverMarcas");
+  const desdeDevolver = placer.slice(placer.indexOf("async function devolverMarcas"));
+  assert.ok(desdeDevolver.includes('"SetMarkInOut"'), "la unica escritura vive dentro de devolverMarcas");
   const nucleo = codigoSinComentarios(await source("plugins/shared/nle-core.cjs"));
   assert.doesNotMatch(nucleo, /"SetMarkInOut"|"ClearMarkInOut"|markClearAttempts|planMarkRestore/u);
   // Y que siguen igual se comprueba releyendo, no afirmándolo.

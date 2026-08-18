@@ -529,3 +529,25 @@ Lo del cabezal merece quedar escrito porque fue un daño real. La pasada de las 
 Y no se reintenta: sin ninguna palanca que probar, un segundo intento sólo gasta el tiempo del usuario y coloca y retira los cues una vez más para nada.
 
 **Lo que queda vivo como idea, sin implementar:** exportar la timeline a OTIO o FCPXML con los subtítulos ya colocados e importarla como timeline nueva. `ImportTimelineFromFile` los admite, pero crea una timeline aparte en vez de tocar la del usuario, así que es otra función y no un arreglo de ésta.
+
+## D-046 — Colocar borra las marcas In/Out, y por eso hay que devolverlas
+
+**Fecha:** 18 de agosto de 2026. **Estado:** aplicado. **Corrige el diagnóstico de D-045.**
+
+**Primero, el error.** D-045 culpó a `SetCurrentTimecode` de borrar las marcas del usuario. Estaba mal, y el razonamiento era defectuoso de una forma que conviene dejar escrita: se apoyó en que la pasada de las 19:40 había terminado con `marksRestored: true`, pero **ese valor nunca se midió**. El código de entonces hacía
+
+```js
+const restauracion = marcasTocadas ? await restaurarMarcas(...) : { igual: true, marcas: marcasIniciales };
+```
+
+es decir, cuando no había tocado las marcas afirmaba que seguían bien **sin releerlas**. Un dato que se afirma sin mirar no es evidencia, y aquí se usó como pieza central de una deducción. El cabezal sí resultó inútil para mover el punto de inserción —eso sigue en pie— pero no era el culpable.
+
+**Lo que de verdad pasa:** colocar borra las marcas. El registro del 18 de agosto lo enseña sin ambigüedad: a las 04:46:23 estaban puestas (285857-287314); a las 04:46:51, en la pasada siguiente, el render salió con `SelectAllFrames: true` y sin `MarkIn`. Entre medias sólo hubo `ImportMedia` y `AppendToTimeline`.
+
+**Y encadenaba un desastre completo**, que es como lo vio el usuario. Sin marcas, la pasada siguiente renderiza la timeline entera, el panel cae a «desde el cabezal», el motor salta al cabezal dentro de ese audio y transcribe un trozo pequeño que nadie pidió, y ese trozo se coloca al final. Cuatro síntomas distintos, una sola causa.
+
+**La decisión:** el plugin sigue sin escribir marcas para colocar, pero **las devuelve** cuando Resolve se las lleva. No es lo mismo: se escribe exactamente lo que el usuario tenía, sólo cuando ya no está, y se verifica releyendo. Es la condición que él mismo puso: *«si tiene que quitar y luego los puede volver a poner, sería equivalente a no quitarlos»*.
+
+`ClearMarkInOut` sigue sin usarse nunca —es la llamada que lanza en este equipo—, y ya no hace falta: se restaura desde una timeline sin marcas, así que basta escribir por tipo. Una prueba comprueba sobre el fuente que sólo existe **una** llamada a `SetMarkInOut` y que vive dentro de `devolverMarcas`.
+
+**Además, el botón del panel mentía.** Llevaba «Transcribir desde cabezal» escrito a mano en el HTML, siempre, hubiera marcas o no. Con un tramo marcado transcribía el tramo correctamente y el rótulo prometía otra cosa, así que era imposible distinguir una etiqueta vieja de un plugin que ignoraba las marcas. Ahora lo pone el renderer desde el contexto, y el contexto se relee al recuperar el foco: las marcas se ponen en Resolve, o sea después de salir del panel.

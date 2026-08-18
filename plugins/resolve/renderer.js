@@ -118,6 +118,15 @@ async function loadContext() {
     for (const index of context.recommendedTrackIndexes) selectedTracks.add(index);
     $("#timeline-name").textContent = context.timelineName;
     $("#project-name").textContent = `${context.projectName} · ${rangeLabel(context)}`;
+    // **El botón dice lo que va a hacer, no una frase fija.**
+    //
+    // Decía «Transcribir desde cabezal» escrito a mano en el HTML, siempre, hubiera marcas o no. Con
+    // un rango In/Out puesto transcribía el tramo correctamente y el botón seguía prometiendo otra
+    // cosa; el usuario lo leyó como un síntoma más del desastre, y con razón: un control que miente
+    // sobre lo que hace impide distinguir qué está roto de verdad.
+    $("#transcribe").textContent = context.rangeSource === "in-out"
+      ? "Transcribir el tramo In→Out"
+      : "Transcribir desde el cabezal";
     renderTracks();
     resolveOk = true;
   } catch (error) {
@@ -316,6 +325,15 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#open-output").addEventListener("click", () => window.sincroResolve?.openOutput(resultPath));
   window.sincroResolve?.onProgress(updateProgress);
   void loadContext();
+  /**
+   * El contexto se vuelve a leer cada vez que el panel recupera el foco.
+   *
+   * Se leía una sola vez, al abrir. Pero las marcas In/Out se ponen **en Resolve**, o sea después de
+   * dejar este panel, así que la primera lectura envejece justo cuando el usuario hace lo que tiene
+   * que hacer. Desde su lado, un panel que dice «desde el cabezal» cuando acaba de marcar un tramo
+   * es indistinguible de un plugin que ignora sus marcas.
+   */
+  window.addEventListener("focus", () => { void loadContext(); });
 });
 
 // Cualquier fallo del panel acaba en el mensaje, en vez de en una consola que nadie mira. Sin esto,

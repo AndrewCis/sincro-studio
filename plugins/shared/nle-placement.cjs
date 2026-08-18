@@ -7,6 +7,7 @@ const {
   describeFrameGap,
   describeMarks,
   describeValue,
+  markState,
   marksEqual,
   msToFrames,
   planPlacementCorrection
@@ -118,24 +119,11 @@ async function leerMarcas(timeline) {
 }
 
 /**
- * Comprueba que las marcas In/Out siguen **exactamente** donde el usuario las dejó.
+ * Comprueba si las marcas In/Out siguen **exactamente** donde el usuario las dejó.
  *
- * No las restaura: las comprueba. Y la diferencia es la decisión de fondo de este archivo.
- *
- * **En este plugin no existe ninguna llamada a `SetMarkInOut` ni a `ClearMarkInOut`.** No es una
- * política que el código respete, es que las llamadas no están escritas en ninguna parte —hay una
- * prueba que lo comprueba sobre el fuente—, así que no hay ninguna vía por la que una marca del
- * usuario pueda moverse o perderse: ni un fallo a mitad, ni una restauración que no llegue a
- * ejecutarse, ni un `finally` que no se alcance.
- *
- * Se llegó aquí por el camino largo. Primero se escribían y se restauraban; se midió que
- * `ClearMarkInOut` **lanza** en el equipo real, así que restaurar podía fallar y dejarle unas marcas
- * que él nunca puso. Luego se afinó a moverlas sólo cuando devolverlas no exigía borrarlas. Y el
- * usuario lo zanjó, que es lo que manda: las marcas se quedan donde las dejó, en todos los casos, y
- * siguen siendo la referencia de qué tramo se transcribe.
- *
- * Que sigan igual se comprueba igualmente, porque afirmarlo sin mirar sería exactamente el tipo de
- * cosa que este archivo lleva tres vueltas aprendiendo a no hacer.
+ * El plugin no las escribe para colocar —eso se decidió y se mantiene—, pero **Resolve sí se las
+ * lleva por delante al colocar**, así que comprobar no basta: hay que mirar y, si faltan,
+ * devolverlas. Ver `devolverMarcas`.
  */
 async function comprobarMarcasIntactas(timeline, previo) {
   const final = await leerMarcas(timeline);
@@ -143,10 +131,61 @@ async function comprobarMarcasIntactas(timeline, previo) {
   log.info("marcas In/Out al terminar", {
     antes: describeMarks(previo),
     ahora: final.ok ? describeMarks(final.marcas) : `no se pudo leer (${errorText(final.error)})`,
-    igual,
-    nota: "el plugin no tiene ninguna llamada que las escriba"
+    igual
   });
   return { igual, marcas: final.marcas };
+}
+
+/**
+ * Devuelve las marcas del usuario después de que **Resolve** se las lleve por delante.
+ *
+ * Colocar borra las marcas In/Out. Está medido, y el diagnóstico anterior era mío y estaba mal: se
+ * culpó a `SetCurrentTimecode` porque la pasada de las 19:40 había terminado con
+ * `marksRestored: true`, pero ese valor **nunca se midió** — el código de entonces devolvía
+ * `{ igual: true }` sin releer cuando no había tocado las marcas. Un dato que se afirma sin mirar
+ * no es evidencia, y aquí costó una vuelta y las marcas del usuario.
+ *
+ * Lo que sí muestra el registro del 18 de agosto: a las 04:46:23 las marcas estaban puestas; a las
+ * 04:46:51, en la pasada siguiente, el render salió con `SelectAllFrames: true` y sin `MarkIn`. Entre
+ * medias sólo hubo `ImportMedia` y `AppendToTimeline`. Y eso encadenaba el desastre entero: sin
+ * marcas, la pasada siguiente renderiza la timeline completa, el panel cae a «desde el cabezal» y el
+ * motor transcribe un trozo que nadie pidió.
+ *
+ * **Y restaurarlas ahora sí se puede, sin `ClearMarkInOut`.** Esa llamada hacía falta cuando el
+ * plugin AÑADÍA marcas y tenía que quitarlas; aquí se parte de una timeline sin ninguna, así que
+ * basta escribir las que había, por tipo. El usuario lo autorizó con esa condición exacta: «si tiene
+ * que quitar y luego los puede volver a poner, sería equivalente a no quitarlos».
+ */
+async function devolverMarcas(timeline, previo, ahora) {
+  const queHabia = markState(previo);
+  if (queHabia.vacio) return { igual: true, pasos: [] };
+  const pasos = [];
+  const mismoRango = queHabia.video && queHabia.audio && marksEqual(
+    { video: queHabia.video, audio: queHabia.audio },
+    { video: queHabia.video, audio: queHabia.video }
+  );
+  const escrituras = mismoRango
+    ? [{ tipo: "all", rango: queHabia.video }]
+    : [
+      queHabia.video ? { tipo: "video", rango: queHabia.video } : null,
+      queHabia.audio ? { tipo: "audio", rango: queHabia.audio } : null
+    ].filter(Boolean);
+  for (const escritura of escrituras) {
+    const puesta = await llamarResolve(timeline, "SetMarkInOut", escritura.rango.in, escritura.rango.out, escritura.tipo);
+    pasos.push(`set ${escritura.tipo} ${escritura.rango.in}-${escritura.rango.out} → `
+      + `${puesta.ok ? describeValue(puesta.valor) : `lanzó (${errorText(puesta.error)})`}`);
+  }
+  // La prueba es releer, nunca el valor de retorno: ya se midió que miente en esta misma API.
+  const final = await leerMarcas(timeline);
+  const igual = final.ok && marksEqual(final.marcas, previo);
+  log.info("las marcas del usuario se devuelven a su sitio", {
+    lasBorro: describeMarks(ahora),
+    seRestauran: describeMarks(previo),
+    quedaron: final.ok ? describeMarks(final.marcas) : `no se pudo leer (${errorText(final.error)})`,
+    igual,
+    pasos
+  });
+  return { igual, pasos };
 }
 
 /** Dónde empieza cada elemento colocado, con tope de llamadas. */
@@ -525,6 +564,10 @@ async function colocarSrt(contexto, peticion) {
       const finDeLaPista = ultimoDeLaPista ? (await llamarResolve(ultimoDeLaPista, "GetEnd")).valor : null;
 
       const item = await importarAlMediaPool(mediaPool, rutaActual);
+      // Sonda barata para saber CUÁL de las dos llamadas borra las marcas. Se sabe que se pierden
+      // colocando; falta si es al importar al Media Pool o al pegar en la timeline, y sin eso el
+      // arreglo es a ciegas. Son dos lecturas por intento.
+      log.info("marcas tras importar al Media Pool", { marcas: describeMarks((await leerMarcas(timeline)).marcas) });
       resultado.imported = resultado.imported || Boolean(item);
       if (!item) {
         resultado.placementIssue = "Resolve no pudo importar el SRT al Media Pool.";
@@ -535,6 +578,7 @@ async function colocarSrt(contexto, peticion) {
       const colocacion = await anadirALaTimeline({
         timeline, mediaPool, item, indicePista, recordFrame: objetivo, formas
       });
+      log.info("marcas tras AppendToTimeline", { marcas: describeMarks((await leerMarcas(timeline)).marcas) });
       if (colocacion.fuera.length > 0) {
         resultado.placementIssue = `Resolve colocó los subtítulos en la pista ${colocacion.fuera[0].index} en vez `
           + `de la ${indicePista}. No se retira nada porque ahí puede haber trabajo tuyo: míralo antes de repetir.`;
@@ -701,22 +745,29 @@ async function colocarSrt(contexto, peticion) {
       }
     }
   } finally {
-    // Pase lo que pase, se COMPRUEBA que las marcas del usuario siguen intactas. Comprobar y no
-    // restaurar, porque no hay nada que restaurar: el plugin no tiene ninguna llamada capaz de
-    // moverlas —ni de mover el cabezal, que es lo que las borró cuando sí la tenía—.
+    /**
+     * Pase lo que pase, las marcas del usuario acaban donde estaban.
+     *
+     * El plugin no las escribe para colocar. Pero colocar las borra —lo hace Resolve, no nosotros— y
+     * eso encadenaba un desastre completo en la pasada siguiente: sin marcas, el render sale con
+     * `SelectAllFrames: true`, el panel cae a «desde el cabezal» y el motor transcribe un trozo que
+     * nadie pidió. El usuario lo vio entero y lo describió tal cual.
+     *
+     * Así que se comprueba, y si faltan se devuelven. No es lo mismo que escribirlas para colocar:
+     * aquí se escribe **exactamente lo que él tenía**, sólo cuando ya no está, y se verifica
+     * releyendo. Es la condición que él mismo puso.
+     */
     const comprobacion = await comprobarMarcasIntactas(timeline, marcasIniciales);
-    resultado.marksRestored = comprobacion.igual;
+    let marcasBien = comprobacion.igual;
     if (!comprobacion.igual) {
-      /**
-       * No debería ocurrir nunca, y por eso se dice sin adornos.
-       *
-       * El plugin no escribe marcas. Si aquí salen distintas, o las movió el usuario mientras esto
-       * corría, o Resolve las tocó por su cuenta. En ninguno de los dos casos hay que «arreglarlo»
-       * escribiendo encima: se le dice lo que había y decide él.
-       */
-      resultado.marksNote = `Las marcas In/Out ya no están donde estaban al empezar `
-        + `(${describeMarks(marcasIniciales)}). El plugin no las escribe en ningún caso, así que las movió `
-        + "algo más: míralo antes de seguir.";
+      const devolucion = await devolverMarcas(timeline, marcasIniciales, comprobacion.marcas);
+      marcasBien = devolucion.igual;
+    }
+    resultado.marksRestored = marcasBien;
+    if (!marcasBien) {
+      resultado.marksNote = `Colocar el subtítulo borró tus marcas In/Out y no se pudieron devolver a `
+        + `${describeMarks(marcasIniciales)}. Vuelve a marcarlas antes de la siguiente pasada: sin ellas se `
+        + "transcribe desde el cabezal hasta el final, que no es lo que quieres.";
     }
   }
 

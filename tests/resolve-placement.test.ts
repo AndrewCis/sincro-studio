@@ -202,6 +202,11 @@ function crearResolveFalso(opciones: Opciones) {
       const tiempos = cuesDelSrt.get(item.ruta);
       if (!tiempos) throw new Error(`el doble no conoce el SRT ${item.ruta}`);
       const punto = puntoDeInsercion(trackIndex);
+      // **Colocar borra las marcas In/Out.** Medido el 18 de agosto: a las 04:46:23 estaban puestas y
+      // en la pasada siguiente el render salió con `SelectAllFrames: true` y sin `MarkIn`. Entre
+      // medias sólo hubo `ImportMedia` y `AppendToTimeline`. Sin esto en el doble, las pruebas
+      // afirmaban que las marcas sobrevivían a una operación que en el equipo real se las lleva.
+      marcas = {};
       const nuevos = tiempos.map((ms) => {
         const inicio = punto + Math.round(ms * (24_000 / 1_001) / 1_000);
         return crearItem(inicio, inicio + 40, "cue nuevo");
@@ -290,8 +295,9 @@ test("H1 · si Resolve inserta en el punto In, el SRT relativo cae exacto a la p
   // Sin cues previos, la pista queda con lo colocado y nada mas.
   assert.equal(resultado.trackIndex, 1);
   assert.equal(resultado.trackCreated, false, "la pista 1 ya estaba y vacia");
-  // Y las marcas ni se escriben ni se borran: la mejor forma de no perderlas.
-  assert.deepEqual(llamadas.filter((linea) => /MarkInOut/u.test(linea)), []);
+  // Colocar le borra las marcas al usuario --lo hace Resolve-- y el plugin se las devuelve. Lo
+  // unico que se escribe es EXACTAMENTE lo que el tenia, y nunca se llama a la que lanza.
+  assert.deepEqual(llamadas.filter((linea) => /MarkInOut/u.test(linea)), [`SetMarkInOut(${MARCA_IN},${MARCA_OUT},all)`]);
   assert.equal(resultado.marksRestored, true);
 });
 
@@ -320,8 +326,8 @@ test("H2 · si inserta en el punto Out, ya no hay nada que hacer, y se dice sin 
   assert.deepEqual(marcasActuales(), { video: { in: MARCA_IN, out: MARCA_OUT }, audio: { in: MARCA_IN, out: MARCA_OUT } });
   assert.equal(resultado.marksRestored, true);
   assert.ok(
-    !llamadas.some((linea) => linea.startsWith("SetMarkInOut") || linea.startsWith("ClearMarkInOut")),
-    `ninguna marca puede tocarse: ${llamadas.join(" | ")}`
+    !llamadas.some((linea) => linea.startsWith("ClearMarkInOut")),
+    `la llamada que lanza no se usa nunca: ${llamadas.join(" | ")}`
   );
 });
 
@@ -367,9 +373,11 @@ test("H5 · el caso medido: cae al final de la timeline, y ahí se QUEDA con las
   assert.equal(resultado.marksRestored, true);
   assert.equal(cabezalActual(), "03:19:50:00", "el cabezal borraba las marcas: ya no se escribe");
   assert.ok(
-    !llamadas.some((linea) => /^(SetMarkInOut|ClearMarkInOut|SetCurrentTimecode)/u.test(linea)),
-    `nada de la timeline del usuario puede escribirse: ${llamadas.join(" | ")}`
+    !llamadas.some((linea) => /^(ClearMarkInOut|SetCurrentTimecode)/u.test(linea)),
+    `ni el cabezal ni la llamada que lanza: ${llamadas.join(" | ")}`
   );
+  // Lo unico que se escribe son las marcas que el tenia, tal cual.
+  assert.deepEqual(llamadas.filter((l) => l.startsWith("SetMarkInOut")), [`SetMarkInOut(${MARCA_IN},${MARCA_OUT},all)`]);
 });
 
 test("H3 · si «append» significa el final de la pista, el corregido es el propio SRT", async () => {
@@ -414,7 +422,7 @@ test("H4 · con un punto de inserción por delante del sitio pedido, se quedan d
   assert.match(resultado.placementIssue, /fotograma 573179/u);
   assert.match(resultado.placementIssue, /Ctrl\+X/u);
   assert.equal(resultado.marksRestored, true);
-  assert.deepEqual(llamadas.filter((linea) => /Mark/u.test(linea)), [], "ninguna marca puede tocarse");
+  assert.deepEqual(llamadas.filter((linea) => /Mark/u.test(linea)), [`SetMarkInOut(${MARCA_IN},${MARCA_OUT},all)`], "solo se devuelven las suyas");
 });
 
 test("H4 · con el punto fijo por DETRÁS, el desplazamiento del SRT lo arregla igual", async () => {

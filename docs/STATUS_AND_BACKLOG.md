@@ -676,3 +676,13 @@ Una tarea no se considera terminada hasta que:
 Tiene además un efecto colateral que conviene entender: como la salida propia sí lleva espacios, la comprobación de caracteres por línea sí se aplicaba a lo que compone Sincro. El punto ciego de D-036 mordía sólo en **SRT importados y cues editados a mano** —justo el caso que sirve P1-14, abrir la entrega de otro para medirla—, que es la razón de que llevara tanto tiempo sin verse.
 
 **Aceptación:** un cue compuesto en chino o japonés no contiene espacios entre caracteres; el corte de línea se decide por ancho y no por espacios; una mezcla de latino y CJK en el mismo cue conserva los espacios del tramo latino; y el SRT que se entregaba antes de este cambio se puede seguir reproduciendo para no romper entregas anteriores, con el mismo criterio que `--gap 1` en P1-18.
+
+### Anotado el 18 de agosto de 2026, a petición del usuario
+
+Lista corta de lo que quedó pendiente mientras se arreglaba el plugin de Resolve, por orden de lo que más desbloquea. No está empezado ninguno.
+
+1. **P0-08 · Licencia comercial de los modelos.** Es leer y decidir, cuesta poco y bloquea el precio: sin saber bajo qué licencia se puede vender lo que producen Cohere y Qwen no hay tarifa ni beta. Es el único de la lista que bloquea decisiones de negocio.
+2. **Instalador autónomo.** `Sincro Studio.exe` depende de `dist`, `node_modules`, Electron y el Python del repositorio. Mientras siga así no se le puede dar a nadie, ni a un tester. Es la distancia real entre «funciona en el equipo de desarrollo» y «producto».
+3. **Matriz de duraciones real (2/10/60/90 min, OOM, recuperación).** Es la puerta de la fase 0 y sigue abierta: hay 10 min reales y un MP4 sintético de 61, pero no una hora real de punta a punta.
+4. **P1-20 · El compositor separa los caracteres CJK con espacios** (`字 字 字`). Tipografía incorrecta en chino, japonés y coreano.
+5. **Riesgo de retención de artefactos.** El SRT que entrega el plugin vive en `artifacts\<uuid>\`, una carpeta con política de caducidad. Está apagada de fábrica, pero encenderla rompería el clip que quedó en la timeline.
