@@ -30,13 +30,13 @@ interface MarkRange { in: number; out: number }
 interface PlacementPlan {
   estado: "colocado" | "reintentar" | "rendirse";
   /**
-   * Sólo queda una vía, y es desplazar el propio SRT.
-   *
-   * Hubo `marcas` y hubo `cabezal`. Las marcas son trabajo del usuario y no se escriben en ningún
-   * caso (D-044); el cabezal no mueve el punto de inserción y encima las borraba (D-045).
+   * Dos vías: desplazar el propio SRT (hacia delante) o llevar el cabezal al sitio (hacia atrás,
+   * sólo en la página Edit — el experimento de D-049). Las marcas In/Out no son vía en ningún caso:
+   * son trabajo del usuario (D-044).
    */
-  via?: "srt";
+  via?: "srt" | "cabezal";
   delta: number | null;
+  cabezal?: string;
   offsetMs?: number;
   motivo?: string;
 }
@@ -679,13 +679,28 @@ test("la corrección de la colocación se decide con lo medido, no con la hipót
   // Fuera del margen y por DELANTE: no hay nada que probar, y decirlo es toda la respuesta.
   assert.equal(planPlacementCorrection({ ...base, aterrizaje: 285_860, puntoInsercion: 285_860 }).estado, "rendirse");
 
-  // Cae más tarde de lo pedido: **ahí se acaba**, y decirlo es toda la respuesta. Empujar el SRT lo
-  // alejaría más y no hay tiempos negativos; las otras cuatro palancas se descartaron MIDIENDO
-  // (recordFrame, trackIndex, las marcas y el cabezal). Ver D-045.
+  // Cae más tarde de lo pedido y NO estamos en Edit (sin palanca): ahí se acaba, y decirlo es toda
+  // la respuesta. Empujar el SRT lo alejaría más y no hay tiempos negativos. Ver D-045.
   const tarde = planPlacementCorrection({ ...base, aterrizaje: 287_314, puntoInsercion: 287_314 });
   assert.equal(tarde.estado, "rendirse");
-  assert.equal(tarde.via, undefined, "no queda ninguna vía que proponer");
+  assert.equal(tarde.via, undefined, "sin palanca no se propone nada");
   assert.match(String(tarde.motivo), /final de la timeline/u);
+
+  // Con la palanca de D-049 —página Edit y timecode calculado— se prueba el cabezal UNA vez.
+  const conPalanca = planPlacementCorrection({
+    ...base, aterrizaje: 287_314, puntoInsercion: 287_314,
+    puedeMoverCabezal: true, cabezalObjetivo: "03:18:30:17"
+  });
+  assert.equal(conPalanca.estado, "reintentar");
+  assert.equal(conPalanca.via, "cabezal");
+  assert.equal(conPalanca.cabezal, "03:18:30:17");
+  // Y el candado del experimento: si tras mover el cabezal la inserción sale idéntica, se concluye.
+  const identico = planPlacementCorrection({
+    ...base, intento: 2, aterrizaje: 287_314, puntoInsercion: 287_314, puntoInsercionPrevio: 287_314,
+    puedeMoverCabezal: true, cabezalObjetivo: "03:18:30:17"
+  });
+  assert.equal(identico.estado, "rendirse");
+  assert.match(String(identico.motivo), /no se mueve con nada/u);
 
   // Hipótesis «se añade al final del contenido de la pista»: en una pista vacía cae al principio, y
   // entonces lo que hay que empujar es el propio SRT. Funciona valga lo que valga el punto de

@@ -61,6 +61,12 @@ test("Resolve plugin stays compact, dark, and restores track state", async () =>
   assert.match(main, /OpenPage\(previousPage\)/u);
   assert.match(main, /SetCurrentRenderFormatAndCodec\(formatId,\s*codecId\)/u);
   assert.match(main, /SetTrackEnable\("audio", index, previousTrackStates\[index - 1\]\)/u);
+  // El experimento de D-049 se enciende colocando desde Edit, y las muestras de la Ruta B salen en
+  // la misma pasada para no gastarle otra sesión al usuario.
+  assert.match(main, /OpenPage\("edit"\)/u);
+  assert.match(main, /exportarMuestrasDeTimeline/u);
+  assert.match(main, /EXPORT_DRT/u);
+  assert.match(main, /EXPORT_FCPXML_1_10/u);
 });
 
 test("la salida de audio se configura con una escalera que deja constancia de cada intento", async () => {
@@ -596,17 +602,20 @@ test("nada de lo que el plugin coloca puede costarle al usuario lo que ya tenía
   assert.match(placer, /\} finally \{[\s\S]{0,600}comprobarMarcasIntactas\(timeline, marcasIniciales\)/u);
   assert.match(placer, /marksEqual\(final\.marcas, previo\)/u);
   /**
-   * 5. **Y tampoco el cabezal.** Duró una vuelta y le costó las marcas al usuario.
+   * 5. **El cabezal se mueve sólo como experimento de D-049, y con las salvaguardas completas.**
    *
-   *    Se metió como última palanca para traer el punto de inserción hacia atrás. El registro del
-   *    17 de agosto a las 21:54 lo liquidó por los dos lados: con el cabezal verificado en el sitio
-   *    —releído, `coincide: true`— el punto de inserción salió idéntico, así que `AppendToTimeline`
-   *    no lo mira; y las marcas acabaron borradas. La pasada de las 19:40 tenía las mismas marcas y
-   *    los mismos appends y deletes y terminó con `marksRestored: true`: la única llamada nueva era
-   *    `SetCurrentTimecode`. El plugin trabaja desde la página Deliver, donde el rango In/Out **es**
-   *    el rango de render.
+   *    Se enterró en D-045 —desde Deliver no mueve la inserción— y D-046 corrigió el diagnóstico
+   *    que lo culpaba de borrar las marcas: era la colocación, y las marcas ya se devuelven. Lo que
+   *    lo desentierra es que las 14 mediciones fueron todas desde Deliver: en Edit la semántica de
+   *    inserción es otra y nadie la ha medido. El objetivo del usuario —misma timeline, nada suyo
+   *    se mueve, sólo aparecen los subtítulos— sólo puede cumplirse entero por esta vía.
+   *
+   *    Lo que se exige del fuente: exactamente dos escrituras (mover y devolver), la puerta de
+   *    página escrita en la condición, y la devolución en el finally.
    */
-  assert.doesNotMatch(placer, /"SetCurrentTimecode"/u);
+  assert.equal([...placer.matchAll(/"SetCurrentTimecode"/gu)].length, 2, "mover y devolver, nada más");
+  assert.match(placer, /pagina === "edit"/u);
+  assert.match(placer, /\} finally \{[\s\S]{0,700}"SetCurrentTimecode", cabezalInicial/u);
 
   const panel = codigoSinComentarios(await source("plugins/resolve/renderer.js"));
   assert.match(panel, /result\.placed[\s\S]{0,160}colocados[\s\S]{0,80}fotograma \$\{result\.targetFrame\}/u);

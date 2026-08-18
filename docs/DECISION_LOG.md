@@ -579,3 +579,22 @@ El panel dejaba el resumen de la colocación y volvía a habilitar el botón con
 Ahora el mensaje empieza por **«Transcripción completada · N subtítulos»**, o «terminada con avisos» cuando hay algo que mirar, y el botón pasa a decir «Transcribir otra vez». Repetir es legítimo —se puede cambiar el tramo o las pistas— pero tiene que verse como una repetición y no como una tarea pendiente.
 
 El rótulo se calcula en un solo sitio (`etiquetaDelBoton`) precisamente porque antes estaba escrito a mano en el HTML y no cambiaba nunca; ver D-046.
+
+## D-049 — El experimento de la página Edit, y por qué se desentierra la palanca del cabezal
+
+**Fecha:** 18 de agosto de 2026. **Estado:** aplicado. **Matiza D-045; el objetivo lo fijó el usuario.**
+
+El objetivo quedó dicho con sus palabras: *«que se monte en la misma línea de tiempo los subtítulos y para la percepción del usuario no se mueva nada de lo que hizo, solo se aumenten los subtítulos»*. Eso descarta la vía de la timeline nueva como solución principal —crea otra timeline— y deja una sola candidata que lo cumple entero.
+
+**El agujero de D-045:** las 14 mediciones que concluyeron «el punto de inserción es el final de la timeline y no se puede mover» se hicieron **todas con la página Deliver abierta**, porque el render la deja puesta y el plugin colocaba sin salir. En Resolve la semántica de inserción depende de la página en la interfaz —en Edit los edits van al cabezal; «Append at End» es una acción aparte— y nadie ha medido `AppendToTimeline` con un subtítulo desde Edit. Probabilidad honesta: **baja** («append» sugiere final incondicional). Coste: una pasada. Premio: el objetivo entero.
+
+**Lo que se montó, autodecisorio en una pasada:**
+
+1. `importSrt` abre la página **Edit** antes de colocar y devuelve la que estuviera al terminar.
+2. Si el bloque cae después de lo pedido, el motor lleva el cabezal al fotograma objetivo —sólo si `pagina === "edit"`, verificando el movimiento por relectura— y coloca otra vez. Si la inserción lo siguió, aterriza exacto: objetivo cumplido. Si sale idéntica, se concluye con medición y los cues quedan al final con las instrucciones de siempre.
+3. El cabezal se devuelve en el `finally`, verificado releyendo; las marcas que la colocación borra ya se devuelven desde D-046.
+4. **En la misma pasada** se exporta la timeline a DRT y FCPXML 1.10 (`artifacts/timeline-muestras/`, un archivo por trabajo — invariante 7). Son las muestras que deciden la Ruta B de P1-21 sin gastar otra sesión: si el DRT es editable y lleva subtítulos, existe la vía sin pérdidas para el plan de respaldo.
+
+**Por qué esto no repite el accidente de las marcas:** D-046 demostró que las borraba la colocación, no `SetCurrentTimecode`, y la devolución de marcas ya existe y se verifica. Aun así la palanca queda detrás de tres candados: página Edit, movimiento verificado por relectura, y devolución en el `finally`. Una prueba sobre el fuente exige exactamente dos escrituras (mover y devolver) y la puerta de página escrita en la condición.
+
+**El plan de respaldo si el experimento pierde** (Ruta B de P1-21, reformulado al objetivo): clonar la timeline por archivo con los cues ya colocados y conservar la original renombrada como copia de seguridad. Perceptualmente es «la misma timeline con subtítulos», pero sólo si el viaje DRT es sin pérdidas — lo dirán las muestras. Hasta entonces, no es solución principal sino respaldo.

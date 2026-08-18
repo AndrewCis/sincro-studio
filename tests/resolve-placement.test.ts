@@ -22,14 +22,16 @@ const require = createRequire(import.meta.url);
  *   H4 · un fotograma fijo que no depende de nada (el final del contenido de una pista de vídeo,
  *        que es lo que reporta el foro de Blackmagic). Aquí el algoritmo no siempre puede ganar, y
  *        lo que se exige es que no deje basura y que lo diga.
- *   H5 · el final de la TIMELINE, que es lo medido el 17 de agosto y resultó ser el de verdad: la
- *        timeline acaba en 287315 y el bloque cayó en 287316. Aquí no se puede ganar —se probaron
- *        las cuatro palancas y ninguna mueve ese punto—, y lo que se exige es que los cues se
- *        queden donde no estorban con las instrucciones para moverlos en cuatro teclas.
+ *   H5 · el final de la TIMELINE, que es lo medido el 17 de agosto: la timeline acaba en 287315 y
+ *        el bloque cayó en 287316. Si tampoco el cabezal en Edit lo mueve, no se puede ganar, y lo
+ *        que se exige es que los cues queden donde no estorban con las instrucciones de cuatro teclas.
+ *   H6 · la inserción sigue al CABEZAL. Es el experimento de D-049: las 14 mediciones que enterraron
+ *        esta palanca fueron todas desde la página Deliver, y en Edit nadie la ha medido. El motor la
+ *        prueba una vez, sólo en Edit, y la restaura.
  *
- * En todas ellas se comprueba, además, que **no se escribe nada de la timeline del usuario**: ni
- * `SetMarkInOut`, ni `ClearMarkInOut`, ni `SetCurrentTimecode`. El doble los ofrece precisamente
- * para poder exigir que no se llamen; el cabezal llegó a moverse una vuelta y le borró las marcas.
+ * En todas ellas se comprueba, además, que `ClearMarkInOut` no se llama nunca —es la que lanza en el
+ * equipo real—, que las marcas que la colocación borra se devuelven exactas, y que el cabezal, si se
+ * movió, vuelve a su sitio.
  */
 const { createSubtitlePlacer } = require("../plugins/shared/nle-placement.cjs") as {
   createSubtitlePlacer(log: FakeLog): { colocarSrt(contexto: unknown, peticion: unknown): Promise<PlacementResult> };
@@ -86,6 +88,10 @@ interface Opciones {
   cabezalInicial?: string;
   /** Último fotograma de la timeline. El del usuario acababa en 287315. */
   finDeTimeline?: number;
+  /** Página abierta durante la colocación. El experimento del cabezal sólo corre en "edit". */
+  pagina?: string;
+  /** Resolve no deja mover el cabezal: se detecta releyendo, no por el valor de retorno. */
+  cabezalNoSeDeja?: boolean;
 }
 
 interface FakeItem {
@@ -115,6 +121,7 @@ function crearResolveFalso(opciones: Opciones) {
   }
   let marcas: Record<string, { in: number; out: number }> = {};
   if (opciones.marcasIniciales) marcas = JSON.parse(JSON.stringify(opciones.marcasIniciales));
+  const referenciaDeMarcas: Record<string, { in: number; out: number }> = JSON.parse(JSON.stringify(marcas));
   const llamadas: string[] = [];
 
   function crearItem(start: number, end: number, nombre: string): FakeItem {
@@ -135,7 +142,10 @@ function crearResolveFalso(opciones: Opciones) {
       const items = pistas[trackIndex - 1] ?? [];
       return items.reduce((maximo, item) => Math.max(maximo, item.end), 0);
     }
-    const rango = marcas.audio ?? marcas.video;
+    // La referencia es el punto ORIGINAL, no la marca viva: la colocación borra las marcas
+    // —medido, D-046— y una hipótesis que se quedara sin referencia al primer intento degeneraría
+    // en «al principio de la timeline», que es otra hipótesis distinta.
+    const rango = referenciaDeMarcas.audio ?? referenciaDeMarcas.video;
     if (!rango) return 0;
     return opciones.hipotesis === "punto-in" ? rango.in : rango.out;
   }
@@ -144,14 +154,14 @@ function crearResolveFalso(opciones: Opciones) {
   // justo el sitio donde Resolve pega el bloque, y por eso las dos hipótesis se confundían.
   let cabezal = opciones.cabezalInicial ?? "03:19:50:00";
   const timeline = {
-    GetCurrentPage: async () => "edit",
+    GetCurrentPage: async () => opciones.pagina ?? "edit",
     GetCurrentTimecode: async () => cabezal,
     // Existe para poder exigir que NO se llame: mover el cabezal desde la página Deliver le borró
     // las marcas In/Out al usuario, y encima no movía el punto de inserción.
     SetCurrentTimecode: async (valor: string) => {
       llamadas.push(`SetCurrentTimecode(${valor})`);
-      cabezal = valor;
-      return true;
+      if (!opciones.cabezalNoSeDeja) cabezal = valor;
+      return true; // Como la API real: el booleano no es prueba de nada; la prueba es releer.
     },
     GetTrackCount: async (tipo: string) => (tipo === "subtitle" ? pistas.length : 0),
     AddTrack: async (tipo: string) => {
@@ -331,19 +341,15 @@ test("H2 · si inserta en el punto Out, ya no hay nada que hacer, y se dice sin 
   );
 });
 
-test("H5 · el caso medido: cae al final de la timeline, y ahí se QUEDA con las instrucciones", async () => {
+test("H5 · el caso medido: ni el cabezal en Edit lo mueve, y los cues QUEDAN al final con instrucciones", async () => {
   /**
-   * Los números exactos del 17 de agosto de 2026, y el desenlace al que llevaron.
+   * Los números exactos del 17 de agosto, más el experimento de D-049 encima.
    *
-   * La timeline acaba en el fotograma 287315 y el bloque cayó en el **287316**: uno más.
-   * `AppendToTimeline` pega al final y no hay forma de moverlo — se descartaron las cuatro
-   * palancas midiendo, no razonando (ver D-045). El registro además separó las dos hipótesis que
-   * hasta entonces se confundían: `finDeLaPista: 273714` frente a `finDeLaTimeline: 287315`, y el
-   * punto de inserción fue el segundo. Una pista vacía tampoco habría servido.
-   *
-   * Retirarlos deja al usuario sin nada después de esperar la transcripción entera. Y no hace falta:
-   * detrás de todo no se superponen a nada, y moverlos son cuatro teclas con precisión de fotograma.
-   * Así que se quedan y el panel dice dónde están y qué hacer.
+   * La timeline acaba en 287315 y el bloque cae en 287316. Ahora, antes de rendirse, el motor lleva
+   * el cabezal al sitio pedido —está en Edit— y vuelve a colocar. Aquí se simula que tampoco eso
+   * mueve la inserción: lo que se exige es que el experimento se haga de verdad, que la conclusión
+   * salga de él, que los cues del intento final se QUEDEN detrás de todo con las instrucciones, que
+   * el cabezal vuelva a su sitio y que las marcas que la colocación borró se devuelvan.
    */
   const FIN_DE_TIMELINE = 287_316;
   const { resultado, pistas, llamadas, marcasActuales, cabezalActual } = await colocar({
@@ -358,26 +364,79 @@ test("H5 · el caso medido: cae al final de la timeline, y ahí se QUEDA con las
   assert.equal(resultado.placed, false, "no está donde se pidió, y eso no se puede decir de otra manera");
   assert.equal(resultado.landedAtEnd, true);
   assert.equal(resultado.landedFrame, FIN_DE_TIMELINE);
-  assert.equal(resultado.deltaFrames, FIN_DE_TIMELINE - MARCA_IN, "1459 fotogramas por delante");
-  // **Se quedan puestos**, que es lo que convierte el fallo en algo aprovechable.
-  assert.equal(pistas[0]!.length, 481 + 4, "sus 481 más los nuestros, que NO se retiran");
-  assert.equal(resultado.removedMisplaced, 0);
-  // Y el panel dice dónde están y cómo moverlos.
+  // El experimento se hizo: cabezal al sitio, segundo intento, y conclusión medida.
+  assert.deepEqual(
+    llamadas.filter((linea) => linea.startsWith("SetCurrentTimecode")),
+    ["SetCurrentTimecode(03:18:30:17)", "SetCurrentTimecode(03:19:50:00)"],
+    "se lleva al objetivo y se devuelve al sitio del usuario"
+  );
+  assert.equal(llamadas.filter((linea) => linea.startsWith("AppendToTimeline")).length, 2, "dos intentos, no más");
+  assert.equal(cabezalActual(), "03:19:50:00", "el cabezal del usuario, donde estaba");
+  // El intento fallido se retiró; el final se queda detrás de todo, que es donde no estorba.
+  assert.equal(resultado.removedMisplaced, 4, "lo del primer intento no puede quedarse duplicado");
+  assert.equal(pistas[0]!.length, 481 + 4, "sus 481 más los 4 del intento que se queda");
   assert.match(resultado.placementIssue, /final de la timeline/u);
   assert.match(resultado.placementIssue, /Ctrl\+X/u);
-  assert.match(resultado.placementIssue, /Ctrl\+V/u);
-  // Un solo intento: sin palanca que probar, repetir sólo gasta el tiempo del usuario.
-  assert.equal(llamadas.filter((linea) => linea.startsWith("AppendToTimeline")).length, 1);
-  // Nada suyo tocado: ni marcas ni cabezal.
+  // Y nada suyo distinto: marcas devueltas, sin la llamada que lanza.
   assert.deepEqual(marcasActuales(), { video: { in: MARCA_IN, out: MARCA_OUT }, audio: { in: MARCA_IN, out: MARCA_OUT } });
   assert.equal(resultado.marksRestored, true);
-  assert.equal(cabezalActual(), "03:19:50:00", "el cabezal borraba las marcas: ya no se escribe");
-  assert.ok(
-    !llamadas.some((linea) => /^(ClearMarkInOut|SetCurrentTimecode)/u.test(linea)),
-    `ni el cabezal ni la llamada que lanza: ${llamadas.join(" | ")}`
-  );
-  // Lo unico que se escribe son las marcas que el tenia, tal cual.
-  assert.deepEqual(llamadas.filter((l) => l.startsWith("SetMarkInOut")), [`SetMarkInOut(${MARCA_IN},${MARCA_OUT},all)`]);
+  assert.ok(!llamadas.some((linea) => linea.startsWith("ClearMarkInOut")));
+});
+
+test("H6 · si en Edit la inserción sigue al cabezal, la segunda pasada clava el fotograma", async () => {
+  /**
+   * El premio del experimento de D-049, simulado: la inserción sigue al cabezal. El primer intento
+   * cae donde estaba mirando el usuario, se retira, el cabezal viaja al sitio pedido y el segundo
+   * intento aterriza EXACTO. Es la única vía que cumple el objetivo del usuario entero: misma
+   * timeline, nada suyo se mueve —cabezal y marcas vuelven—, sólo aparecen los subtítulos.
+   */
+  const { resultado, pistas, llamadas, marcasActuales, cabezalActual } = await colocar({
+    hipotesis: "cabezal",
+    cabezalInicial: "03:19:50:00",
+    cuesExistentes: 481,
+    marcasIniciales: { video: { in: MARCA_IN, out: MARCA_OUT }, audio: { in: MARCA_IN, out: MARCA_OUT } }
+  });
+
+  assert.equal(resultado.placed, true, "con el cabezal en el sitio, el bloque cae donde va");
+  assert.equal(resultado.deltaFrames, 0);
+  assert.ok(llamadas.some((linea) => linea === "SetCurrentTimecode(03:18:30:17)"), llamadas.join(" | "));
+  assert.equal(cabezalActual(), "03:19:50:00", "se movió prestado y volvió");
+  assert.ok(pistas[0]!.length >= 481 + 4, "sus cues más los nuestros, colocados");
+  assert.deepEqual(marcasActuales(), { video: { in: MARCA_IN, out: MARCA_OUT }, audio: { in: MARCA_IN, out: MARCA_OUT } });
+  assert.equal(resultado.marksRestored, true);
+});
+
+test("desde cualquier página que no sea Edit, el cabezal ni se toca", async () => {
+  // La puerta del experimento: las 14 mediciones desde Deliver ya dijeron que ahí no sirve, y desde
+  // Deliver el rango In/Out ES el rango de render.
+  const { resultado, llamadas } = await colocar({
+    hipotesis: "fijo",
+    puntoFijo: 287_316,
+    finDeTimeline: 287_315,
+    pagina: "deliver",
+    cuesExistentes: 481,
+    marcasIniciales: { video: { in: MARCA_IN, out: MARCA_OUT }, audio: { in: MARCA_IN, out: MARCA_OUT } }
+  });
+
+  assert.equal(resultado.landedAtEnd, true, "el desenlace es el de siempre");
+  assert.ok(!llamadas.some((linea) => linea.startsWith("SetCurrentTimecode")), llamadas.join(" | "));
+  assert.equal(llamadas.filter((linea) => linea.startsWith("AppendToTimeline")).length, 1, "sin palanca no hay reintento");
+});
+
+test("si el cabezal no se deja llevar, se dice y no se insiste", async () => {
+  // El booleano de retorno no es prueba —ya mintió en esta API—: la verdad es releer. Si el cabezal
+  // no llegó al sitio, el experimento no existe y repetir la colocación sólo gasta al usuario.
+  const { resultado, llamadas } = await colocar({
+    hipotesis: "fijo",
+    puntoFijo: 287_000,
+    cabezalNoSeDeja: true,
+    cuesExistentes: 481,
+    marcasIniciales: { video: { in: MARCA_IN, out: MARCA_OUT }, audio: { in: MARCA_IN, out: MARCA_OUT } }
+  });
+
+  assert.equal(resultado.placed, false);
+  assert.match(resultado.placementIssue, /no se dejó llevar/u);
+  assert.equal(llamadas.filter((linea) => linea.startsWith("AppendToTimeline")).length, 1, "no se repite a ciegas");
 });
 
 test("H3 · si «append» significa el final de la pista, el corregido es el propio SRT", async () => {

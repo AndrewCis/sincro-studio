@@ -988,7 +988,58 @@ async function renderSelectedAudio(selectedTrackIndexes) {
 async function importSrt(peticion) {
   const { resolve, project, timeline } = await getProjectAndTimeline();
   const mediaPool = await project.GetMediaPool();
-  return colocador.colocarSrt({ resolve, timeline, mediaPool }, peticion);
+  /**
+   * Se coloca desde la página **Edit**, y es el experimento de D-049, no una preferencia.
+   *
+   * Las 14 mediciones que concluyeron «la inserción es el final de la timeline y no se puede mover»
+   * se hicieron todas con Deliver abierto, porque el render deja esa página puesta y se colocaba sin
+   * salir. En Edit la semántica de inserción de Resolve es otra en la interfaz y nadie la ha medido
+   * por la API. El motor sólo prueba la palanca del cabezal cuando lee `pagina: "edit"`, así que
+   * esta llamada es la que enciende o apaga el experimento entero.
+   */
+  const paginaAntes = describeValue(await resolve.GetCurrentPage());
+  if (paginaAntes !== "edit") {
+    const abierta = await Promise.resolve(resolve.OpenPage("edit")).catch(() => false);
+    log.info("página para colocar", { antes: paginaAntes, pedida: "edit", devuelto: describeValue(abierta) });
+  }
+  try {
+    return await colocador.colocarSrt({ resolve, timeline, mediaPool }, peticion);
+  } finally {
+    // El experimento no puede dejarle otra página abierta: se le devuelve la que tenía.
+    if (paginaAntes !== "edit" && paginaAntes !== "undefined") {
+      try { await resolve.OpenPage(paginaAntes); } catch {}
+    }
+  }
+}
+
+/**
+ * Exporta la timeline a DRT y FCPXML 1.10, una vez por transcripción, para decidir la Ruta B.
+ *
+ * Son los archivos de muestra de P1-21: si el DRT resulta ser XML editable con pista de subtítulos,
+ * existe una vía sin pérdidas para construir una timeline con los cues ya puestos; si no, queda el
+ * FCPXML. Exportar no toca nada del proyecto —es sólo escribir archivos— y hacerlo aquí ahorra una
+ * sesión entera del usuario. Cada archivo lleva el id del trabajo: el invariante 7 prohíbe
+ * sobrescribir una exportación existente.
+ */
+async function exportarMuestrasDeTimeline(resolve, timeline, jobId) {
+  const carpeta = path.join(app.getPath("appData"), "Sincro Studio", "artifacts", "timeline-muestras");
+  await mkdir(carpeta, { recursive: true }).catch(() => {});
+  const variantes = [
+    { etiqueta: "drt", constante: resolve?.EXPORT_DRT },
+    { etiqueta: "fcpxml", constante: resolve?.EXPORT_FCPXML_1_10 }
+  ];
+  for (const variante of variantes) {
+    if (variante.constante === undefined) {
+      log.info("muestra de timeline no exportada: la constante no existe en esta versión", { tipo: variante.etiqueta });
+      continue;
+    }
+    const ruta = path.join(carpeta, `muestra-${jobId}.${variante.etiqueta}`);
+    const exportada = await Promise.resolve(timeline.Export(ruta, variante.constante)).catch((error) => {
+      log.error(`la exportación de la muestra ${variante.etiqueta} lanzó`, error);
+      return false;
+    });
+    log.info("muestra de timeline para la Ruta B", { tipo: variante.etiqueta, ruta, devuelto: describeValue(exportada) });
+  }
 }
 
 async function transcribe(_event, request) {
@@ -1036,6 +1087,14 @@ async function transcribe(_event, request) {
         placement: rendered.placement,
         pedirSrtDesplazado: (offsetMs) => bridgeRequest(`/v1/jobs/${started.id}/srt?offsetMs=${Math.round(offsetMs)}`)
       });
+      // Las muestras de la Ruta B salen en la misma pasada, gane o pierda la colocación: es lo que
+      // permite decidir el plan B sin gastarle otra sesión al usuario. Nunca tumban el trabajo.
+      try {
+        const { resolve, timeline } = await getProjectAndTimeline();
+        await exportarMuestrasDeTimeline(resolve, timeline, started.id);
+      } catch (error) {
+        log.error("no se pudieron exportar las muestras de timeline", error);
+      }
       const { imported, subtitleTrackReady, placed } = colocacion;
       emitProgress("complete", 1, placed ? "SRT en la pista de subtítulos" : imported ? "SRT en el Media Pool" : "SRT listo para importar");
       return {

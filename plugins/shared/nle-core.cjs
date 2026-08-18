@@ -440,6 +440,14 @@ function planPlacementCorrection(estado) {
     offsetSrtMs = 0,
     puntoInsercion,
     puntoInsercionPrevio = null,
+    /** El timecode al que llevar el cabezal, ya calculado por quien llama. */
+    cabezalObjetivo = null,
+    /**
+     * Si en ESTE contexto tiene sentido probar el cabezal. Lo decide `colocarSrt`, y hoy sólo es
+     * verdad en la página Edit: las 14 mediciones que enterraron esta palanca (D-045) se hicieron
+     * todas desde Deliver, donde nunca movió nada. Ver D-049.
+     */
+    puedeMoverCabezal = false,
     tolerancia = PLACEMENT_TOLERANCE_FRAMES
   } = estado || {};
 
@@ -473,28 +481,31 @@ function planPlacementCorrection(estado) {
   }
 
   /**
-   * Cayó **por delante** del sitio pedido, y aquí se acaba: no hay nada que probar.
+   * Cayó **por delante** del sitio pedido. El SRT no sirve —empujarlo lo aleja más y no existen los
+   * tiempos negativos— y D-045 midió que ni `recordFrame`, ni `trackIndex`, ni las marcas, ni el
+   * cabezal DESDE DELIVER mueven el punto de inserción.
    *
-   * Empujar el SRT lo alejaría más, y no existen los tiempos negativos. Y no queda ninguna otra
-   * palanca; las cuatro que había se descartaron **midiendo**, no razonando:
-   *
-   * - `recordFrame` y `trackIndex` se ignoran para un clip de subtítulo (16 de agosto).
-   * - Las marcas In/Out son trabajo del usuario y este plugin no las escribe en ningún caso (D-044).
-   * - El cabezal no mueve el punto de inserción, y encima borraba las marcas (D-045).
-   * - Una pista de subtítulos vacía tampoco valdría: el punto de inserción es el final de la
-   *   **timeline**, no el de la pista. Medido el 17 de agosto: `finDeLaPista: 273714`,
-   *   `finDeLaTimeline: 287315`, punto de inserción `287316`.
-   *
-   * `AppendToTimeline` pega al final de la timeline y no hay forma documentada de mover un elemento
-   * ya colocado. Insistir sólo gasta el tiempo del usuario, así que se dice el número exacto y se
-   * para. Quien llame decide si deja los cues donde cayeron —al final de todo, donde no estorban— o
-   * los retira.
+   * Queda exactamente un experimento sin hacer, y esta rama es ese experimento: las 14 mediciones se
+   * hicieron todas con la página Deliver abierta, y en Edit la semántica de inserción de Resolve es
+   * otra en la interfaz. Si `colocarSrt` dice que está en Edit y sabe a qué timecode llevar el
+   * cabezal, se prueba UNA vez; el candado de «insertó en el mismo fotograma» de más arriba impide
+   * insistir si tampoco ahí depende del cabezal.
    */
+  if (!puedeMoverCabezal || !cabezalObjetivo) {
+    return {
+      estado: "rendirse",
+      delta,
+      motivo: `cayó ${delta} fotogramas después de lo pedido, y ahí no hay corrección posible: el punto de `
+        + "inserción es el final de la timeline y desde el plugin no se puede mover"
+    };
+  }
   return {
-    estado: "rendirse",
+    estado: "reintentar",
+    via: "cabezal",
     delta,
-    motivo: `cayó ${delta} fotogramas después de lo pedido, y ahí no hay corrección posible: el punto de `
-      + "inserción es el final de la timeline y desde el plugin no se puede mover"
+    cabezal: cabezalObjetivo,
+    motivo: `cayó ${delta} fotogramas después de lo pedido; se lleva el cabezal al sitio (página Edit) y se `
+      + "prueba otra vez"
   };
 }
 

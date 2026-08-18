@@ -7,10 +7,13 @@ const {
   describeFrameGap,
   describeMarks,
   describeValue,
+  framesToTimecode,
+  isDropFrameTimecode,
   markState,
   marksEqual,
   msToFrames,
-  planPlacementCorrection
+  planPlacementCorrection,
+  timecodeToFrames
 } = require("./nle-core.cjs");
 
 /**
@@ -413,29 +416,44 @@ async function colocarSrt(contexto, peticion) {
   const lecturaInicial = await leerMarcas(timeline);
   const marcasIniciales = lecturaInicial.marcas;
   /**
-   * **El plugin no mueve nada de la timeline del usuario. Ni las marcas, ni el cabezal.**
+   * El cabezal, y en qué quedó después de dos vueltas en direcciones opuestas.
    *
-   * El cabezal duró una vuelta y costó caro. Se metió como última palanca posible para traer el
-   * punto de inserción hacia atrás, y el registro del 17 de agosto a las 21:54 lo liquidó por los
-   * dos lados a la vez:
-   *
-   * - **No sirve.** Con el cabezal verificado en `03:18:30:17` —releído, `coincide: true`— el punto
-   *   de inserción salió `287316` en los dos intentos, exactamente igual que con el cabezal en su
-   *   sitio original. `AppendToTimeline` no lo mira.
-   * - **Y borró las marcas del usuario.** La pasada de las 19:40 tenía las mismas marcas, los
-   *   mismos dos `AppendToTimeline` y los mismos dos `DeleteClips`, y terminó con
-   *   `marksRestored: true`. La única llamada nueva a las 21:54 fue `SetCurrentTimecode`, y las
-   *   marcas acabaron en «sin marcas». El plugin trabaja desde la página Deliver, donde el rango
-   *   In/Out **es** el rango de render: mover el cabezal ahí lo resetea.
-   *
-   * Así que se quitó. El cabezal se lee para el registro —una lectura no le hace nada a nadie— y no
-   * se escribe en ninguna parte.
+   * D-045 lo enterró: desde la página **Deliver** —donde se hicieron las 14 mediciones, porque el
+   * plugin renderiza ahí y colocaba sin salir— mover el cabezal no cambia el punto de inserción.
+   * D-049 lo desentierra a medias: en **Edit** la semántica de inserción de Resolve es otra en la
+   * interfaz, y nadie la ha medido por la API. El objetivo del usuario es literal: misma timeline,
+   * nada suyo se mueve, sólo aparecen los subtítulos. La única vía que puede cumplirlo entera es
+   * ésta, así que se prueba UNA vez, sólo en Edit, y con las salvaguardas completas: se restaura en
+   * el `finally` verificando por relectura, y las marcas —que la colocación borra, D-046— se
+   * devuelven siempre.
    */
   const cabezalInicial = describeValue((await llamarResolve(timeline, "GetCurrentTimecode")).valor);
-  log.info("ni las marcas ni el cabezal se escriben: el plugin no tiene ninguna llamada que lo haga", {
+  let cabezalObjetivo = null;
+  try {
+    // `offsetFrames` cuenta desde el primer fotograma y el timecode no tiene por qué empezar en
+    // cero: se suma sobre el de inicio. Si algo no cuadra, queda en null y no se propone mover nada.
+    const inicioEnTimecode = timecodeToFrames(placement?.startTimecode, frameRate);
+    cabezalObjetivo = framesToTimecode(
+      inicioEnTimecode + (Number(placement?.offsetFrames) || 0),
+      frameRate,
+      isDropFrameTimecode(placement?.startTimecode)
+    );
+  } catch (error) {
+    log.error("no se pudo calcular el timecode del sitio pedido; el cabezal no se moverá", error);
+  }
+  const puedeMoverCabezal = pagina === "edit"
+    && typeof timeline?.SetCurrentTimecode === "function"
+    && Boolean(cabezalObjetivo)
+    && /^\d{2,}:[0-5]\d:[0-5]\d[:;]\d{2}$/u.test(cabezalInicial);
+  /** Sólo se devuelve el cabezal si se llegó a mover. */
+  let cabezalMovido = false;
+  log.info("las marcas In/Out no se escriben para colocar; el cabezal sólo se mueve en Edit y se devuelve", {
     marcasDetectadas: describeMarks(marcasIniciales),
     lecturaOk: lecturaInicial.ok,
-    cabezal: cabezalInicial
+    pagina,
+    cabezal: cabezalInicial,
+    cabezalObjetivo,
+    cabezalMovible: puedeMoverCabezal
   });
   const objetivo = Number(placement?.targetFrame);
   log.info("estado antes de colocar", {
@@ -646,6 +664,8 @@ async function colocarSrt(contexto, peticion) {
         offsetSrtMs: offsetActual,
         puntoInsercion,
         puntoInsercionPrevio,
+        puedeMoverCabezal,
+        cabezalObjetivo,
         inicioTimeline: minimoDeMarca
       });
       resultado.landedFrame = Number.isFinite(aterrizaje) ? aterrizaje : null;
@@ -725,7 +745,24 @@ async function colocarSrt(contexto, peticion) {
       if (plan.estado !== "reintentar" || !retirada.limpio) break;
 
       puntoInsercionPrevio = puntoInsercion;
-      {
+      if (plan.via === "cabezal") {
+        // El experimento de D-049: llevar el cabezal al sitio pedido, en Edit, y volver a medir. La
+        // prueba de que se movió es RELEER, nunca el valor de retorno: ya mintió en esta misma API.
+        const puesto = await llamarResolve(timeline, "SetCurrentTimecode", plan.cabezal);
+        const quedo = describeValue((await llamarResolve(timeline, "GetCurrentTimecode")).valor);
+        cabezalMovido = true;
+        log.info("se lleva el cabezal al sitio pedido para volver a probar (página Edit)", {
+          pedido: plan.cabezal,
+          devuelto: puesto.ok ? describeValue(puesto.valor) : `lanzó (${errorText(puesto.error)})`,
+          quedo,
+          coincide: quedo === plan.cabezal
+        });
+        if (quedo !== plan.cabezal) {
+          resultado.placementIssue += " Y el cabezal no se dejó llevar al sitio pedido, así que no queda nada "
+            + "más que probar desde el plugin.";
+          break;
+        }
+      } else {
         if (typeof pedirSrtDesplazado !== "function") {
           resultado.placementIssue += " No hay forma de pedirle a Sincro Studio un SRT desplazado, así que no se "
             + "puede corregir desde aquí.";
@@ -757,6 +794,16 @@ async function colocarSrt(contexto, peticion) {
      * aquí se escribe **exactamente lo que él tenía**, sólo cuando ya no está, y se verifica
      * releyendo. Es la condición que él mismo puso.
      */
+    if (cabezalMovido) {
+      const vuelto = await llamarResolve(timeline, "SetCurrentTimecode", cabezalInicial);
+      const quedo = describeValue((await llamarResolve(timeline, "GetCurrentTimecode")).valor);
+      log.info("el cabezal vuelve donde estaba", {
+        pedido: cabezalInicial,
+        devuelto: vuelto.ok ? describeValue(vuelto.valor) : `lanzó (${errorText(vuelto.error)})`,
+        quedo,
+        coincide: quedo === cabezalInicial
+      });
+    }
     const comprobacion = await comprobarMarcasIntactas(timeline, marcasIniciales);
     let marcasBien = comprobacion.igual;
     if (!comprobacion.igual) {

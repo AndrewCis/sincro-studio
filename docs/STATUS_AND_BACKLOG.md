@@ -717,3 +717,5 @@ Límite honesto: el resultado es una timeline nueva a la que el usuario tiene qu
 **Descartado con medición, para que nadie lo reabra:** `recordFrame` y `trackIndex` (se ignoran), desplazar el SRT (sólo empuja hacia delante), marcas In/Out (decisión del usuario, y la colocación las borra igual — se devuelven), cabezal desde Deliver (no mueve la inserción), automatizar el ratón (invariante 12), `ImportIntoTimeline` (sólo AAF, conformado), `CreateSubtitlesFromAudio` (transcripción de Resolve, sin API para editar el texto de un cue).
 
 **Recomendación:** Ruta A primero — una pasada decide, y sale con los samples de B debajo del brazo. Si A pierde, B con los archivos ya en la mano.
+
+**Estado 18 de agosto de 2026:** Ruta A **montada e instalada** (D-049): colocación desde Edit, palanca del cabezal con puerta de página y devolución verificada, y exportación de muestras DRT/FCPXML en la misma pasada. Pendiente: la pasada real del usuario, que decide A y entrega las muestras de B.
