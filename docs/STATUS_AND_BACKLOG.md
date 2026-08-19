@@ -741,4 +741,14 @@ Plan, en dos mitades:
 1. Leer `engine.json` quitando el BOM (y que el instalador lo escriba sin BOM), y **registrar** cuándo el lanzador no se puede leer — el silencio escondió esto durante días.
 2. Modo motor: flag `--nle-engine` en el main de escritorio que levanta el puente NLE y la cola SIN crear la ventana principal, con icono en la bandeja del sistema («Abrir Sincro Studio», «Salir»). `engine.json` pasa a incluir el flag. Decisiones a validar con el usuario antes de construir: qué pasa al cerrar Resolve (¿el motor queda vivo hasta que lo cierre desde la bandeja?) y qué pasa si después abre la app completa (segunda instancia → activar la existente y mostrarle la ventana).
 
-**Orden propuesto:** D1 (una línea, desbloquea el autoarranque hoy) → B (barato, medido) → A (carrera de VRAM) → C (ventana) → D2 (modo motor, el más grande).
+**Decisiones del usuario para D2 (19 de agosto de 2026):**
+1. **Al cerrar Resolve, el motor muere.** Mecanismo propuesto: el modo motor vigila el proceso de Resolve (sondeo barato cada pocos segundos); cuando desaparece, termina — y si hay una transcripción en curso, la termina primero, la deja guardada y luego sale (invariante 10). Sólo aplica al modo `--nle-engine`: la app completa abierta por el usuario jamás se cierra sola.
+2. **Una sola instancia:** abrir la app completa con el motor ya vivo muestra la ventana de esa misma instancia. Confirmado por el usuario.
+3. **Sin ventana negra, garantizado.** Electron puede correr sin crear ninguna ventana, y el modo motor no creará ninguna: lo único visible será un icono en la bandeja del sistema (hace falta para poder cerrarlo a mano). El riesgo real de «ventana negra» es el destello de consola del LANZADOR: hay que verificar que `Sincro Studio.exe` esté compilado como aplicación de interfaz (subsistema GUI, no consola) y que el `spawn` del plugin use `windowsHide`; si el lanzador actual destella, se recompila con el subsistema correcto.
+
+**E · Más opciones de subtítulos directamente en el panel del plugin** (pedido el 19 de agosto de 2026).
+Hoy el panel sólo elige idioma, motor y precisión; el resto de la composición vive en la app. Plan: sección plegable «Opciones de subtítulos» en el panel —plegable para respetar el invariante 11, que exige los plugins compactos— con, como mínimo: caracteres por línea, líneas por cue, y perfil de control de calidad. Los valores por defecto son los de la app; lo elegido viaja en la petición del puente (contrato 4 del puente NLE) y llega al MISMO compositor de siempre (invariante 4). Con pruebas del panel (el banco de DOM falso ya existe) y del puente. Detalle a decidir al construir: si también velocidad de lectura (CPS) y separación mínima, o si eso queda en la app.
+
+**Orden propuesto:** D1 (una línea, desbloquea el autoarranque hoy) → B (barato, medido) → A (carrera de VRAM) → C (ventana) → E (opciones en el panel) → D2 (modo motor, el más grande).
+
+**Estado: plan completo y aprobado en sus respuestas, PENDIENTE de la orden de ejecución del usuario.**
