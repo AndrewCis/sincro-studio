@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
@@ -81,8 +82,44 @@ test("Resolve plugin stays compact, dark, and restores track state", async () =>
   assert.match(instalador, /UTF8Encoding\(\$false\)/u, "el instalador escribe engine.json sin BOM");
   assert.doesNotMatch(instalador, /engine\.json"\) -Encoding utf8/u, "Set-Content -Encoding utf8 pone BOM");
 
-  /** **D2 · Modo motor:** se arranca con el flag y sin ventana de consola. */
+  /**
+   * **D2 · Modo motor.** Tres piezas, y dos de las tres fallaron en la primera prueba real —que es
+   * exactamente por qué se prueba arrancándolo y no leyéndolo:
+   *
+   * 1. El plugin arranca con el flag y sin consola.
+   * 2. **El lanzador REENVÍA los argumentos.** `Main()` no los recibía y `Arguments` sólo llevaba el
+   *    punto de entrada, así que el flag se perdía por el camino y se abría la aplicación completa
+   *    con su ventana encima del montaje. Medido: el proceso salía sin el flag y con ventana.
+   * 3. **El icono de la bandeja existe.** Se pedía `assets/icon.png`, que no está: el archivo se
+   *    llama `sincro-studio.ico`. Con `new Tray` lanzando y el error tragado, el motor habría
+   *    quedado corriendo sin ventana Y sin ninguna forma de cerrarlo a mano.
+   */
   assert.match(main, /spawn\(launcher, \["--nle-engine"\][\s\S]{0,80}windowsHide: true/u);
+  const lanzador = await source("scripts/windows-launcher.cs");
+  assert.match(lanzador, /private static void Main\(string\[\] args\)/u, "sin args, el flag se pierde");
+  assert.match(lanzador, /args\.Select/u, "y hay que reenviarlos, no sólo recibirlos");
+  const escritorio = await source("apps/desktop/src/main.ts");
+  assert.doesNotMatch(escritorio, /"assets", "icon\.png"/u, "ese archivo no existe en el repositorio");
+  /**
+   * **Cada icono que el código pueda elegir tiene que existir de verdad.**
+   *
+   * La primera versión de esta guardia sólo comprobaba que los nombres buenos APARECIERAN en el
+   * fuente, y no servía: al mutar la rama de Windows a `icon.png` los nombres seguían apareciendo
+   * en la otra rama y la prueba pasaba en verde con el defecto puesto. Ahora se extraen los
+   * candidatos del propio fuente y se comprueba el disco, que es lo que `new Tray` va a hacer.
+   */
+  assert.doesNotMatch(escritorio, /"assets", "icon\.png"/u, "ese archivo no existe en el repositorio");
+  const listas = [...escritorio.matchAll(/const candidatos = process\.platform[\s\S]{0,220}?;/gu)];
+  assert.equal(listas.length, 1, "los candidatos del icono se declaran en un solo sitio");
+  const nombres = [...listas[0]![0].matchAll(/"([^"]+\.(?:ico|png))"/gu)].map((m) => m[1]!);
+  assert.ok(nombres.length >= 2, `hacen falta candidatos, y sólo hay ${nombres.length}`);
+  for (const nombre of new Set(nombres)) {
+    assert.ok(
+      existsSync(resolve(repositoryRoot, "assets", nombre)),
+      `el código puede elegir assets/${nombre} y ese archivo no existe: la bandeja lanzaría y el `
+      + "motor quedaría sin ventana y sin forma de cerrarlo"
+    );
+  }
 
   /**
    * **C · La ventana se ajusta al contenido.** El panel crecía al terminar y Windows le metía

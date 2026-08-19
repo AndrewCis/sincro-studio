@@ -10,7 +10,15 @@ namespace SincroStudioLauncher
     internal static class Program
     {
         [STAThread]
-        private static void Main()
+        /**
+         * Los argumentos se REENVÍAN, y eso decide si el modo motor existe.
+         *
+         * `Main()` no los recibía y `Arguments` sólo llevaba el punto de entrada, así que el
+         * `--nle-engine` que manda el plugin de Resolve se perdía por el camino: se abría la
+         * aplicación completa, con su ventana encima del montaje, que es justo lo que el modo motor
+         * viene a evitar. Medido arrancándolo: el proceso salía sin el flag y con ventana.
+         */
+        private static void Main(string[] args)
         {
             try
             {
@@ -49,7 +57,10 @@ namespace SincroStudioLauncher
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = electronPath,
-                    Arguments = "\"" + entryPoint + "\"",
+                    // Cada argumento entre comillas: una ruta con espacios partida en dos llegaría
+                    // como dos argumentos y Electron la ignoraría sin decir nada.
+                    Arguments = string.Join(" ", new[] { "\"" + entryPoint + "\"" }
+                        .Concat(args.Select(argumento => "\"" + argumento.Replace("\"", "\\\"") + "\""))),
                     WorkingDirectory = repositoryRoot,
                     UseShellExecute = true
                 });

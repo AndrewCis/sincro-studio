@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { rm, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1380,7 +1381,22 @@ function vigilarResolve(): void {
 /** El icono de la bandeja: lo único visible del modo motor, y la forma de cerrarlo a mano. */
 function crearBandeja(): void {
   try {
-    bandeja = new Tray(join(app.getAppPath(), "assets", "icon.png"));
+    /**
+     * El icono, por su nombre REAL y con la variante de Windows delante.
+     *
+     * La primera versión pedía `assets/icon.png`, que no existe: el archivo se llama
+     * `sincro-studio-icon.png`. `new Tray` con una ruta inexistente lanza, el `catch` se lo tragaba
+     * y el motor quedaba corriendo **sin ninguna forma de cerrarlo a mano** — sin ventana y sin
+     * icono. Lo cazó arrancarlo de verdad, no leerlo.
+     */
+    const candidatos = process.platform === "win32"
+      ? ["sincro-studio.ico", "sincro-studio-icon.png"]
+      : ["sincro-studio-icon.png", "sincro-studio.ico"];
+    const icono = candidatos
+      .map((nombre) => join(app.getAppPath(), "assets", nombre))
+      .find((ruta) => existsSync(ruta));
+    if (!icono) throw new Error("no hay icono para la bandeja");
+    bandeja = new Tray(icono);
   } catch {
     // Sin icono no se monta la bandeja, pero el motor sigue sirviendo: es un adorno útil, no una
     // pieza del funcionamiento. Y se dice, para que «no aparece el icono» no sea un misterio.
@@ -1466,6 +1482,11 @@ function createWindow(): void {
  * aplicación completa con el motor vivo tiene que mostrar la ventana de ese mismo motor.
  */
 if (!app.requestSingleInstanceLock()) {
+  /**
+   * Salir en silencio es lo que escondió el fallo del BOM durante días (D-052), así que aquí queda
+   * dicho: este proceso se retira porque ya hay otro sirviendo, y el que manda es aquél.
+   */
+  console.info("[instancia] Ya hay una Sincro Studio corriendo; este proceso se cierra y muestra la suya.");
   app.quit();
 } else {
   app.on("second-instance", () => { mostrarVentanaPrincipal(); });

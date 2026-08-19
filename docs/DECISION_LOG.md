@@ -673,3 +673,18 @@ Sutileza que salió al probar: la espera sólo corre cuando el proveedor **es qu
 Mutación comprobada en los seis: quitar el saneo del BOM, acumular sufijos, no esperar la memoria, devolver el desplazamiento al panel, no mandar las opciones y arrancar la app completa tumban pruebas.
 
 **Corrección del frente C, el mismo día:** la primera versión crecía pero **no encogía nunca**, y el usuario lo vio de inmediato. Medía `documentElement.scrollHeight`, que vale como mínimo lo que mide la ventana: en cuanto la ventana crecía, ese número no podía volver a bajar y el panel se quedaba grande con espacio muerto debajo. Ahora se mide la caja del `<main>` —que no sabe nada del tamaño de la ventana— y se observa ese elemento en vez del `body`, que la ventana estira. El mínimo del redimensionado sale de `getMinimumSize()` en lugar de un 360 escrito a mano, que era otro suelo artificial. La prueba nueva exige las dos direcciones y, sobre todo, **la de encoger**; mutarla de vuelta a `scrollHeight` reproduce el síntoma del usuario y la pone en rojo.
+
+## D-053 — Probar el modo motor arrancándolo: dos fallos que ninguna lectura habría encontrado
+
+**Fecha:** 19 de agosto de 2026. **Estado:** verificado contra el sistema real.
+
+El modo motor compilaba, pasaba la suite y estaba mal en dos sitios. Los dos salieron al **arrancarlo**, no al leerlo:
+
+1. **El lanzador se tragaba los argumentos.** `Sincro Studio.exe` es un ejecutable de C# que llama a Electron, y su `Main()` no recibía `string[] args`: el `--nle-engine` que manda el plugin se perdía por el camino. Medido: el proceso salía **sin el flag y con ventana**, que es exactamente lo que el modo motor viene a evitar. Ahora los reenvía, cada uno entre comillas para que una ruta con espacios no llegue partida en dos.
+2. **El icono de la bandeja no existía.** El código pedía `assets/icon.png`; el archivo se llama `sincro-studio.ico`. `new Tray` con una ruta inexistente **lanza**, el `catch` se lo tragaba con un aviso, y el motor habría quedado corriendo sin ventana **y sin ninguna forma de cerrarlo a mano**. Ahora se elige entre los nombres reales, con el `.ico` primero en Windows.
+
+**Verificado sobre el sistema, no sobre el papel:** proceso con el flag y `MainWindowHandle = 0` —ninguna ventana—, puente respondiendo con contrato 4, `preflight` devolviendo la RTX 3070 con 6583 MiB libres, `new Tray` creando el icono y el menú de dos entradas con el asset real, y `tasklist` detectando Resolve, que es lo que hace que el motor muera cuando el usuario lo cierre.
+
+**Y una guardia que nació mal.** La primera versión comprobaba que los nombres buenos *aparecieran* en el fuente, y al mutar la rama de Windows a `icon.png` la prueba seguía en verde: los nombres seguían estando en la otra rama. Ahora extrae los candidatos del propio fuente y **comprueba el disco**, que es lo que va a hacer `new Tray`. Con eso la mutación cae.
+
+**Nota de proceso, porque costó caro:** instrumentar el `main.js` compilado para diagnosticar dejó un archivo con un error de sintaxis, y el usuario se encontró el diálogo «A JavaScript error occurred in the main process» al abrir su aplicación. Diagnosticar tocando el artefacto que el usuario está usando es una mala idea aunque se restaure después; el envoltorio que carga `main.js` desde fuera y registra a un archivo hace el mismo trabajo sin tocar nada suyo.
