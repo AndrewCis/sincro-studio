@@ -1228,7 +1228,9 @@ function registerIpc() {
     if (!Number.isFinite(pedido) || pedido <= 0) return;
     const pantalla = screen.getDisplayMatching(mainWindow.getBounds()).workAreaSize;
     const [ancho, altoActual] = mainWindow.getContentSize();
-    const alto = Math.max(360, Math.min(pedido, pantalla.height - 40));
+    // El mínimo es el de la propia ventana (`minHeight`), no uno inventado aquí: con 360 fijo, un
+    // panel cuyo contenido cabe en menos se quedaba con espacio muerto abajo y parecía que no encogía.
+    const alto = Math.max(mainWindow.getMinimumSize()[1], Math.min(pedido, pantalla.height - 40));
     if (Math.abs(alto - altoActual) < 4) return;
     mainWindow.setContentSize(ancho, alto);
   });
@@ -1248,7 +1250,7 @@ function createWindow() {
     width: 390,
     height: 610,
     minWidth: 340,
-    minHeight: 360,
+    minHeight: 260,
     useContentSize: true,
     backgroundColor: "#111411",
     title: "Sincro Studio",

@@ -83,15 +83,31 @@ function etiquetaDelBoton(context) {
  * de desplazamiento. Desplazar un panel de 390 píxeles para leer una frase es exactamente lo que el
  * invariante 11 quiere evitar cuando pide plugins compactos: compacto es que quepa, no que se corte.
  *
- * Se mide `scrollHeight` del documento —el alto que el contenido QUIERE— y se pide ese tamaño al
- * proceso principal, que es el único que puede redimensionar. El umbral evita el bucle clásico:
- * redimensionar dispara el observador, que vuelve a pedir, que vuelve a disparar.
+ * **Se mide `<main>`, y no `documentElement.scrollHeight`.** Ésa fue la primera versión y crecía
+ * pero no encogía nunca, que es justo lo que reportó el usuario: `scrollHeight` del documento vale
+ * como mínimo lo que mide la ventana, así que en cuanto la ventana crecía el número dejaba de poder
+ * bajar y el panel se quedaba grande para siempre. Medir la caja del contenido no depende del
+ * tamaño de la ventana, así que sube y baja igual de bien.
+ *
+ * El umbral evita el bucle clásico: redimensionar dispara el observador, que vuelve a pedir, que
+ * vuelve a disparar.
  */
 const UMBRAL_DE_REDIMENSION = 4;
 let altoPedido = 0;
 
+function altoDelContenido() {
+  const contenido = document.querySelector("main");
+  if (contenido?.getBoundingClientRect) {
+    const caja = contenido.getBoundingClientRect();
+    if (Number.isFinite(caja?.height) && caja.height > 0) return Math.ceil(caja.height);
+  }
+  // Respaldo por si algún día el panel deja de tener un <main> único: peor que medir la caja, pero
+  // mejor que no ajustar nada. Que crezca sin poder encoger es un defecto conocido, no una sorpresa.
+  return Math.ceil(document.documentElement?.scrollHeight ?? 0);
+}
+
 function ajustarVentanaAlContenido() {
-  const alto = Math.ceil(document.documentElement.scrollHeight);
+  const alto = altoDelContenido();
   if (!Number.isFinite(alto) || alto <= 0) return;
   if (Math.abs(alto - altoPedido) < UMBRAL_DE_REDIMENSION) return;
   altoPedido = alto;
@@ -509,7 +525,10 @@ document.addEventListener("DOMContentLoaded", () => {
    * que acordarse de llamarlo en cada sitio, que es como se olvida uno.
    */
   if (typeof ResizeObserver === "function") {
-    new ResizeObserver(() => { ajustarVentanaAlContenido(); }).observe(document.body);
+    // Se observa el contenido y no el `body`: el body lo estira la ventana, así que encogerlo no
+    // dispararía nada y el panel se quedaría grande — el defecto que se acaba de arreglar.
+    const observado = document.querySelector("main") ?? document.body;
+    new ResizeObserver(() => { ajustarVentanaAlContenido(); }).observe(observado);
   }
   ajustarVentanaAlContenido();
   /**

@@ -273,6 +273,9 @@ test("cuando Resolve rechaza los ajustes, el plugin averigua qué clave sobra", 
 type Listener = (event: unknown) => unknown;
 
 interface FakeElement {
+  /** Alto de la caja, para poder ejercitar el ajuste de la ventana. */
+  alto: number;
+  getBoundingClientRect(): { height: number };
   id: string;
   textContent: string;
   innerHTML: string;
@@ -303,6 +306,8 @@ interface FakeElement {
 function fakeElement(id = ""): FakeElement {
   const element: FakeElement = {
     id,
+    alto: 0,
+    getBoundingClientRect: () => ({ height: element.alto }),
     textContent: "",
     innerHTML: "",
     className: "",
@@ -347,6 +352,9 @@ interface PanelRun {
   opciones: string[];
   /** Cuántas veces se llamó al puente. Cero significa que no se transcribió nada. */
   transcripciones: number;
+  /** Cada alto que el panel le pidió a la ventana, en orden. */
+  tamanosPedidos: number[];
+  cambiarAltoDelContenido(alto: number): void;
 }
 
 /**
@@ -366,6 +374,8 @@ async function runResolvePanel(options: {
   responde?: RegExp;
   /** Lo que el usuario escribió en las opciones de subtítulos, por id de campo. */
   opciones?: Record<string, string>;
+  /** Alto del contenido al arrancar, para el ajuste de la ventana. */
+  altoInicial?: number;
 }): Promise<PanelRun> {
   const ids = [
     "message", "tracks", "timeline-name", "project-name", "engine-status", "provider", "locale",
@@ -374,6 +384,9 @@ async function runResolvePanel(options: {
     "chars-per-line", "max-lines", "min-gap"
   ];
   const elements = new Map(ids.map((id) => [id, fakeElement(id)]));
+  /** El <main> del panel, con el alto que la prueba decida. */
+  const contenido = fakeElement("main");
+  contenido.alto = options.altoInicial ?? 640;
   for (const element of elements.values()) element.parentElement = fakeElement();
   elements.get("locale")!.value = "es-EC";
   elements.get("provider")!.value = options.provider ?? "local";
@@ -386,6 +399,9 @@ async function runResolvePanel(options: {
   for (const [id, valor] of Object.entries(options.opciones ?? {})) elements.get(id)!.value = valor;
 
   const sent: Array<Record<string, unknown>> = [];
+  /** Cada alto que el panel le pidió a la ventana, en orden. */
+  const tamanosPedidos: number[] = [];
+  let avisarDeCambioDeTamano: (() => void) | null = null;
   const documentListeners = new Map<string, Listener>();
   const document = {
     // La ventana se mide con `documentElement.scrollHeight`; sin esto el panel reventaba al arrancar.
@@ -393,10 +409,23 @@ async function runResolvePanel(options: {
     body: fakeElement("body"),
     addEventListener: (name: string, fn: Listener) => { documentListeners.set(name, fn); },
     createElement: () => fakeElement(),
-    querySelector: (selector: string) => elements.get(selector.replace("#", "")) ?? fakeElement()
+    querySelector: (selector: string) => {
+      // `main` es el contenedor que mide el panel: su alto NO depende de la ventana, y ésa es toda
+      // la diferencia entre poder encoger y no poder.
+      if (selector === "main") return contenido;
+      return elements.get(selector.replace("#", "")) ?? fakeElement();
+    }
   };
   const window = {
     addEventListener: () => {},
+    // El panel monta un ResizeObserver sobre el contenido; aquí se guarda su callback para poder
+    // simular que el contenido cambió de alto.
+    ResizeObserver: class {
+      readonly #avisar: () => void;
+      constructor(avisar: () => void) { this.#avisar = avisar; }
+      observe() { avisarDeCambioDeTamano = this.#avisar; }
+      disconnect() {}
+    },
     sincroResolve: {
       getContext: () => Promise.resolve({
         timelineName: "Timeline 1",
@@ -420,12 +449,12 @@ async function runResolvePanel(options: {
         });
       },
       openOutput: () => Promise.resolve(),
-      resizeToContent: () => {},
+      resizeToContent: (height: number) => { tamanosPedidos.push(height); },
       onProgress: () => {}
     }
   };
 
-  const sandbox = { window, document, console };
+  const sandbox = { window, document, console, ResizeObserver: window.ResizeObserver };
   createContext(sandbox);
   runInContext(await source("plugins/resolve/renderer.js"), sandbox);
 
@@ -453,7 +482,13 @@ async function runResolvePanel(options: {
     fallbackDisabled: elements.get("precision-fallback")!.disabled,
     pregunta,
     opciones,
-    transcripciones: sent.length
+    transcripciones: sent.length,
+    tamanosPedidos,
+    /** Cambia el alto del contenido y avisa, como haría el navegador de verdad. */
+    cambiarAltoDelContenido: (alto: number) => {
+      contenido.alto = alto;
+      avisarDeCambioDeTamano?.();
+    }
   };
 }
 
@@ -518,6 +553,35 @@ test("si la precisión pedida cabe, no se molesta a nadie", async () => {
   assert.equal(cabe.pregunta, "", "sin nada que decidir no hay pregunta");
   assert.equal(cabe.sent.precision, "float16");
   assert.equal(cabe.transcripciones, 1);
+});
+
+test("la ventana del panel crece con el contenido y —sobre todo— vuelve a encoger", async () => {
+  /**
+   * El defecto que reportó el usuario: «se auto expande pero no se auto comprime».
+   *
+   * La primera versión medía `documentElement.scrollHeight`, que vale **como mínimo** lo que mide la
+   * ventana. En cuanto la ventana crecía, ese número no podía volver a bajar: el panel se quedaba
+   * grande para siempre, con espacio muerto debajo. Ahora se mide la caja del `<main>`, que no sabe
+   * nada del tamaño de la ventana.
+   *
+   * Encoger es la mitad que faltaba, así que es la que esta prueba defiende de verdad.
+   */
+  const panel = await runResolvePanel({ precision: "float16", altoInicial: 520 });
+  assert.deepEqual(panel.tamanosPedidos.slice(0, 1), [520], "al arrancar pide lo que ocupa");
+
+  // Crece —un mensaje largo, la tarjeta de progreso— y la ventana lo sigue.
+  panel.cambiarAltoDelContenido(760);
+  assert.equal(panel.tamanosPedidos.at(-1), 760);
+
+  // Y encoge, que es lo que estaba roto.
+  panel.cambiarAltoDelContenido(430);
+  assert.equal(panel.tamanosPedidos.at(-1), 430, "tiene que poder VOLVER a un tamaño menor");
+
+  // Un cambio de un píxel no pide nada: el umbral es lo que impide el bucle
+  // redimensionar → observar → redimensionar.
+  const pedidosAntes = panel.tamanosPedidos.length;
+  panel.cambiarAltoDelContenido(431);
+  assert.equal(panel.tamanosPedidos.length, pedidosAntes, "un píxel no puede disparar un redimensionado");
 });
 
 test("las opciones de subtítulos del panel viajan en la petición, y una inválida no se inventa", async () => {
