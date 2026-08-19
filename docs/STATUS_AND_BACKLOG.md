@@ -719,3 +719,26 @@ Límite honesto: el resultado es una timeline nueva a la que el usuario tiene qu
 **Recomendación:** Ruta A primero — una pasada decide, y sale con los samples de B debajo del brazo. Si A pierde, B con los archivos ya en la mano.
 
 **Estado 18 de agosto de 2026, tras la pasada real:** Ruta A **muerta con medición** — desde Edit, cabezal verificado en el sitio, inserción idéntica en el final de la timeline. La API no permite elegir el fotograma; cerrado del todo. Ruta B (clon con respaldo) pasa a ser el único camino. La sonda corrió: DRT = Export tipo 1 (ZIP con XML editable, pista de subtítulos completa); los FCPXML no llevan captions. La importación manual del usuario CONFIRMÓ el formato (los cues aparecieron en su fotograma, texto intacto) y el ciclo quedó automatizado en el plugin (D-051): exportar DRT → mover cues dentro del ZIP → importar clon → verificar por la API → limpiar el original. Pendiente: primera pasada real del flujo completo.
+
+#### P1-22 — Pulido del flujo del plugin de Resolve: plan aprobado para ejecutar (escrito el 19 de agosto de 2026; AÚN SIN EJECUTAR, a petición del usuario)
+
+Cuatro frentes reportados por el usuario tras la primera pasada real de la Ruta B. Los diagnósticos de abajo salen del registro y de los archivos instalados, no de suposición.
+
+**A · Elegir «continuar con nf4» en la pregunta y estrellarse igual al arrancar.**
+Diagnóstico (medido): son dos mediciones de VRAM en momentos distintos. La pregunta se contesta con la memoria de ANTES del render; el motor vuelve a medir justo después del render, cuando Resolve todavía no soltó la VRAM del trabajo (1251–1276 MiB libres en los dos fallos registrados, 09:58 y 00:31), y el suelo de evidencia de nf4 son 2328 MiB. Reintentar a mano unos segundos después funciona — que es exactamente lo que confirma la carrera.
+Plan: espera activa antes de rendirse. Si al arrancar el motor local la VRAM está por debajo del suelo de la precisión pedida, sondear cada ~2 s hasta ~30 s a que suba (Resolve suelta la memoria del render en ese orden de tiempo), registrando la curva. Si no llega, el error actual tal cual. Vive en el arranque del proveedor local, parametrizado (invariante 14), con prueba unitaria del sondeo con reloj y sonda falsos. La pregunta del panel no cambia: preguntar antes de gastar el render sigue siendo correcto.
+
+**B · El clon se llamó «ruta-b-1d5da5b4-… subtitulada» en vez de «Timeline 4 · subtitulada».**
+Diagnóstico (medido): `ImportTimelineFromFile` ignora `importOptions.timelineName` para DRT y usa el NOMBRE DEL ARCHIVO. El clon se llamó exactamente como el archivo.
+Plan: el archivo se llama como debe llamarse la timeline. Subcarpeta por trabajo (`timeline-clones/<jobId>/`) para no pisar nada (invariante 7), y dentro `<base> · subtitulada.drt`, donde `<base>` es el nombre de la timeline actual QUITÁNDOLE cualquier sufijo «· subtitulada» previo — sin eso, la segunda tanda sobre un clon daría «subtitulada subtitulada», que el propio usuario anticipó. Nombre saneado con `sanitizeTimelineName`. La verificación por `GetName` ya existe y se queda.
+
+**C · La ventana del panel engorda al terminar y aparecen barras de desplazamiento.**
+Plan: la ventana se ajusta sola al contenido, sin barras. `ResizeObserver` sobre el cuerpo del panel → IPC → `setContentSize` en el main, con ancho fijo, tope de alto en el área de trabajo del monitor, umbral de unos píxeles y debounce para no entrar en bucle de redimensionado. CSS con `overflow: hidden`. El banco de Electron ya captura la ventana real: se le añade la medición de tamaño antes/después para probarlo.
+
+**D · Sincro no arranca sola al abrir el panel + arrancar SOLO el motor, no la app completa.**
+Diagnóstico (medido, y es la causa entera de la primera mitad): `engine.json` instalado **empieza con BOM UTF-8** —lo escribe PowerShell— y el `JSON.parse` del plugin lanza con BOM delante. `readEngineLauncher` se traga el error y devuelve null EN SILENCIO: en todo el registro no existe ni una sola línea «arrancando el motor». El autoarranque no falló nunca: nunca llegó a intentarse.
+Plan, en dos mitades:
+1. Leer `engine.json` quitando el BOM (y que el instalador lo escriba sin BOM), y **registrar** cuándo el lanzador no se puede leer — el silencio escondió esto durante días.
+2. Modo motor: flag `--nle-engine` en el main de escritorio que levanta el puente NLE y la cola SIN crear la ventana principal, con icono en la bandeja del sistema («Abrir Sincro Studio», «Salir»). `engine.json` pasa a incluir el flag. Decisiones a validar con el usuario antes de construir: qué pasa al cerrar Resolve (¿el motor queda vivo hasta que lo cierre desde la bandeja?) y qué pasa si después abre la app completa (segunda instancia → activar la existente y mostrarle la ventana).
+
+**Orden propuesto:** D1 (una línea, desbloquea el autoarranque hoy) → B (barato, medido) → A (carrera de VRAM) → C (ventana) → D2 (modo motor, el más grande).
