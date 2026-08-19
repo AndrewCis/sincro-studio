@@ -42,3 +42,34 @@ header strong,header small { display:block; } header strong { font-family:Georgi
 .ask p { margin: 0 0 8px; font-size: 12px; line-height: 1.45; }
 .ask-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 .ask-buttons button { flex: 1 1 auto; padding: 6px 10px; font-size: 12px; }
+
+/*
+ * La ventana se ajusta al contenido; el panel NUNCA enseña barras de desplazamiento.
+ *
+ * Al terminar una transcripción el panel crecía —mensaje largo, tarjeta de progreso, botón de
+ * abrir el SRT— y Windows le metía barras dentro: el usuario acababa desplazando un panel de 390
+ * píxeles para leer una frase. Ahora el alto real se mide en el renderer y la ventana se
+ * redimensiona sola (`resizeWindowToContent`), así que aquí sólo hay que impedir el desplazamiento.
+ *
+ * **La única excepción es la lista de pistas**, y es petición del usuario: con muchas pistas de
+ * audio esa caja llega a un tope y se desliza por dentro, en vez de estirar la ventana hasta salirse
+ * de la pantalla. Es la zona repetitiva del panel, así que es la que puede recortarse sin esconder
+ * nada que no se parezca a lo de al lado.
+ */
+html, body { overflow: hidden; }
+#tracks { max-height: 208px; overflow-y: auto; overscroll-behavior: contain; }
+#tracks::-webkit-scrollbar { width: 8px; }
+#tracks::-webkit-scrollbar-thumb { border-radius: 8px; background: #3a443c; }
+#tracks::-webkit-scrollbar-track { background: transparent; }
+
+/* Opciones de subtítulos: compactas y plegadas, para no engordar el panel (invariante 11). */
+.options { margin-top:10px; border:1px solid var(--line); border-radius:8px; background:#1b201c; }
+.options > summary { padding:8px 10px; cursor:pointer; font-size:11px; color:var(--muted); list-style:none; }
+.options > summary::-webkit-details-marker { display:none; }
+.options > summary::before { content:'▸ '; }
+.options[open] > summary::before { content:'▾ '; }
+.options-grid { display:grid; gap:8px; padding:0 10px 4px; }
+.options-grid label { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:10px; }
+.options-grid input { width:74px; padding:5px 7px; border:1px solid var(--line); border-radius:6px;
+  color:var(--ink); background:#252c26; font-size:11px; text-align:right; }
+.options-note { margin:0; padding:0 10px 10px; color:var(--muted); font-size:9px; line-height:1.4; }

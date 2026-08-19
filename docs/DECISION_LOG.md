@@ -650,3 +650,24 @@ La importación manual del usuario confirmó la mitad que faltaba de D-050: **el
 Mutaciones comprobadas: delta roto lo caza la verificación; verificación quitada lo caza la prueba del contenido del clon; borrar el original con el clon fallido tumba cuatro pruebas. El doble de Resolve exporta e importa **DRT reales** construidos con el mismo módulo, así que el formato se ejercita de verdad en la suite.
 
 **De paso:** el instalador copiaba una lista fija de módulos compartidos y `nle-drt.cjs` no estaba — el plugin instalado habría muerto en el `require`. Ahora copia todo `plugins/shared/*.cjs`; es la segunda vez que esa lista muerde.
+
+## D-052 — P1-22: el pulido del flujo del plugin, con dos fallos que estaban ocultos
+
+**Fecha:** 19 de agosto de 2026. **Estado:** implementado; pendiente la primera pasada real del usuario.
+
+Seis frentes reportados tras la primera pasada de la Ruta B. Dos de ellos eran defectos silenciosos que nadie habría encontrado leyendo el código.
+
+**A · Aceptar «continuar con nf4» y estrellarse igual: era una carrera, no falta de memoria.** La pregunta se contesta con la VRAM de **antes** del render; el motor vuelve a medir justo después, cuando Resolve todavía no la ha soltado. El registro tiene dos fallos así —1276 MiB libres a las 09:58, 1251 a las 00:31, con un suelo de 2328— y en los dos, reintentar a mano unos segundos después funcionó. Ahora el motor **espera** hasta 30 s sondeando cada 2, informando por el progreso, antes de rendirse. Es lo que el usuario hacía a mano.
+Sutileza que salió al probar: la espera sólo corre cuando el proveedor **es quien mide**. Con `computeCapabilities` inyectado manda quien llama —o ya midió, o está fijando un hardware de prueba— y volver a sondear ahí sería ignorar lo que nos dieron y, en la suite, esperar treinta segundos reales para leer siempre el mismo número.
+
+**B · El clon se llamaba «ruta-b-1d5da5b4-… subtitulada».** Medido: `ImportTimelineFromFile` **ignora** `importOptions.timelineName` para un DRT y usa el **nombre del archivo**. Ahora el archivo se llama como debe llamarse la timeline, en una subcarpeta por trabajo (invariante 7). Y `subtitledTimelineName` quita los sufijos previos, para que subtitular un clon no dé «· subtitulada · subtitulada» — lo anticipó el usuario antes de que ocurriera.
+
+**C · El panel engordaba y le salían barras.** La ventana se redimensiona sola: `ResizeObserver` mide `scrollHeight` y el proceso principal ajusta `setContentSize`, con tope en el área de trabajo del monitor y umbral para no entrar en bucle. **Excepción pedida por el usuario:** la lista de pistas es la única zona con desplazamiento propio, con tope de alto, para que veinte pistas de audio no estiren la ventana fuera de la pantalla.
+
+**D1 · El autoarranque del motor nunca funcionó, ni una vez.** `Set-Content -Encoding utf8` de PowerShell escribe **UTF-8 con BOM**; `JSON.parse` lanza con esos tres bytes delante; y el `catch` de `readEngineLauncher` devolvía `null` **en silencio**. En todo el registro del usuario no existe ni una línea «arrancando el motor»: nunca llegó a intentarse, durante días, mientras el panel le pedía abrir la aplicación a mano. Ahora el instalador escribe sin BOM, el plugin lo quita igualmente por si el archivo se escribió a mano, y **un `engine.json` ilegible se registra** con una muestra de sus primeros bytes. El `catch` mudo era el defecto real: el BOM sólo fue quien lo activó.
+
+**D2 · Modo motor, sin ninguna ventana.** `--nle-engine` levanta puente, cola e IPC y **no crea ninguna `BrowserWindow`**; lo único visible es el icono de la bandeja, que está porque un proceso sin forma de cerrarse a mano es peor que una ventana de más. El plugin lo arranca con `windowsHide: true`. Decisiones del usuario, aplicadas: **al cerrar Resolve el motor muere** —vigilancia por sondeo cada 5 s, y si hay trabajo en curso se espera a que termine antes de salir, porque el invariante 10 manda sobre la comodidad—, y **una sola instancia**: abrir la aplicación completa con el motor vivo muestra la ventana de ese mismo proceso en vez de arrancar otro que pelearía por el puerto y por la cola.
+
+**E · Opciones de subtítulos en el panel.** Sección plegable —el invariante 11 pide plugins compactos— con caracteres por línea, líneas por cue y separación mínima. Viajan por el contrato 4 del puente al **mismo compositor** que usa la aplicación (invariante 4). Un valor fuera de rango **no se recorta en silencio**: se queda fuera de la petición y el motor usa el de fábrica, porque recortarlo daría subtítulos que el usuario no pidió sin decírselo.
+
+Mutación comprobada en los seis: quitar el saneo del BOM, acumular sufijos, no esperar la memoria, devolver el desplazamiento al panel, no mandar las opciones y arrancar la app completa tumban pruebas.

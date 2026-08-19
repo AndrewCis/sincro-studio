@@ -15,6 +15,8 @@ const {
   marksEqual,
   msToFrames,
   planPlacementCorrection,
+  sanitizeTimelineName,
+  subtitledTimelineName,
   timecodeToFrames
 } = require("./nle-core.cjs");
 
@@ -433,10 +435,24 @@ const TIPO_EXPORT_DRT = 1;
  */
 async function clonarConCuesEnSuSitio({ timeline, mediaPool, rutaB, aterrizaje, delta, cuantos }) {
   if (!rutaB?.carpeta || !rutaB?.jobId) return { ok: false, motivo: "sin configuración de clonado" };
-  await mkdir(rutaB.carpeta, { recursive: true }).catch(() => {});
+  /**
+   * **El nombre del ARCHIVO es el nombre de la timeline.** Medido el 19 de agosto de 2026:
+   * `ImportTimelineFromFile` **ignora** `importOptions.timelineName` para un DRT y usa el nombre
+   * del archivo. Por eso el primer clon del usuario se llamó «ruta-b-1d5da5b4-474a-… subtitulada»:
+   * el nombre bonito se pedía por la opción que Resolve no mira.
+   *
+   * Y el nombre sale de `subtitledTimelineName`, que quita los sufijos previos: subtitular un clon
+   * tiene que dar «Patio tuerca · subtitulada» otra vez, no «· subtitulada · subtitulada».
+   *
+   * Cada trabajo escribe en su propia subcarpeta, así que dos tandas de la misma timeline nunca se
+   * pisan aunque el archivo se llame igual (invariante 7).
+   */
+  const nombreDelClon = sanitizeTimelineName(subtitledTimelineName(rutaB.timelineName));
+  const carpetaDelTrabajo = path.join(rutaB.carpeta, rutaB.jobId);
+  await mkdir(carpetaDelTrabajo, { recursive: true }).catch(() => {});
 
   // 1. Exportar la timeline tal cual está, con los cues nuestros dentro (al final).
-  const rutaExportada = path.join(rutaB.carpeta, `ruta-b-${rutaB.jobId}.drt`);
+  const rutaExportada = path.join(carpetaDelTrabajo, "original.drt");
   const exportada = await llamarResolve(timeline, "Export", rutaExportada, TIPO_EXPORT_DRT);
   const hueso = await medirArchivo(rutaExportada).catch(() => null);
   if (!hueso || hueso.size === 0) {
@@ -468,12 +484,13 @@ async function clonarConCuesEnSuSitio({ timeline, mediaPool, rutaB, aterrizaje, 
   // 3. Moverlos, todos o ninguno.
   const movido = moverCuesEnDrt(drt, nuestrosEnXml.map((de) => ({ de, a: de - delta })));
   if (!movido.ok) return { ok: false, motivo: movido.motivo };
-  const rutaClon = path.join(rutaB.carpeta, `ruta-b-${rutaB.jobId} subtitulada.drt`);
+  const rutaClon = path.join(carpetaDelTrabajo, `${nombreDelClon}.drt`);
   await escribirArchivo(rutaClon, movido.drt);
 
   // 4. Importar como timeline nueva y VERIFICAR por la API antes de anunciar nada.
-  const nombrePedido = `${rutaB.timelineName || "Timeline"} · subtitulada`;
-  const importada = await llamarResolve(mediaPool, "ImportTimelineFromFile", rutaClon, { timelineName: nombrePedido });
+  // La opción se manda igual —cuesta cero y otra versión podría empezar a mirarla—, pero el nombre
+  // que de verdad manda es el del archivo.
+  const importada = await llamarResolve(mediaPool, "ImportTimelineFromFile", rutaClon, { timelineName: nombreDelClon });
   const clon = importada.ok ? importada.valor : null;
   if (!clon) {
     return { ok: false, motivo: `Resolve no importó el clon (${importada.ok ? "devolvió vacío" : errorText(importada.error)})` };
@@ -497,7 +514,7 @@ async function clonarConCuesEnSuSitio({ timeline, mediaPool, rutaB, aterrizaje, 
     };
   }
   const nombreReal = describeValue((await llamarResolve(clon, "GetName")).valor);
-  return { ok: true, nombre: nombreReal === "undefined" ? nombrePedido : nombreReal, primerFotograma: objetivos[0] };
+  return { ok: true, nombre: nombreReal === "undefined" ? nombreDelClon : nombreReal, primerFotograma: objetivos[0] };
 }
 
 async function colocarSrt(contexto, peticion) {

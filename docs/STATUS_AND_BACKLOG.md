@@ -751,4 +751,4 @@ Hoy el panel sólo elige idioma, motor y precisión; el resto de la composición
 
 **Orden propuesto:** D1 (una línea, desbloquea el autoarranque hoy) → B (barato, medido) → A (carrera de VRAM) → C (ventana) → E (opciones en el panel) → D2 (modo motor, el más grande).
 
-**Estado: plan completo y aprobado en sus respuestas, PENDIENTE de la orden de ejecución del usuario.**
+**Estado: EJECUTADO el 19 de agosto de 2026** (D-052). Los seis frentes implementados, con mutación comprobada en cada uno. Pendiente: la primera pasada real del usuario con el modo motor y las opciones del panel.

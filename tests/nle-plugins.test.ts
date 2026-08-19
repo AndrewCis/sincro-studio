@@ -67,6 +67,39 @@ test("Resolve plugin stays compact, dark, and restores track state", async () =>
   assert.match(main, /exportarMuestrasDeTimeline/u);
   assert.match(main, /EXPORT_DRT/u);
   assert.match(main, /EXPORT_FCPXML_1_10/u);
+
+  /**
+   * **D1 · El BOM de `engine.json`.** Es el fallo que tuvo el autoarranque roto días en silencio:
+   * PowerShell escribe UTF-8 con BOM, `JSON.parse` lanza con esos tres bytes delante y el `catch`
+   * devolvía null sin decir nada. En el registro del usuario no había ni una línea «arrancando el
+   * motor»: nunca llegó a intentarse. Se exige quitar el BOM al leer, escribirlo sin BOM al
+   * instalar, y **registrar** cuando el lanzador no se pueda leer.
+   */
+  assert.match(main, /replace\(\/\^\\ufeff\/u, ""\)/u, "el BOM se quita antes de parsear");
+  assert.match(main, /engine\.json no se pudo interpretar/u, "y un engine.json ilegible se registra");
+  const instalador = await source("scripts/install-resolve-plugin.ps1");
+  assert.match(instalador, /UTF8Encoding\(\$false\)/u, "el instalador escribe engine.json sin BOM");
+  assert.doesNotMatch(instalador, /engine\.json"\) -Encoding utf8/u, "Set-Content -Encoding utf8 pone BOM");
+
+  /** **D2 · Modo motor:** se arranca con el flag y sin ventana de consola. */
+  assert.match(main, /spawn\(launcher, \["--nle-engine"\][\s\S]{0,80}windowsHide: true/u);
+
+  /**
+   * **C · La ventana se ajusta al contenido.** El panel crecía al terminar y Windows le metía
+   * barras: desplazar un panel de 390 px para leer una frase es lo contrario de compacto.
+   */
+  assert.match(main, /ipcMain\.on\("sincro:resize"/u);
+  assert.match(main, /setContentSize\(ancho, alto\)/u);
+  const estilos = await source("plugins/resolve/styles.css");
+  assert.match(estilos, /html, body \{ overflow: hidden; \}/u, "el panel nunca se desliza");
+  assert.match(estilos, /#tracks \{[^}]*overflow-y: auto/u, "la lista de pistas SÍ, y es la única");
+
+  /** **E · Opciones de subtítulos en el panel**, plegadas para no engordarlo (invariante 11). */
+  assert.match(html, /<details id="subtitle-options"/u);
+  assert.match(html, /id="chars-per-line"/u);
+  assert.match(html, /id="max-lines"/u);
+  assert.match(html, /id="min-gap"/u);
+  assert.ok(panel.includes("function opcionesDeSubtitulos()"), "y el panel las lee");
 });
 
 test("la salida de audio se configura con una escalera que deja constancia de cada intento", async () => {
@@ -331,11 +364,14 @@ async function runResolvePanel(options: {
   preflight?: Record<string, unknown>;
   /** Qué botón pulsa el usuario en la pregunta, por su texto. */
   responde?: RegExp;
+  /** Lo que el usuario escribió en las opciones de subtítulos, por id de campo. */
+  opciones?: Record<string, string>;
 }): Promise<PanelRun> {
   const ids = [
     "message", "tracks", "timeline-name", "project-name", "engine-status", "provider", "locale",
     "precision", "precision-fallback", "transcribe", "refresh", "open-output", "progress-card",
-    "progress-detail", "progress-value", "progress-bar", "ask", "ask-text", "ask-buttons"
+    "progress-detail", "progress-value", "progress-bar", "ask", "ask-text", "ask-buttons",
+    "chars-per-line", "max-lines", "min-gap"
   ];
   const elements = new Map(ids.map((id) => [id, fakeElement(id)]));
   for (const element of elements.values()) element.parentElement = fakeElement();
@@ -343,10 +379,18 @@ async function runResolvePanel(options: {
   elements.get("provider")!.value = options.provider ?? "local";
   elements.get("precision")!.value = options.precision;
   elements.get("precision-fallback")!.checked = options.fallbackChecked ?? true;
+  // Los valores por defecto son los del HTML; la prueba puede pisarlos.
+  elements.get("chars-per-line")!.value = "42";
+  elements.get("max-lines")!.value = "2";
+  elements.get("min-gap")!.value = "80";
+  for (const [id, valor] of Object.entries(options.opciones ?? {})) elements.get(id)!.value = valor;
 
   const sent: Array<Record<string, unknown>> = [];
   const documentListeners = new Map<string, Listener>();
   const document = {
+    // La ventana se mide con `documentElement.scrollHeight`; sin esto el panel reventaba al arrancar.
+    documentElement: { scrollHeight: 640 },
+    body: fakeElement("body"),
     addEventListener: (name: string, fn: Listener) => { documentListeners.set(name, fn); },
     createElement: () => fakeElement(),
     querySelector: (selector: string) => elements.get(selector.replace("#", "")) ?? fakeElement()
@@ -376,6 +420,7 @@ async function runResolvePanel(options: {
         });
       },
       openOutput: () => Promise.resolve(),
+      resizeToContent: () => {},
       onProgress: () => {}
     }
   };
@@ -473,6 +518,32 @@ test("si la precisión pedida cabe, no se molesta a nadie", async () => {
   assert.equal(cabe.pregunta, "", "sin nada que decidir no hay pregunta");
   assert.equal(cabe.sent.precision, "float16");
   assert.equal(cabe.transcripciones, 1);
+});
+
+test("las opciones de subtítulos del panel viajan en la petición, y una inválida no se inventa", async () => {
+  /**
+   * Pedido del usuario: poder componer desde el plugin sin salir a la aplicación. Lo que se exige
+   * aquí es lo que hace que sirva: que lo elegido LLEGUE. Y que un campo imposible se quede fuera
+   * en vez de corregirse solo — corregirlo daría subtítulos que él no pidió sin decírselo, y el
+   * motor tiene valores de fábrica precisamente para eso.
+   */
+  const elegido = await runResolvePanel({
+    precision: "float16",
+    opciones: { "chars-per-line": "37", "max-lines": "3", "min-gap": "120" }
+  });
+  assert.equal(elegido.sent.charactersPerLine, 37);
+  assert.equal(elegido.sent.maxLines, 3);
+  assert.equal(elegido.sent.minGapMs, 120);
+
+  // Fuera de rango y vacío: no viajan, y el motor compone con lo de fábrica.
+  const imposible = await runResolvePanel({
+    precision: "float16",
+    opciones: { "chars-per-line": "999", "max-lines": "", "min-gap": "-5" }
+  });
+  assert.equal(imposible.sent.charactersPerLine, undefined, "80 es el máximo: 999 no se recorta a 80");
+  assert.equal(imposible.sent.maxLines, undefined);
+  assert.equal(imposible.sent.minGapMs, undefined);
+  assert.equal(imposible.transcripciones, 1, "y aun así se transcribe: no es un error, es un defecto");
 });
 
 test("elegir «Calidad máxima» en el panel de Resolve NO enciende la bajada automática", async () => {

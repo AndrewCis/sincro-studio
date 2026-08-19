@@ -1,6 +1,6 @@
 "use strict";
 
-const { app, BrowserWindow, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, ipcMain, screen, shell } = require("electron");
 const { spawn } = require("child_process");
 const { randomUUID } = require("crypto");
 const { mkdir, open, readFile, readdir, stat, writeFile } = require("fs/promises");
@@ -245,10 +245,37 @@ async function bridgeRequest(route, options = {}) {
  * mano, o de una versión anterior— no se arranca nada y se pide abrirla, que es lo que ya pasaba.
  */
 async function readEngineLauncher() {
+  const ruta = path.join(__dirname, "engine.json");
+  let crudo;
   try {
-    const config = JSON.parse(await readFile(path.join(__dirname, "engine.json"), "utf8"));
-    return typeof config.launcher === "string" && config.launcher.length > 0 ? config.launcher : null;
-  } catch {
+    crudo = await readFile(ruta, "utf8");
+  } catch (error) {
+    log.error("no hay engine.json: el motor no se puede arrancar solo", error);
+    return null;
+  }
+  try {
+    /**
+     * **Se quita el BOM antes de parsear, y esto no es cosmética: era el fallo entero.**
+     *
+     * `Set-Content -Encoding utf8` de Windows PowerShell escribe UTF-8 **con BOM**, y `JSON.parse`
+     * lanza con esos tres bytes delante («Unexpected token »). El `catch` de la versión anterior
+     * devolvía `null` en silencio, así que `ensureEngine` se rendía sin decir nada: en todo el
+     * registro del usuario no existe ni una línea «arrancando el motor». El autoarranque no falló
+     * nunca — **nunca llegó a intentarse**, durante días.
+     *
+     * El instalador ya no pone BOM, pero esto se queda: un engine.json escrito a mano con el Bloc
+     * de notas también lo lleva, y el arreglo cuesta una llamada.
+     */
+    // El escape y no el carácter: un BOM literal aquí sería invisible en el editor, y el siguiente
+    // que lea esta línea no podría saber qué se está quitando.
+    const config = JSON.parse(crudo.replace(/^\ufeff/u, ""));
+    const launcher = typeof config.launcher === "string" && config.launcher.length > 0 ? config.launcher : null;
+    if (!launcher) log.error("engine.json no trae la ruta del lanzador", { claves: Object.keys(config).join(", ") });
+    return launcher;
+  } catch (error) {
+    // Se registra el error Y una muestra corta del archivo: sin ella, «JSON no válido» no dice si
+    // el problema es un BOM, un archivo a medio escribir o una ruta con comillas mal escapadas.
+    log.error(`engine.json no se pudo interpretar (empieza por: ${JSON.stringify(crudo.slice(0, 12))})`, error);
     return null;
   }
 }
@@ -286,7 +313,14 @@ async function ensureEngine() {
   engineStart = (async () => {
     log.info(`arrancando el motor: ${launcher}`);
     try {
-      spawn(launcher, [], { detached: true, stdio: "ignore", windowsHide: false }).unref();
+      /**
+       * Se arranca en **modo motor**: sin ventana de la aplicación, sólo el puente y la bandeja.
+       *
+       * Antes abría la aplicación completa encima del montaje del usuario, que tenía que apartarla
+       * cada vez. Y `windowsHide` pasa a `true`: aunque el lanzador esté compilado como aplicación
+       * de interfaz, un destello de consola al arrancar es justo lo que el usuario pidió evitar.
+       */
+      spawn(launcher, ["--nle-engine"], { detached: true, stdio: "ignore", windowsHide: true }).unref();
     } catch (error) {
       log.error("no se pudo arrancar el motor", error);
       return false;
@@ -315,7 +349,7 @@ async function ensureEngine() {
  * en un sitio que no es. Un desajuste que produce un resultado incorrecto tiene que detenerse aquí,
  * antes de gastarle al usuario el render y la transcripción, y no degradar en silencio.
  */
-const CONTRATO_NECESARIO = 3;
+const CONTRATO_NECESARIO = 4;
 
 function comprobarContrato(status) {
   const contrato = Number(status?.contract) || 0;
@@ -1107,6 +1141,11 @@ async function transcribe(_event, request) {
       // que un panel anterior a este ajuste siga funcionando con la de fábrica.
       ...(request.precision ? { precision: request.precision } : {}),
       ...(request.precisionFallback === true ? { precisionFallback: true } : {}),
+      // Composición elegida en el panel (contrato 4). Sólo viaja lo que el panel mandó: ausencia es
+      // «usa el valor de fábrica», que es lo que hacía antes de existir esta sección.
+      ...(Number.isInteger(request.charactersPerLine) ? { charactersPerLine: request.charactersPerLine } : {}),
+      ...(Number.isInteger(request.maxLines) ? { maxLines: request.maxLines } : {}),
+      ...(Number.isInteger(request.minGapMs) ? { minGapMs: request.minGapMs } : {}),
       placementOffsetMs: rendered.placementOffsetMs,
       // Con marcas In/Out, Resolve entrega el audio ya recortado desde la marca de entrada, así que
       // el motor **no** debe volver a saltar ese offset dentro del archivo: se comería el principio
@@ -1175,6 +1214,24 @@ function registerIpc() {
   // Todo manejador pasa por `log.guard`: una excepción en el proceso principal llegaba al panel como
   // un mensaje suelto que desaparecía al pulsar cualquier otra cosa, y no quedaba rastro de ella.
   ipcMain.handle("resolve:get-context", log.guard("get-context", getContext));
+  /**
+   * El panel pide el alto que necesita y la ventana se lo da, con dos topes.
+   *
+   * El de arriba es el área de trabajo del monitor —una ventana más alta que la pantalla es peor que
+   * una con barras— y el de abajo es el mínimo del propio panel. El ancho no se toca: el plugin es
+   * una columna estrecha a propósito (invariante 11) y dejar que el contenido lo estire acabaría con
+   * un panel del ancho de la pantalla.
+   */
+  ipcMain.on("sincro:resize", (_event, height) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const pedido = Math.ceil(Number(height));
+    if (!Number.isFinite(pedido) || pedido <= 0) return;
+    const pantalla = screen.getDisplayMatching(mainWindow.getBounds()).workAreaSize;
+    const [ancho, altoActual] = mainWindow.getContentSize();
+    const alto = Math.max(360, Math.min(pedido, pantalla.height - 40));
+    if (Math.abs(alto - altoActual) < 4) return;
+    mainWindow.setContentSize(ancho, alto);
+  });
   ipcMain.handle("sincro:bridge-status", log.guard("bridge-status", bridgeStatus));
   // Qué va a pasar con la memoria ANTES de empezar, para que el panel pueda preguntar en vez de que
   // el motor baje la precisión por su cuenta y se cuente cuando el SRT ya está entregado.
@@ -1191,7 +1248,7 @@ function createWindow() {
     width: 390,
     height: 610,
     minWidth: 340,
-    minHeight: 520,
+    minHeight: 360,
     useContentSize: true,
     backgroundColor: "#111411",
     title: "Sincro Studio",

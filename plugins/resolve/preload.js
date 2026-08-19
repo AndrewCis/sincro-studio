@@ -6,6 +6,9 @@ contextBridge.exposeInMainWorld("sincroResolve", {
   getContext: () => ipcRenderer.invoke("resolve:get-context"),
   refreshBridge: () => ipcRenderer.invoke("sincro:bridge-status"),
   preflight: (precision) => ipcRenderer.invoke("sincro:preflight", precision),
+  // Sin respuesta: el panel pide el tamaño y sigue con lo suyo. Esperar una confirmación aquí sólo
+  // serviría para encadenar redimensionados.
+  resizeToContent: (height) => ipcRenderer.send("sincro:resize", height),
   transcribe: (request) => ipcRenderer.invoke("sincro:transcribe", request),
   openOutput: (path) => ipcRenderer.invoke("sincro:open-output", path),
   onProgress: (listener) => {

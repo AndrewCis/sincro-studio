@@ -31,6 +31,31 @@ function recommendTrackSelection(tracks) {
   return available.slice(0, 1).map((track) => track.index);
 }
 
+/** El sufijo que este plugin le pone a una timeline clonada. Un solo sitio, para poder quitarlo. */
+const SUFIJO_SUBTITULADA = " · subtitulada";
+
+/**
+ * El nombre base de una timeline, sin los sufijos que este plugin le haya puesto antes.
+ *
+ * Sin esto, subtitular un clon daría «Patio tuerca · subtitulada · subtitulada», y a la tercera
+ * tanda el nombre sería impresentable. El usuario lo anticipó antes de que ocurriera.
+ *
+ * Se quitan **todos** los sufijos acumulados, no sólo el último: un proyecto que ya venía con dos
+ * pegados —de una versión anterior que no los limpiaba— tiene que poder volver a su nombre real.
+ */
+function timelineBaseName(nombre) {
+  let base = String(nombre ?? "").trim();
+  while (base.toLowerCase().endsWith(SUFIJO_SUBTITULADA.toLowerCase())) {
+    base = base.slice(0, -SUFIJO_SUBTITULADA.length).trim();
+  }
+  return base || "Timeline";
+}
+
+/** Cómo se llamará el clon de una timeline. Un solo sitio: el archivo y la timeline usan lo mismo. */
+function subtitledTimelineName(nombre) {
+  return `${timelineBaseName(nombre)}${SUFIJO_SUBTITULADA}`;
+}
+
 function sanitizeTimelineName(value) {
   const cleaned = String(value || "Timeline")
     .replace(/[<>:"/\\|?*\u0000-\u001f]/gu, "-")
@@ -898,6 +923,8 @@ const api = {
   recommendTrackSelection,
   renderOutputVerdict,
   sanitizeTimelineName,
+  subtitledTimelineName,
+  timelineBaseName,
   trackRoleLabel,
   selectDictionaryValue,
   timecodeToFrames,

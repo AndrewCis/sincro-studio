@@ -40,7 +40,15 @@ foreach ($shared in $sharedNames) {
 # la aplicación, que es el comportamiento anterior; no se inventa una ruta.
 $launcher = Join-Path $RepositoryRoot "Sincro Studio.exe"
 if (Test-Path -LiteralPath $launcher -PathType Leaf) {
-  @{ launcher = $launcher } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $pluginRoot "engine.json") -Encoding utf8
+  # **UTF-8 SIN BOM, y a mano.** `Set-Content -Encoding utf8` de Windows PowerShell 5.1 escribe el
+  # BOM, y `JSON.parse` del plugin lanza con esos tres bytes delante: el autoarranque del motor
+  # estuvo roto días por esto, en silencio. `WriteAllText` con un UTF8Encoding($false) no lo pone.
+  $json = @{ launcher = $launcher } | ConvertTo-Json
+  [System.IO.File]::WriteAllText(
+    (Join-Path $pluginRoot "engine.json"),
+    $json,
+    (New-Object System.Text.UTF8Encoding($false))
+  )
   Write-Output "Motor apuntado en: $launcher"
 } else {
   Write-Warning "No se encontró '$launcher'. El plugin pedirá abrir Sincro Studio a mano. Ejecuta 'pnpm build' y vuelve a instalar."

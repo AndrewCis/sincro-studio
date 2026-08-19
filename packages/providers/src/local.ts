@@ -225,6 +225,61 @@ function precisionMemory(
 }
 
 /** Lo que se sabe de la memoria antes de empezar. Puro: recibe el hardware ya observado. */
+/**
+ * Cuánto se espera a que el acelerador suelte memoria antes de rendirse, y cada cuánto se mira.
+ *
+ * **Son parámetros del motor, no constantes de fe** (invariante 14), y salen de una medición: el
+ * plugin de Resolve renderiza el audio y arranca el motor inmediatamente después, cuando Resolve
+ * todavía no ha soltado la VRAM del render. El registro del usuario tiene dos fallos así —1276 MiB
+ * libres a las 09:58, 1251 a las 00:31, con un suelo de 2328— y en los dos, reintentar a mano unos
+ * segundos después funcionó. Eso no es falta de memoria: es una carrera.
+ */
+export const LOCAL_ENGINE_MEMORY_WAIT_MS = 30_000;
+export const LOCAL_ENGINE_MEMORY_POLL_MS = 2_000;
+
+/**
+ * Espera a que haya memoria suficiente para la precisión pedida, y dice qué pasó.
+ *
+ * Recibe con qué volver a mirar y con qué dormir, así que la carrera se prueba entera sin hardware
+ * y sin gastar treinta segundos de reloj real.
+ *
+ * Sólo espera mientras el veredicto sea `below-evidence`, que es el único que detiene. En cuanto hay
+ * evidencia de que el motor arrancaría, se sigue: entre el pico medido y el requisito extrapolado se
+ * transcribe igual, y eso ya estaba decidido (D-040).
+ */
+export async function waitForLocalEngineMemory(options: {
+  precision: TranscriptionPrecision;
+  observe: () => Promise<ComputeCapabilities | null>;
+  sleep: (ms: number) => Promise<void>;
+  now: () => number;
+  onWait?: (info: { waitedMs: number; freeMiB: number | null; requiredMiB: number; deviceName: string }) => void;
+  waitMs?: number;
+  pollMs?: number;
+}): Promise<{ report: LocalEngineMemoryReport | null; waitedMs: number; attempts: number }> {
+  const limite = options.waitMs ?? LOCAL_ENGINE_MEMORY_WAIT_MS;
+  const paso = options.pollMs ?? LOCAL_ENGINE_MEMORY_POLL_MS;
+  const empezo = options.now();
+  let capabilities = await options.observe();
+  let attempts = 1;
+  let report = capabilities ? localEngineMemoryReport(capabilities, options.precision) : null;
+
+  while (report && report.requested.outcome === "below-evidence") {
+    const esperado = options.now() - empezo;
+    if (esperado >= limite) break;
+    options.onWait?.({
+      waitedMs: esperado,
+      freeMiB: report.freeMiB,
+      requiredMiB: report.requested.requiredMiB,
+      deviceName: report.deviceName
+    });
+    await options.sleep(Math.min(paso, limite - esperado));
+    capabilities = await options.observe();
+    attempts += 1;
+    report = capabilities ? localEngineMemoryReport(capabilities, options.precision) : null;
+  }
+  return { report, waitedMs: options.now() - empezo, attempts };
+}
+
 export function localEngineMemoryReport(
   capabilities: ComputeCapabilities,
   precision: TranscriptionPrecision = DEFAULT_TRANSCRIPTION_PRECISION
@@ -419,7 +474,57 @@ export class LocalAsrProvider implements TranscriptionProvider {
     const precision = this.#options.precision ?? DEFAULT_TRANSCRIPTION_PRECISION;
     const launcher = this.#options.launchedFrom ?? "app";
     if (capabilities) {
-      const report = localEngineMemoryReport(capabilities, precision);
+      /**
+       * **Antes de rendirse por memoria, se espera a que la suelten.**
+       *
+       * El caso que lo motiva es el plugin de Resolve: renderiza el audio y arranca el motor acto
+       * seguido, con la VRAM del render todavía retenida. Rendirse en ese instante le decía al
+       * usuario que no cabía un trabajo que sí cabe —lo comprobó él reintentando a mano— y encima
+       * después de haberle aceptado la pregunta de bajar la precisión, que es la peor manera de
+       * fallar: pedirle una decisión y estrellarse igual.
+       *
+       * Sólo se espera si el veredicto detiene; con memoria suficiente esto no cuesta nada.
+       */
+      let report = localEngineMemoryReport(capabilities, precision);
+      /**
+       * Sólo se espera cuando **este proveedor** es quien mide.
+       *
+       * Con `computeCapabilities` inyectado manda quien llama: o ya midió, o está probando con un
+       * hardware fijo. Volver a sondear ahí sería ignorar lo que nos dieron y, en las pruebas,
+       * esperar treinta segundos de reloj real para leer siempre el mismo número.
+       */
+      const medimosNosotros = this.#options.computeCapabilities === undefined;
+      if (medimosNosotros && report.requested.outcome === "below-evidence") {
+        const espera = await waitForLocalEngineMemory({
+          precision,
+          observe: () => detectComputeCapabilities(),
+          sleep: (ms) => new Promise<void>((listo) => { setTimeout(listo, ms); }),
+          now: () => Date.now(),
+          onWait: ({ waitedMs, freeMiB, requiredMiB, deviceName }) => {
+            request.onProgress?.({
+              provider: "local",
+              stage: "vad",
+              fraction: null,
+              detail: `Esperando a que se libere memoria en ${deviceName}: hay ${Math.round(freeMiB ?? 0)} MiB `
+                + `y hacen falta ${requiredMiB}. Suele pasar al transcribir desde un NLE, que acaba de `
+                + `renderizar. Llevamos ${Math.round(waitedMs / 1_000)} s esperando.`,
+              code: "local_memory_waiting"
+            });
+          }
+        });
+        if (espera.report) report = espera.report;
+        if (espera.waitedMs > 0) {
+          request.onProgress?.({
+            provider: "local",
+            stage: "vad",
+            fraction: null,
+            detail: report.requested.outcome === "below-evidence"
+              ? `No se liberó memoria suficiente en ${Math.round(espera.waitedMs / 1_000)} s.`
+              : `Memoria liberada tras ${Math.round(espera.waitedMs / 1_000)} s; se empieza.`,
+            code: "local_memory_waited"
+          });
+        }
+      }
       // Sólo se detiene por debajo del punto donde se vio funcionar. Entre ese punto y el requisito
       // el motor arranca: está medido que arranca —float16 transcribió con 2.559 MiB libres, más
       // apretado que los 2.669 con los que a este usuario se le denegó— y bloquear ahí era un falso

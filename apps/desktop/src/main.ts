@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { rm, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell, Tray } from "electron";
 import { commandFailureDetail, resolveMediaBinary, runCommand, sanitizeBaseName } from "../../../packages/media-core/src/index.js";
 import {
   checkDiskSpace,
@@ -581,8 +581,14 @@ async function executeNleJob(
     locale: request.locale,
     startSeconds,
     durationSeconds: Math.max(1, Math.ceil(availableSeconds)),
-    charactersPerLine: 42,
-    maxLines: 2,
+    /**
+     * La composición sale del panel del NLE cuando la manda (contrato 4); si no, los valores de
+     * fábrica de siempre. **Nunca se inventa un número intermedio**: o lo eligió el usuario o es el
+     * valor por defecto, y las dos cosas se distinguen leyendo esta línea.
+     */
+    charactersPerLine: request.charactersPerLine ?? 42,
+    maxLines: request.maxLines ?? 2,
+    ...(request.minGapMs === undefined ? {} : { minGapMs: request.minGapMs }),
     outputFormat: "srt",
     translationTarget: null,
     // La precisión la elige el panel del NLE, que es donde está la persona. Ausente significa la de
@@ -1300,6 +1306,115 @@ function hardenWebContents(contents: Electron.WebContents): void {
 
 app.on("web-contents-created", (_event, contents) => hardenWebContents(contents));
 
+/**
+ * Modo motor: Sincro Studio corriendo **sin ninguna ventana**, sólo para servir al plugin del NLE.
+ *
+ * El plugin de Resolve arranca la aplicación para poder transcribir, y hasta ahora eso abría la
+ * ventana completa encima del montaje: el usuario tenía que apartarla cada vez. Con `--nle-engine`
+ * se levanta lo mismo de siempre —puente, cola, IPC— y no se crea ninguna `BrowserWindow`.
+ *
+ * **Cero ventanas, garantizado**, que es lo que pidió el usuario. Electron no crea ninguna por su
+ * cuenta: una ventana existe si alguien la construye, y en este modo nadie lo hace. Lo único visible
+ * es el icono de la bandeja, y está porque un proceso sin ninguna forma de cerrarse a mano es peor
+ * que una ventana de más.
+ */
+const MODO_MOTOR = process.argv.includes("--nle-engine");
+let bandeja: Tray | null = null;
+
+/**
+ * Cada cuánto se mira si DaVinci Resolve sigue vivo, en el modo motor.
+ *
+ * El usuario lo pidió explícito: al cerrar Resolve, el motor muere. Sondear es lo único que se
+ * puede hacer —no hay notificación de cierre entre procesos ajenos— y cinco segundos es barato:
+ * es un listado de procesos, no trabajo real.
+ */
+const VIGILANCIA_DE_RESOLVE_MS = 5_000;
+
+/** Nombres del ejecutable de Resolve por plataforma. Windows es el caso implementado y medido. */
+const PROCESO_DE_RESOLVE = process.platform === "win32" ? "Resolve.exe" : "Resolve";
+
+async function resolveSigueVivo(): Promise<boolean> {
+  try {
+    if (process.platform === "win32") {
+      const salida = await runCommand("tasklist", ["/FI", `IMAGENAME eq ${PROCESO_DE_RESOLVE}`, "/NH"]);
+      return salida.stdout.includes(PROCESO_DE_RESOLVE);
+    }
+    const salida = await runCommand("pgrep", ["-x", PROCESO_DE_RESOLVE]);
+    return salida.stdout.trim().length > 0;
+  } catch {
+    /**
+     * Si no se puede mirar, se asume que **sigue vivo**.
+     *
+     * El error tiene una sola dirección segura: dar por muerto a Resolve por un fallo de `tasklist`
+     * mataría el motor en mitad de una transcripción del usuario. Quedarse de más sólo cuesta un
+     * proceso en la bandeja que él puede cerrar.
+     */
+    return true;
+  }
+}
+
+/**
+ * Vigila Resolve y apaga el motor cuando desaparece, **sin tirar el trabajo en curso**.
+ *
+ * Si hay una transcripción corriendo se espera a que termine antes de salir: el invariante 10 exige
+ * conservar checkpoints válidos, y matar el proceso a mitad para cumplir «muere con Resolve» sería
+ * cambiar una molestia por una pérdida de trabajo. El usuario cerró Resolve; no pidió tirar la
+ * transcripción que acababa de lanzar.
+ */
+function vigilarResolve(): void {
+  const reloj = setInterval(() => {
+    void (async () => {
+      if (await resolveSigueVivo()) return;
+      if (controllers.size > 0) {
+        console.info("[motor] Resolve se cerró, pero hay trabajo en curso: se espera a que termine.");
+        return;
+      }
+      console.info("[motor] Resolve se cerró y no queda trabajo: el motor se apaga.");
+      clearInterval(reloj);
+      app.quit();
+    })();
+  }, VIGILANCIA_DE_RESOLVE_MS);
+  reloj.unref?.();
+}
+
+/** El icono de la bandeja: lo único visible del modo motor, y la forma de cerrarlo a mano. */
+function crearBandeja(): void {
+  try {
+    bandeja = new Tray(join(app.getAppPath(), "assets", "icon.png"));
+  } catch {
+    // Sin icono no se monta la bandeja, pero el motor sigue sirviendo: es un adorno útil, no una
+    // pieza del funcionamiento. Y se dice, para que «no aparece el icono» no sea un misterio.
+    console.warn("[motor] No se pudo crear el icono de la bandeja; el motor sigue corriendo.");
+    return;
+  }
+  bandeja.setToolTip("Sincro Studio · motor para DaVinci Resolve");
+  bandeja.setContextMenu(Menu.buildFromTemplate([
+    { label: "Abrir Sincro Studio", click: () => { mostrarVentanaPrincipal(); } },
+    { type: "separator" },
+    { label: "Salir", click: () => { app.quit(); } }
+  ]));
+  bandeja.on("double-click", () => { mostrarVentanaPrincipal(); });
+}
+
+/**
+ * Trae al frente la ventana principal, creándola si en este modo todavía no existe.
+ *
+ * Es lo que hace que «una sola instancia» sea cierto: con el motor ya corriendo, abrir la aplicación
+ * completa no arranca un segundo proceso —que pelearía por el puerto del puente y por la cola— sino
+ * que le enseña al usuario la ventana de este mismo.
+ */
+function mostrarVentanaPrincipal(): void {
+  const abiertas = BrowserWindow.getAllWindows();
+  if (abiertas.length === 0) {
+    createWindow();
+    return;
+  }
+  const ventana = abiertas[0]!;
+  if (ventana.isMinimized()) ventana.restore();
+  ventana.show();
+  ventana.focus();
+}
+
 function createWindow(): void {
   const preload = fileURLToPath(new URL("./preload.cjs", import.meta.url));
   const window = new BrowserWindow({
@@ -1341,6 +1456,19 @@ function createWindow(): void {
     ? window.loadURL(developmentUrl)
     : window.loadFile(bundledIndexPath);
   void loading.catch((error: unknown) => console.error("[renderer] Error de carga:", error));
+}
+
+/**
+ * Una sola instancia, y la segunda enseña la ventana de la primera.
+ *
+ * Sin esto, con el motor corriendo el usuario abriría un SEGUNDO proceso que pelearía por el puerto
+ * del puente y por la misma base de datos de la cola. Decisión confirmada por el usuario: abrir la
+ * aplicación completa con el motor vivo tiene que mostrar la ventana de ese mismo motor.
+ */
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", () => { mostrarVentanaPrincipal(); });
 }
 
 void app.whenReady().then(async () => {
@@ -1393,7 +1521,18 @@ void app.whenReady().then(async () => {
   await nleBridge.start().catch((error: unknown) => {
     console.error("[nle] No se pudo iniciar el puente local:", error);
   });
-  createWindow();
+  /**
+   * En modo motor no se crea ninguna ventana: sólo la bandeja y la vigilancia de Resolve.
+   *
+   * El puente ya está levantado unas líneas más arriba, que es lo único que el plugin necesita.
+   */
+  if (MODO_MOTOR) {
+    crearBandeja();
+    vigilarResolve();
+    console.info("[motor] Sincro Studio corriendo en modo motor, sin ventana.");
+  } else {
+    createWindow();
+  }
   // Si la aplicación se cerró de golpe mientras imprimía un informe, el HTML temporal se quedó en el
   // disco con los subtítulos del usuario dentro. Se limpia al arrancar, que es el único momento en
   // el que se sabe que no hay ninguno imprimiéndose. El error no se enseña con su ruta: lleva el
@@ -1408,6 +1547,14 @@ void app.whenReady().then(async () => {
 });
 
 app.on("window-all-closed", () => {
+  /**
+   * En modo motor, cerrar la ventana **no** apaga nada.
+   *
+   * El usuario puede abrir la aplicación completa desde la bandeja, mirar la cola y volver a
+   * cerrarla; el motor tiene que seguir sirviéndole al plugin. Quien decide cuándo muere es Resolve
+   * —o el propio usuario desde la bandeja—, no una ventana que abrió de paso.
+   */
+  if (MODO_MOTOR) return;
   if (process.platform !== "darwin") app.quit();
 });
 

@@ -69,6 +69,8 @@ const {
   renderOutputVerdict,
   selectDictionaryValue,
   sanitizeTimelineName,
+  subtitledTimelineName,
+  timelineBaseName,
   timecodeToFrames,
   timecodeOffsetMs
 } = require("../plugins/shared/nle-core.cjs") as {
@@ -100,6 +102,8 @@ const {
   renderOutputVerdict(format: unknown): { kind: "wave" | "sin-perdida" | "con-perdida" | "desconocido"; id: string };
   selectDictionaryValue(dictionary: Record<string, string>, pattern: RegExp): string | null;
   sanitizeTimelineName(value: string): string;
+  subtitledTimelineName(nombre: unknown): string;
+  timelineBaseName(nombre: unknown): string;
   timecodeToFrames(timecode: string, frameRate: number): number;
   timecodeOffsetMs(start: string, current: string, frameRate: number): number;
   chooseSubtitleTrack(pistas: Array<{ index: number; itemCount: number }>): { index: number | null; crear: boolean; motivo: string };
@@ -156,6 +160,28 @@ test("recomienda voz habilitada y evita música, efectos y pistas vacías", () =
     { index: 5, name: "Boom vacío", enabled: true, itemCount: 0 }
   ]);
   assert.deepEqual(selected, [2]);
+});
+
+test("el nombre del clon no acumula sufijos por muchas tandas que se hagan", () => {
+  /**
+   * El primer clon del usuario se llamó «ruta-b-1d5da5b4-474a-4d38-892b-ad9b7e66408e subtitulada»,
+   * porque `ImportTimelineFromFile` **ignora** el nombre pedido y usa el del ARCHIVO. Al arreglarlo
+   * apareció el riesgo que él mismo anticipó: subtitular un clon daría «· subtitulada · subtitulada».
+   */
+  assert.equal(subtitledTimelineName("Patio tuerca"), "Patio tuerca · subtitulada");
+  assert.equal(subtitledTimelineName("Patio tuerca · subtitulada"), "Patio tuerca · subtitulada");
+  // Tres tandas seguidas siguen dando el mismo nombre, no una escalera de sufijos.
+  assert.equal(
+    subtitledTimelineName(subtitledTimelineName(subtitledTimelineName("Timeline 4"))),
+    "Timeline 4 · subtitulada"
+  );
+  // Y un proyecto que ya venía con dos pegados de una versión anterior vuelve a su nombre real.
+  assert.equal(timelineBaseName("Timeline 4 · subtitulada · subtitulada"), "Timeline 4");
+  // Sin nombre no se inventa nada raro: queda uno usable.
+  assert.equal(subtitledTimelineName(""), "Timeline · subtitulada");
+  assert.equal(subtitledTimelineName(null), "Timeline · subtitulada");
+  // Y el nombre viaja a un ARCHIVO, así que tiene que sobrevivir al saneado sin perder el sufijo.
+  assert.equal(sanitizeTimelineName(subtitledTimelineName("3. La Revolución: Cacao?")), "3. La Revolución- Cacao- · subtitulada");
 });
 
 test("conserva nombres editoriales y elimina caracteres inseguros", () => {

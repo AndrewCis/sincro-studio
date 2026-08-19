@@ -67,6 +67,29 @@
         <div class="progress-track"><i id="progress-bar"></i></div>
       </section>
 
+      <!--
+        Plegada por defecto: el invariante 11 pide que los plugins NLE sigan compactos, y estas tres
+        opciones son de las que se tocan una vez y no se vuelven a mirar. Un <details> nativo evita
+        JavaScript de apertura y conserva el teclado y el lector de pantalla gratis.
+      -->
+      <details id="subtitle-options" class="options">
+        <summary>Opciones de subtítulos</summary>
+        <div class="options-grid">
+          <label>
+            <span>Caracteres por línea</span>
+            <input id="chars-per-line" type="number" min="1" max="80" step="1" value="42">
+          </label>
+          <label>
+            <span>Líneas por subtítulo</span>
+            <input id="max-lines" type="number" min="1" max="4" step="1" value="2">
+          </label>
+          <label>
+            <span>Separación mínima (ms)</span>
+            <input id="min-gap" type="number" min="0" max="5000" step="10" value="80">
+          </label>
+        </div>
+        <p class="options-note">Se aplican al componer el SRT, con el mismo motor que la aplicación.</p>
+      </details>
       <button id="transcribe" class="primary" type="button">Transcribir</button>
       <!--
         La pregunta vive dentro del panel y no en un `confirm()`: hacen falta tres respuestas, no

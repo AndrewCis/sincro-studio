@@ -31,8 +31,10 @@ export type NleHost = "davinci-resolve" | "adobe-premiere-pro";
  * 1 · primera versión.
  * 2 · `relativeSrtPath`, `firstCueMs` y `GET /v1/jobs/:id/srt?offsetMs=` para colocar en su sitio.
  * 3 · `GET /v1/preflight?precision=` para poder PREGUNTAR antes de bajar la precisión.
+ * 4 · `charactersPerLine`, `maxLines` y `minGapMs` en el trabajo: la composición se elige desde el
+ *     panel del NLE, sin salir a la aplicación.
  */
-export const NLE_BRIDGE_CONTRACT = 3;
+export const NLE_BRIDGE_CONTRACT = 4;
 
 export interface NleBridgeJobRequest {
   host: NleHost;
@@ -62,6 +64,17 @@ export interface NleBridgeJobRequest {
   precision?: StartLocalJobRequest["precision"];
   /** Si el motor puede bajar la precisión cuando falte memoria. Ausente es «no». */
   precisionFallback?: boolean;
+  /**
+   * Cómo componer los subtítulos, elegido en el panel del NLE.
+   *
+   * Los tres son opcionales y **ausencia significa el valor de fábrica**, no cero: un plugin
+   * anterior al contrato 4 no los manda y tiene que seguir componiendo como siempre. Van al MISMO
+   * compositor que usa la aplicación (invariante 4); esto no es una segunda implementación, es la
+   * misma con otros números.
+   */
+  charactersPerLine?: number;
+  maxLines?: number;
+  minGapMs?: number;
 }
 
 export interface NleBridgeJobSnapshot {
@@ -143,6 +156,27 @@ export interface NleBridgeOptions {
    * reglas para la misma decisión acaban discrepando, y la que discrepe en silencio será ésta.
    */
   memoryReport: (precision: TranscriptionPrecision) => Promise<LocalEngineMemoryReport>;
+}
+
+/**
+ * Un entero opcional dentro de un rango, o un error claro.
+ *
+ * Devuelve un objeto para poder esparcirlo: ausente no añade la clave, y así «no lo mandó» y «mandó
+ * el valor de fábrica» siguen siendo cosas distintas aguas abajo.
+ */
+function enteroEnRango(
+  request: Record<string, unknown>,
+  clave: string,
+  minimo: number,
+  maximo: number
+): Record<string, number> {
+  const valor = request[clave];
+  if (valor === undefined || valor === null) return {};
+  const numero = Number(valor);
+  if (!Number.isInteger(numero) || numero < minimo || numero > maximo) {
+    throw new Error(`${clave} tiene que ser un entero entre ${minimo} y ${maximo}.`);
+  }
+  return { [clave]: numero };
 }
 
 function json(response: ServerResponse, statusCode: number, value: unknown): void {
@@ -282,7 +316,15 @@ async function validateJobRequest(value: unknown): Promise<NleBridgeJobRequest> 
     audioStartsAtPlacement: (request as NleBridgeJobRequest).audioStartsAtPlacement === true,
     // Misma regla para la bajada de precisión, y por el mismo motivo de fondo: lo que cambia el
     // texto entregado sólo se activa con un sí explícito.
-    precisionFallback: (request as NleBridgeJobRequest).precisionFallback === true
+    precisionFallback: (request as NleBridgeJobRequest).precisionFallback === true,
+    /**
+     * Los rangos son los mismos que valida la aplicación para un trabajo suyo, y por la misma razón:
+     * un cliente puede mandar cualquier cosa. Fuera de rango se **rechaza** en vez de recortarse en
+     * silencio — recortar produciría subtítulos que no son los que el usuario pidió sin decírselo.
+     */
+    ...enteroEnRango(request, "charactersPerLine", 1, 80),
+    ...enteroEnRango(request, "maxLines", 1, 4),
+    ...enteroEnRango(request, "minGapMs", 0, 5_000)
   };
 }
 

@@ -75,6 +75,29 @@ function etiquetaDelBoton(context) {
   return yaTranscribio ? `Transcribir otra vez ${que}` : `Transcribir ${que}`;
 }
 
+/**
+ * La ventana se ajusta al contenido, para que el panel no tenga que deslizarse nunca.
+ *
+ * El panel cambia de alto por su cuenta —el mensaje final es largo, la tarjeta de progreso aparece y
+ * desaparece, la pregunta de la precisión ocupa tres botones— y Windows respondía metiéndole barras
+ * de desplazamiento. Desplazar un panel de 390 píxeles para leer una frase es exactamente lo que el
+ * invariante 11 quiere evitar cuando pide plugins compactos: compacto es que quepa, no que se corte.
+ *
+ * Se mide `scrollHeight` del documento —el alto que el contenido QUIERE— y se pide ese tamaño al
+ * proceso principal, que es el único que puede redimensionar. El umbral evita el bucle clásico:
+ * redimensionar dispara el observador, que vuelve a pedir, que vuelve a disparar.
+ */
+const UMBRAL_DE_REDIMENSION = 4;
+let altoPedido = 0;
+
+function ajustarVentanaAlContenido() {
+  const alto = Math.ceil(document.documentElement.scrollHeight);
+  if (!Number.isFinite(alto) || alto <= 0) return;
+  if (Math.abs(alto - altoPedido) < UMBRAL_DE_REDIMENSION) return;
+  altoPedido = alto;
+  window.sincroResolve?.resizeToContent?.(alto);
+}
+
 function renderTracks() {
   const root = $("#tracks");
   root.innerHTML = "";
@@ -370,6 +393,32 @@ function preguntar(texto, opciones) {
   });
 }
 
+/**
+ * Lo que el usuario eligió componer, leído del panel y validado aquí mismo.
+ *
+ * Se valida en el panel **además** de en el puente, y no es duplicar por duplicar: el puente
+ * rechazaría un número imposible con un error técnico al final del render, y aquí se puede decir
+ * antes de gastar nada. El puente sigue validando porque un cliente puede mandar lo que quiera.
+ *
+ * Un campo vacío o fuera de rango **no se corrige en silencio**: se deja fuera de la petición, y
+ * entonces el motor usa el valor de fábrica. Corregirlo por dentro daría subtítulos que el usuario
+ * no pidió sin decírselo.
+ */
+function opcionesDeSubtitulos() {
+  const leerEntero = (selector, minimo, maximo) => {
+    const numero = Number.parseInt($(selector).value, 10);
+    return Number.isInteger(numero) && numero >= minimo && numero <= maximo ? numero : null;
+  };
+  const opciones = {};
+  const cpl = leerEntero("#chars-per-line", 1, 80);
+  const lineas = leerEntero("#max-lines", 1, 4);
+  const separacion = leerEntero("#min-gap", 0, 5_000);
+  if (cpl !== null) opciones.charactersPerLine = cpl;
+  if (lineas !== null) opciones.maxLines = lineas;
+  if (separacion !== null) opciones.minGapMs = separacion;
+  return opciones;
+}
+
 async function transcribe() {
   if (!context || selectedTracks.size === 0) {
     setMessage("Selecciona al menos una pista de voz.", "error");
@@ -400,7 +449,8 @@ async function transcribe() {
       // bajar no es la calidad máxima sino que la transcripción no termine; por eso la casilla
       // viene marcada, como en la aplicación. Lo que salga se dice al terminar, en este panel.
       precision: decidida.precision,
-      precisionFallback: decidida.fallback
+      precisionFallback: decidida.fallback,
+      ...opcionesDeSubtitulos()
     });
     resultPath = result.srtPath;
     updateProgress({ fraction: 1, detail: result.imported ? "SRT en el Media Pool" : "SRT listo" });
@@ -453,6 +503,15 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#open-output").addEventListener("click", () => window.sincroResolve?.openOutput(resultPath));
   window.sincroResolve?.onProgress(updateProgress);
   void loadContext();
+  /**
+   * Cualquier cosa que cambie el alto del panel pide el tamaño nuevo: un `ResizeObserver` sobre el
+   * cuerpo lo cubre todo —mensajes, tarjetas que aparecen, la pregunta de la precisión— sin tener
+   * que acordarse de llamarlo en cada sitio, que es como se olvida uno.
+   */
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(() => { ajustarVentanaAlContenido(); }).observe(document.body);
+  }
+  ajustarVentanaAlContenido();
   /**
    * El contexto se vuelve a leer cada vez que el panel recupera el foco.
    *

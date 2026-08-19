@@ -338,3 +338,68 @@ test("los parámetros de la política sólo viajan al worker cuando el motor los
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("antes de rendirse por memoria se ESPERA a que el acelerador la suelte", async () => {
+  /**
+   * La carrera medida el 18 y el 19 de agosto de 2026: el plugin de Resolve renderiza el audio y
+   * arranca el motor acto seguido, con la VRAM del render todavía retenida. El registro tiene dos
+   * fallos así —1276 MiB libres, 1251— con un suelo de 2328, y en los dos el usuario reintentó a
+   * mano unos segundos después y funcionó. Rendirse en ese instante es decirle que no cabe un
+   * trabajo que sí cabe, y encima después de haberle aceptado la pregunta de bajar la precisión.
+   *
+   * Se prueba con reloj y sonda falsos: la carrera entera sin hardware y sin esperar de verdad.
+   */
+  const { waitForLocalEngineMemory } = await import("../packages/providers/src/index.js");
+  const capacidades = (freeMiB: number) => ({
+    backend: "cuda" as const,
+    deviceName: "GPU de prueba",
+    memory: { freeMiB, totalMiB: 8_192, unified: false },
+    unifiedMemory: false,
+    reason: "cuda_device" as const,
+    platform: "win32" as const,
+    arch: "x64" as const
+  });
+
+  // La memoria sube a la tercera mirada: se espera y se sigue.
+  let reloj = 0;
+  const libres = [1_251, 1_400, 4_800, 4_800];
+  let mirada = 0;
+  const avisos: number[] = [];
+  const liberada = await waitForLocalEngineMemory({
+    precision: "nf4",
+    observe: async () => capacidades(libres[Math.min(mirada++, libres.length - 1)]!),
+    sleep: async (ms) => { reloj += ms; },
+    now: () => reloj,
+    onWait: ({ waitedMs }) => avisos.push(waitedMs),
+    waitMs: 30_000,
+    pollMs: 2_000
+  });
+  assert.equal(liberada.report?.requested.outcome !== "below-evidence", true, "con memoria ya se puede empezar");
+  assert.equal(liberada.attempts, 3, "dos esperas y la tercera mirada buena");
+  assert.deepEqual(avisos, [0, 2_000], "cada espera se cuenta, para que el panel no parezca colgado");
+
+  // Y si no se libera nunca, se rinde: espera el tope y ni un milisegundo más.
+  reloj = 0;
+  mirada = 0;
+  const nuncaLibera = await waitForLocalEngineMemory({
+    precision: "nf4",
+    observe: async () => capacidades(1_251),
+    sleep: async (ms) => { reloj += ms; },
+    now: () => reloj,
+    waitMs: 10_000,
+    pollMs: 2_000
+  });
+  assert.equal(nuncaLibera.report?.requested.outcome, "below-evidence", "sigue sin caber, y se dice");
+  assert.equal(nuncaLibera.waitedMs, 10_000, "se respeta el tope exacto");
+
+  // Con memoria de sobra no se espera nada: una sola mirada.
+  reloj = 0;
+  const cabeYa = await waitForLocalEngineMemory({
+    precision: "nf4",
+    observe: async () => capacidades(6_000),
+    sleep: async (ms) => { reloj += ms; },
+    now: () => reloj
+  });
+  assert.equal(cabeYa.attempts, 1);
+  assert.equal(cabeYa.waitedMs, 0, "el camino feliz no puede costar ni un segundo");
+});
