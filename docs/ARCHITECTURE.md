@@ -83,7 +83,10 @@ workers/
 plugins/
   resolve/                         Workflow Integration
   premiere/                        UXP Manifest v5
-  shared/nle-core.cjs              detección de diálogo y timecode compartidos
+  shared/nle-core.cjs              detección de diálogo, timecode y nombres de timeline
+  shared/nle-placement.cjs         colocar, medir por identidad, clonar o retirar
+  shared/nle-drt.cjs               lectura y cirugía del DRT (ZIP + XML) sin dependencias
+  shared/nle-log.cjs               registro redactado del plugin
 
 scripts/                           setup, credenciales, plugins, smoke y lanzador
 tests/                             pruebas TypeScript unitarias/integración/E2E
@@ -516,11 +519,20 @@ GET  /v1/jobs/:id/srt?offsetMs=     el SRT desplazado, siempre a partir del RELA
 GET  /v1/preflight?precision=       qué va a pasar con la memoria ANTES de empezar
 ```
 
-**`contract` dice qué sabe hacer este puente, y el plugin lo comprueba antes de renderizar** (D-042). El plugin y la aplicación se instalan por separado y pueden desincronizarse: ya ocurrió, con una aplicación dos días más vieja que el plugin. Sin declararlo, cada campo ausente degradaba con elegancia por su cuenta y el conjunto colocaba el subtítulo tres horas más allá. Se sube `NLE_BRIDGE_CONTRACT` cada vez que el plugin pase a necesitar algo que un puente anterior no da. El **3** añadió el preflight, que es lo que permite al panel preguntar antes de bajar la precisión en vez de contarlo cuando el SRT ya está entregado (D-047).
+**`contract` dice qué sabe hacer este puente, y el plugin lo comprueba antes de renderizar** (D-042). El plugin y la aplicación se instalan por separado y pueden desincronizarse: ya ocurrió, con una aplicación dos días más vieja que el plugin. Sin declararlo, cada campo ausente degradaba con elegancia por su cuenta y el conjunto colocaba el subtítulo tres horas más allá. Se sube `NLE_BRIDGE_CONTRACT` cada vez que el plugin pase a necesitar algo que un puente anterior no da. El **3** añadió el preflight, que es lo que permite al panel preguntar antes de bajar la precisión en vez de contarlo cuando el SRT ya está entregado (D-047). El **4** añade `charactersPerLine`, `maxLines` y `minGapMs`: la composición se elige desde el propio panel y viaja al **mismo compositor** que usa la aplicación, no a uno paralelo (invariante 4, D-052 E). Un valor fuera de rango no se recorta en silencio; se queda fuera de la petición y manda el de fábrica.
 
 El trabajo terminado devuelve **dos** SRT: `srtPath` con tiempos absolutos de la timeline —el que sirve fuera de Resolve— y `relativeSrtPath` con los cues desde cero, que es el que se coloca; más `firstCueMs`, sin el cual no se puede distinguir dónde cayó el bloque de dónde empieza su primer cue. `?offsetMs=` parte siempre del relativo: encadenar desplazamientos sobre un archivo ya desplazado sumaría el offset dos veces.
 
 El plugin es responsable de restaurar la mezcla del NLE. El bridge es responsable de transcribir, desplazar timestamps y devolver el path importable.
+
+### Modo motor (`--nle-engine`)
+
+La misma aplicación tiene **dos formas de arrancar**. Con el flag levanta puente, cola e IPC y **no crea ninguna `BrowserWindow`**: es lo que el plugin lanza, con `windowsHide: true`, cuando el puente no responde y el `engine.json` que el instalador dejó **junto al plugin** —en ProgramData, no en `%APPDATA%`— le dice dónde está el ejecutable.
+
+- **Icono en la bandeja, siempre.** Un proceso sin ventana y sin forma de cerrarse a mano es peor que una ventana de más. El icono se elige entre los archivos que existen de verdad en `assets/` —`.ico` primero en Windows—: pedir uno inexistente hace que `new Tray` **lance**, y con el error tragado el motor se queda invisible e inmatable (D-053).
+- **Muere con Resolve.** Sondeo cada 5 s (`tasklist` en Windows, `pgrep` fuera). Si el sondeo falla se asume que Resolve **sigue vivo**, porque un error de lectura nunca debe matar un trabajo; y si hay trabajo en curso se espera a que termine antes de salir (invariante 10).
+- **Una sola instancia.** Abrir la aplicación completa con el motor vivo muestra la ventana de ese mismo proceso, en vez de arrancar otro que pelearía por el puerto y por la cola.
+- **Sin consola.** El lanzador de C# **reenvía sus argumentos** —si no los reenvía, el flag se pierde y se abre la aplicación entera con su ventana— y se compila con `/target:winexe`, así que no hay ventana negra ni parpadeo.
 
 ## 13. Seguridad del almacenamiento Azure
 

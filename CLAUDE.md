@@ -34,7 +34,7 @@ El blueprint describe el objetivo. No asumir que todo lo escrito allí ya existe
 - Ruta local funcional: Silero VAD en CPU → Cohere Transcribe en GPU → descarga de Cohere → Qwen3 Forced Aligner en GPU → compositor común.
 - Azure Speech Batch está implementado como opción conectable con credenciales propias, pero no cuenta con una validación end-to-end pagada y repetible en este repositorio.
 - Cola SQLite, trabajos largos por bloques reanudables, archivos locales/enlaces/grabación, pistas y canales, traducción local, exportación y estudio de revisión ya existen.
-- Integraciones delgadas para DaVinci Resolve y Premiere existen; tienen límites impuestos por sus APIs.
+- Integraciones delgadas para DaVinci Resolve y Premiere existen. En Resolve los cues **se colocan**, y como la API no deja elegir el fotograma caen al final: cuando pasa, el plugin **clona la timeline con ellos en su sitio** y deja la original intacta de respaldo. El panel arranca **sólo el motor** de la aplicación —sin ventana, icono en la bandeja, se apaga al cerrarse Resolve—. En Premiere sigue siendo importar al bin.
 - Hay un lanzador `Sincro Studio.exe`, pero **no es un instalador ni un ejecutable autónomo**. Depende de `dist`, `node_modules`, Electron y el entorno Python dentro del repositorio.
 - **No hay versión de Mac todavía.** MAC-0 está completo —contrato `cuda/mps/cpu`, nada consulta `nvidia-smi` fuera de `packages/platform-core`, la interfaz no ofrece un motor incompatible— pero nada se ha ejecutado en hardware Apple. Nunca describirlo como una versión disponible ni parcial.
 - La dirección comercial apunta a Mac nativo y todo local, pero ese titular está condicionado a la puerta MAC-2. Ver `docs/PRODUCT_STRATEGY.md`.
@@ -117,6 +117,7 @@ G:\Claude\SincroStudio\Sincro Studio.exe
 %APPDATA%\Sincro Studio\logs\                 Registro estructurado por trabajo (redactado)
 %APPDATA%\Sincro Studio\nle-bridge.json       Descubrimiento del puente NLE
 %APPDATA%\Sincro Studio\logs\resolve-plugin.log  Registro del plugin de Resolve (redactado)
+ProgramData\...Workflow Integration Plugins\com.sincrostudio.resolve\engine.json  Ruta del lanzador para arrancar el motor sin ventana
 %APPDATA%\Sincro Studio\azure-settings.bin     Configuración Azure no secreta/cifrada alternativa
 %APPDATA%\Sincro Studio\qc-profiles.json      Perfiles de control de calidad propios y el seleccionado
 %APPDATA%\Sincro Studio\retention.json         Política de caducidad automática; apagada de fábrica

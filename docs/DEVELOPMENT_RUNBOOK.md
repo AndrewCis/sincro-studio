@@ -436,10 +436,11 @@ Sólo se admite HTTPS público sin credenciales, playlists, redes privadas ni ar
 - Comprobar `%APPDATA%\Sincro Studio\nle-bridge.json` mientras la app está abierta.
 - Confirmar que firewall/seguridad local no bloquea loopback.
 - Reiniciar el NLE después de instalar/actualizar el plugin.
+- El panel arranca el motor solo (`--nle-engine`, sin ventana, icono en la bandeja) con la ruta que el instalador dejó en el `engine.json` de la carpeta del plugin, en ProgramData junto a `main.js` (no en `%APPDATA%`). Si ese archivo falta o es ilegible, el registro del plugin lo dice y hay que abrir la aplicación a mano: durante días no arrancó porque PowerShell lo escribió con BOM y `JSON.parse` lo rechazaba en silencio (D-052 D1).
 
 ### El SRT aparece importado pero no en la timeline
 
-Es el límite conocido de las APIs de Resolve/Premiere. El plugin importa al Media Pool/bin; la creación directa de cues no está documentada. No sustituir esto con automatización de mouse.
+En Resolve **sí** se colocan: `AppendToTimeline` con el SRT crea un TimelineItem por cue, medido sobre Resolve Studio 20.2.1 (la pista pasó de 481 a 497 elementos en una llamada). Lo que la API no permite es **elegir el fotograma** —ignora `recordFrame` y `trackIndex`—, así que los cues caen al final de la timeline; cuando ocurre, el plugin clona la timeline con los cues ya en su sitio y anuncia el clon por su nombre (D-050/D-051). Si no puede confirmar dónde cayeron, no retira nada. En Premiere sigue siendo importar al bin. No sustituir nada de esto con automatización de mouse (invariante 12).
 
 ## 12. Añadir una función de forma segura
 

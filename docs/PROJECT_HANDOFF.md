@@ -357,7 +357,7 @@ DaVinci Resolve Studio:
 - panel compacto y oscuro, en una ventana normal de Electron;
 - escribe su propio registro en `%APPDATA%\Sincro Studio\logs\resolve-plugin.log`, redactado, porque Resolve no muestra la salida del plugin en ninguna parte (ver D-037);
 - **transcribe el tramo In→Out** cuando hay marcas, y del cabezal al final cuando no las hay; el panel dice cuál de los dos va a usar y cuánto dura (ver D-038);
-- **arranca Sincro Studio solo** si no está abierto, con la ruta que el instalador dejó en `engine.json`; sin ese archivo lo pide a mano en vez de inventarse una ruta;
+- **arranca sólo el motor**, no la aplicación entera: con la ruta que el instalador dejó en `engine.json` lanza el ejecutable con `--nle-engine`, que levanta puente, cola e IPC **sin crear ninguna ventana** y deja únicamente un icono en la bandeja; el motor se apaga al cerrarse Resolve, esperando antes a que termine el trabajo en curso (invariante 10), y una sola instancia manda: abrir la aplicación completa con el motor vivo muestra la ventana de ese mismo proceso. Sin `engine.json` lo pide a mano en vez de inventarse una ruta, y un `engine.json` ilegible **queda registrado** en vez de fallar en silencio, que es lo que llevaba días pasando con el BOM de PowerShell (ver D-052 D1/D2 y D-053);
 - **coloca los cues en la pista de subtítulos**, y está medido sobre Resolve Studio 20.2.1: la pista pasó de 481 a 497 elementos en una sola llamada. La afirmación anterior de este documento —«la API no permite colocarlos desde un plugin»— era falsa; lo que la API no permite es *elegir* dónde caen. `AppendToTimeline` ignora `trackIndex` y `recordFrame` para un clip de subtítulo, así que la posición se consigue con el SRT **relativo** y, si aun así cae mal, desplazando el propio archivo y reintentando (ver D-039);
 - **coloca sobre la pista 1 aunque tenga trabajo del usuario**, porque es la única que Resolve usa y exigirla vacía equivalía a no colocar nunca en un proyecto real. Lo que lo hace seguro no es la pista vacía sino poder deshacerlo: se toma una foto por identidad (`GetUniqueId`) antes de colocar, y lo que se mide y lo que se retira son **sólo los cues que aparecieron** (ver D-041);
 - **comprueba que la aplicación abierta sea suficientemente nueva** antes de renderizar nada, comparando `contract` de `/v1/status` con lo que el plugin necesita; una aplicación anterior se dice en una frase en vez de degradar en silencio hasta un resultado incorrecto (ver D-042);
@@ -370,8 +370,10 @@ DaVinci Resolve Studio:
 - **cuando los cues caen al final —lo inevitable con esta API— clona la timeline por archivo con los cues ya en su sitio** (D-050/D-051): exporta el DRT, mueve los `<Start>` dentro del ZIP con `nle-drt.cjs` (todo o nada), importa el clon, lo verifica por la API y sólo entonces limpia el original, que queda de respaldo. El panel anuncia la timeline nueva por su nombre;
 - **coloca desde la página Edit y, si el bloque cae tarde, prueba una vez la palanca del cabezal** —el experimento de D-049: las mediciones de D-045 eran todas desde Deliver—; el cabezal se verifica releyendo y se devuelve en el `finally`, y en la misma pasada se exportan muestras DRT/FCPXML de la timeline para la Ruta B de P1-21;
 - si no puede confirmar dónde cayó, **no retira nada** y lo dice: podrían estar bien, y borrarlos sería tocar el montaje del usuario;
+- **lleva las opciones de subtítulos dentro del panel** —caracteres por línea, líneas por cue y separación mínima, plegadas para no engordarlo— y viajan por el contrato 4 del puente al **mismo compositor** que usa la aplicación (invariante 4); un valor fuera de rango no se recorta en silencio: se queda fuera de la petición y manda el de fábrica, porque recortarlo daría subtítulos que nadie pidió (ver D-052 E);
+- **la ventana se ajusta al contenido en las dos direcciones.** Mide la caja del `<main>` y no `scrollHeight`, que nunca baja de lo que mide la ventana y por eso la primera versión crecía y no encogía nunca; la lista de pistas es la única zona con desplazamiento propio, para que veinte pistas de audio no estiren la ventana fuera de la pantalla;
 - sin la aplicación de escritorio abierta el panel lo dice y se desactiva: **nunca simula datos ni transcripciones**;
-- ejercido de verdad por `tests/resolve-plugin-harness.test.ts`, que arranca el plugin con Electron sustituyendo sólo el módulo nativo de Resolve, y por `tests/resolve-placement.test.ts`, que ejecuta el motor de colocación completo contra un Resolve simulado con las cuatro hipótesis de inserción medidas.
+- ejercido de verdad por `tests/resolve-plugin-harness.test.ts`, que arranca el plugin con Electron sustituyendo sólo el módulo nativo de Resolve, y por `tests/resolve-placement.test.ts`, que ejecuta el motor de colocación completo contra un Resolve simulado con las **seis** hipótesis de inserción medidas, y por `tests/nle-drt.test.ts`, que hace la cirugía del DRT de ida y vuelta sobre archivos con la estructura real.
 
 Premiere Pro:
 
@@ -380,7 +382,7 @@ Premiere Pro:
 - importa al bin activo;
 - validación estática, porque UXP Developer Tool no está instalado en el equipo auditado.
 
-Límite externo: las APIs instaladas/documentadas permiten importar el SRT pero no crear programáticamente los cues de una pista de captions. La inserción directa no debe prometerse hasta que el NLE exponga una API compatible.
+Límite externo, **hoy sólo de Premiere**: su API UXP permite importar el SRT al bin pero no crear programáticamente los cues de una pista de captions, y eso no debe prometerse hasta que exponga una API compatible. En Resolve el límite es otro y está medido: los cues se crean sin problema, lo que no se puede es elegir el fotograma, y de ahí sale el clon de la timeline.
 
 ### 4.13 Precisión del motor local
 

@@ -226,11 +226,14 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Restaurar pistas tras fallo | ✅ | `finally`. |
 | Offset desde cabezal | ✅ | Incluye drop-frame en Resolve. |
 | Resolve Workflow Integration | 🧪 | Instalable y validado; necesita prueba editorial final repetible. |
-| Colocar el SRT en la pista de subtítulos | 🧪 | Colocación medida sobre Resolve Studio 20.2.1 y probada contra un doble en las cuatro hipótesis de inserción; coloca sobre la pista 1 aunque tenga trabajo del usuario y retira sólo lo suyo por identidad (D-039, D-041). Las marcas In/Out no se escriben nunca (D-044). **Elegir el fotograma es imposible con esta API** y está cerrado midiendo (D-045): caen al final de la timeline y se dejan ahí con las instrucciones para moverlos. |
+| Colocar el SRT en la pista de subtítulos | 🧪 | Colocación medida sobre Resolve Studio 20.2.1 y probada contra un doble en las seis hipótesis de inserción; coloca sobre la pista 1 aunque tenga trabajo del usuario y retira sólo lo suyo por identidad (D-039, D-041). Las marcas In/Out no se escriben nunca (D-044). **Elegir el fotograma es imposible con esta API** y está cerrado midiendo (D-045): caen al final de la timeline, y por eso existe el clon: cuando caen ahí, el plugin **clona la timeline con los cues ya en su sitio** editando el DRT y verificando cue por cue antes de limpiar el original, que queda de respaldo (D-050/D-051). Falta la pasada editorial repetible. |
 | Contrato de versión del puente NLE | ✅ | El plugin comprueba `contract` antes de renderizar; una app anterior se dice en una frase (D-042). |
-| Ventana ligada a Resolve | ✅ | No queda sobre otras apps. |
+| Ventana ligada a Resolve | ✅ | No queda sobre otras apps; se ajusta al contenido en las dos direcciones y sólo la lista de pistas se desliza. |
+| Motor sin ventana para el plugin | 🧪 | `--nle-engine` levanta puente, cola e IPC sin `BrowserWindow`; icono en la bandeja, instancia única y apagado al cerrarse Resolve respetando el trabajo en curso (D-052 D2, D-053). Verificado arrancándolo: proceso sin ventana, contrato 4 respondiendo y `preflight` con la GPU real. Falta que el usuario vea el icono y cierre Resolve. |
+| Opciones de subtítulos en el panel | ✅ | Caracteres por línea, líneas por cue y separación mínima por el contrato 4, al mismo compositor que usa la aplicación; fuera de rango no se recorta en silencio (D-052 E). |
+| Precisión decidida desde el panel | ✅ | Desplegable más casilla de bajar la precisión, con la pregunta previa del `preflight` cuando de verdad hay algo que decidir (D-047, D-052 A). |
 | Premiere UXP 25.6+ | 🧪 | Bundle/validación estática; falta cargarlo en Premiere real. |
-| Insertar cues automáticamente | 🧪 | En Resolve sí: `AppendToTimeline` con el SRT crea un TimelineItem por cue (medido, 481 → 497). Lo que la API **no** permite es elegir dónde caen —ignora `trackIndex` y `recordFrame`— ni mover un elemento ya colocado, así que la posición se consigue con el SRT relativo y desplazándolo si hace falta. En Premiere sigue siendo importar al bin. |
+| Insertar cues automáticamente | 🧪 | En Resolve sí: `AppendToTimeline` con el SRT crea un TimelineItem por cue (medido, 481 → 497). Lo que la API **no** permite es elegir dónde caen —ignora `trackIndex` y `recordFrame`— ni mover un elemento ya colocado, así que caen al final. La posición exacta se consigue **clonando la timeline** con los cues movidos dentro del DRT (D-050/D-051), no con otra llamada de la API. En Premiere sigue siendo importar al bin. |
 | Final Cut Pro/FCPXML | ➖ | Requiere macOS. |
 | Avid | ➖ | Empezar por SRT/AAF si se prioriza. |
 
@@ -685,7 +688,7 @@ Lista corta de lo que quedó pendiente mientras se arreglaba el plugin de Resolv
 2. **Instalador autónomo.** `Sincro Studio.exe` depende de `dist`, `node_modules`, Electron y el Python del repositorio. Mientras siga así no se le puede dar a nadie, ni a un tester. Es la distancia real entre «funciona en el equipo de desarrollo» y «producto».
 3. **Matriz de duraciones real (2/10/60/90 min, OOM, recuperación).** Es la puerta de la fase 0 y sigue abierta: hay 10 min reales y un MP4 sintético de 61, pero no una hora real de punta a punta.
 4. **P1-20 · El compositor separa los caracteres CJK con espacios** (`字 字 字`). Tipografía incorrecta en chino, japonés y coreano.
-5. **Riesgo de retención de artefactos.** El SRT que entrega el plugin vive en `artifacts\<uuid>\`, una carpeta con política de caducidad. Está apagada de fábrica, pero encenderla rompería el clip que quedó en la timeline.
+5. **Riesgo de retención de artefactos.** El SRT que entrega el plugin vive en `artifacts\<uuid>\`, una carpeta con política de caducidad. Está apagada de fábrica, pero encenderla rompería el clip que quedó en el proyecto. La Ruta B lo reduce a la mitad: los cues del **clon** van embebidos en la timeline y no dependen del archivo. Lo que sigue apuntando a `artifacts\` es el clip SRT que queda importado en el Media Pool, porque colocar exige importarlo y el plugin no lo retira.
 
 #### P1-21 — Colocación exacta del subtítulo: plan de workaround (18 de agosto de 2026)
 
@@ -718,9 +721,9 @@ Límite honesto: el resultado es una timeline nueva a la que el usuario tiene qu
 
 **Recomendación:** Ruta A primero — una pasada decide, y sale con los samples de B debajo del brazo. Si A pierde, B con los archivos ya en la mano.
 
-**Estado 18 de agosto de 2026, tras la pasada real:** Ruta A **muerta con medición** — desde Edit, cabezal verificado en el sitio, inserción idéntica en el final de la timeline. La API no permite elegir el fotograma; cerrado del todo. Ruta B (clon con respaldo) pasa a ser el único camino. La sonda corrió: DRT = Export tipo 1 (ZIP con XML editable, pista de subtítulos completa); los FCPXML no llevan captions. La importación manual del usuario CONFIRMÓ el formato (los cues aparecieron en su fotograma, texto intacto) y el ciclo quedó automatizado en el plugin (D-051): exportar DRT → mover cues dentro del ZIP → importar clon → verificar por la API → limpiar el original. Pendiente: primera pasada real del flujo completo.
+**Estado 18 de agosto de 2026, tras la pasada real:** Ruta A **muerta con medición** — desde Edit, cabezal verificado en el sitio, inserción idéntica en el final de la timeline. La API no permite elegir el fotograma; cerrado del todo. Ruta B (clon con respaldo) pasa a ser el único camino. La sonda corrió: DRT = Export tipo 1 (ZIP con XML editable, pista de subtítulos completa); los FCPXML no llevan captions. La importación manual del usuario CONFIRMÓ el formato (los cues aparecieron en su fotograma, texto intacto) y el ciclo quedó automatizado en el plugin (D-051): exportar DRT → mover cues dentro del ZIP → importar clon → verificar por la API → limpiar el original. La primera pasada real ocurrió esa misma tarde y **el clon nació con los cues en su sitio**: lo que falló fue el nombre del clon y una carrera de VRAM, y de ahí salieron los seis frentes de P1-22. Pendiente: una pasada más, ya con todo el pulido puesto.
 
-#### P1-22 — Pulido del flujo del plugin de Resolve: plan aprobado para ejecutar (escrito el 19 de agosto de 2026; AÚN SIN EJECUTAR, a petición del usuario)
+#### P1-22 — Pulido del flujo del plugin de Resolve — ✅ ejecutado el 18 de agosto de 2026 (plan escrito ese mismo día y aprobado antes de tocar código)
 
 Cuatro frentes reportados por el usuario tras la primera pasada real de la Ruta B. Los diagnósticos de abajo salen del registro y de los archivos instalados, no de suposición.
 
@@ -741,14 +744,22 @@ Plan, en dos mitades:
 1. Leer `engine.json` quitando el BOM (y que el instalador lo escriba sin BOM), y **registrar** cuándo el lanzador no se puede leer — el silencio escondió esto durante días.
 2. Modo motor: flag `--nle-engine` en el main de escritorio que levanta el puente NLE y la cola SIN crear la ventana principal, con icono en la bandeja del sistema («Abrir Sincro Studio», «Salir»). `engine.json` pasa a incluir el flag. Decisiones a validar con el usuario antes de construir: qué pasa al cerrar Resolve (¿el motor queda vivo hasta que lo cierre desde la bandeja?) y qué pasa si después abre la app completa (segunda instancia → activar la existente y mostrarle la ventana).
 
-**Decisiones del usuario para D2 (19 de agosto de 2026):**
+**Decisiones del usuario para D2 (18 de agosto de 2026):**
 1. **Al cerrar Resolve, el motor muere.** Mecanismo propuesto: el modo motor vigila el proceso de Resolve (sondeo barato cada pocos segundos); cuando desaparece, termina — y si hay una transcripción en curso, la termina primero, la deja guardada y luego sale (invariante 10). Sólo aplica al modo `--nle-engine`: la app completa abierta por el usuario jamás se cierra sola.
 2. **Una sola instancia:** abrir la app completa con el motor ya vivo muestra la ventana de esa misma instancia. Confirmado por el usuario.
 3. **Sin ventana negra, garantizado.** Electron puede correr sin crear ninguna ventana, y el modo motor no creará ninguna: lo único visible será un icono en la bandeja del sistema (hace falta para poder cerrarlo a mano). El riesgo real de «ventana negra» es el destello de consola del LANZADOR: hay que verificar que `Sincro Studio.exe` esté compilado como aplicación de interfaz (subsistema GUI, no consola) y que el `spawn` del plugin use `windowsHide`; si el lanzador actual destella, se recompila con el subsistema correcto.
 
-**E · Más opciones de subtítulos directamente en el panel del plugin** (pedido el 19 de agosto de 2026).
+**E · Más opciones de subtítulos directamente en el panel del plugin** (pedido el 18 de agosto de 2026).
 Hoy el panel sólo elige idioma, motor y precisión; el resto de la composición vive en la app. Plan: sección plegable «Opciones de subtítulos» en el panel —plegable para respetar el invariante 11, que exige los plugins compactos— con, como mínimo: caracteres por línea, líneas por cue, y perfil de control de calidad. Los valores por defecto son los de la app; lo elegido viaja en la petición del puente (contrato 4 del puente NLE) y llega al MISMO compositor de siempre (invariante 4). Con pruebas del panel (el banco de DOM falso ya existe) y del puente. Detalle a decidir al construir: si también velocidad de lectura (CPS) y separación mínima, o si eso queda en la app.
 
 **Orden propuesto:** D1 (una línea, desbloquea el autoarranque hoy) → B (barato, medido) → A (carrera de VRAM) → C (ventana) → E (opciones en el panel) → D2 (modo motor, el más grande).
 
-**Estado: EJECUTADO el 19 de agosto de 2026** (D-052). Los seis frentes implementados, con mutación comprobada en cada uno. Pendiente: la primera pasada real del usuario con el modo motor y las opciones del panel.
+**Estado: EJECUTADO el 18 de agosto de 2026** (D-052). Los seis frentes implementados, con mutación comprobada en cada uno.
+
+**Lo que vino después, el mismo día:**
+
+- la ventana del panel **también encoge**, no sólo crece: medía `scrollHeight`, que nunca baja de lo que mide la ventana, y el usuario lo vio de inmediato;
+- el modo motor se probó **arrancándolo** y aparecieron dos defectos que la suite no podía ver —el lanzador se tragaba `--nle-engine` y el icono de la bandeja no existía— (D-053);
+- la casilla de bajar la precisión pasó a la segunda columna, junto a su desplegable: la sección del panel bajó de 150 px a 120 px a 390 px de ancho.
+
+**Sin verificar todavía, y hace falta el usuario:** el icono visible en su bandeja de notificaciones, que el motor muera al cerrar él Resolve, y una pasada completa con las opciones del panel puestas.

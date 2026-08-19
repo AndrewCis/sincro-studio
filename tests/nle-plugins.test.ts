@@ -131,6 +131,17 @@ test("Resolve plugin stays compact, dark, and restores track state", async () =>
   assert.match(estilos, /html, body \{ overflow: hidden; \}/u, "el panel nunca se desliza");
   assert.match(estilos, /#tracks \{[^}]*overflow-y: auto/u, "la lista de pistas SÍ, y es la única");
 
+  /**
+   * **D · La casilla de bajar la precisión va JUNTO a su desplegable**, en la segunda columna.
+   * Cruzando las dos columnas dejaba media fila vacía debajo de Precisión: medido a 390 px —el
+   * ancho real del panel— la sección pasó de 150 px a 120 px para decir exactamente lo mismo.
+   * Invariante 11: los plugins NLE siguen compactos.
+   */
+  assert.ok(
+    estilos.includes(".fallback-row { grid-column:2;"),
+    "la casilla comparte fila con Precisión en vez de cruzar las dos columnas"
+  );
+
   /** **E · Opciones de subtítulos en el panel**, plegadas para no engordarlo (invariante 11). */
   assert.match(html, /<details id="subtitle-options"/u);
   assert.match(html, /id="chars-per-line"/u);

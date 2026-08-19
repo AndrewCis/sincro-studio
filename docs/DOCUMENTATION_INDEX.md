@@ -1,6 +1,6 @@
 # Índice de documentación
 
-Estado auditado: **1 de agosto de 2026**.
+Estado auditado: **18 de agosto de 2026** (repaso completo de los documentos contra el código tras la Ruta B, P1-22 y el modo motor).
 
 ## Documentos normativos
 

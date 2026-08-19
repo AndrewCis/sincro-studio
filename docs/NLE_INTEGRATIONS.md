@@ -14,27 +14,48 @@ Resolve / Premiere
        └─ restaura la mezcla original
                     │
                     ▼
-       puente local autenticado
+       puente local autenticado (contrato 4)
                     │
                     ▼
        Sincro Studio de escritorio
        VAD → Cohere → Qwen → SRT
+                    │
+                    ▼
+       el plugin coloca los cues y, si caen
+       al final, clona la timeline con ellos
+       ya en su sitio; la original no se toca
 ```
 
 El puente escucha únicamente en `127.0.0.1`, crea un token aleatorio por sesión y publica el endpoint en `%APPDATA%\Sincro Studio\nle-bridge.json`. El token no se incluye en el plugin ni se guarda en el proyecto del NLE.
 
-## Colocación temporal
+## Qué se transcribe: el tramo In→Out
 
-Al pulsar **Transcribir desde cabezal**, el plugin captura la posición actual antes de renderizar:
+En Resolve manda el tramo marcado; sin marcas, del cabezal al final. El panel dice cuál de los dos va a usar y cuánto dura, y relee el contexto al recuperar el foco, porque las marcas se ponen en Resolve y no en el panel.
 
-- Resolve usa `Timeline.GetCurrentTimecode()` y el frame rate real, incluyendo timecode drop-frame.
-- Premiere usa `Sequence.getPlayerPosition()`.
-- El motor transcribe el WAV desde ese offset, no vuelve a procesar el tramo anterior.
-- El SRT resultante recibe el mismo offset y se guarda como `*.aligned.srt`.
+- **Las marcas son la referencia y no se tocan para colocar.** `ClearMarkInOut` no se usa nunca. Colocar los cues **las borra igualmente** —lo hace Resolve, no el plugin—, así que el plugin las devuelve al terminar: escribe exactamente las que había, sólo cuando ya no están, y lo verifica releyendo (D-044, D-046). Perderlas encadenaba el desastre entero: sin marcas, la pasada siguiente renderiza la timeline completa y transcribe un trozo que nadie pidió.
+- Resolve captura la posición con `Timeline.GetCurrentTimecode()` y el frame rate real, incluyendo timecode drop-frame. Premiere usa `Sequence.getPlayerPosition()`.
+- El motor transcribe el WAV desde ese offset; no vuelve a procesar el tramo anterior.
+- El trabajo devuelve **dos** SRT: el absoluto (`*.aligned.srt`), que es el que sirve fuera del NLE, y el **relativo** con los cues desde cero, que es el que se coloca. Desplazar parte siempre del relativo: encadenar offsets sobre un archivo ya desplazado los sumaría dos veces.
 
-Así los cues quedan alineados con el punto de la secuencia desde el que se inició el trabajo. El SRT original de tiempo relativo se conserva sin modificar.
+## Colocación de los cues, y por qué existe el clon
 
-Las APIs documentadas de las versiones instaladas permiten importar el SRT al Media Pool/bin, pero no ofrecen una operación para insertar sus cues directamente en una pista de subtítulos existente. Sincro Studio no simula arrastres con el mouse porque dependerían del idioma, resolución, workspace y foco de la ventana, y podrían soltar el archivo sobre una pista equivocada.
+En Resolve los cues **se colocan de verdad**: `AppendToTimeline` con el SRT relativo crea un TimelineItem por cue, medido sobre Resolve Studio 20.2.1 —la pista pasó de 481 a 497 elementos en una sola llamada—. Lo que la API no permite es **elegir dónde caen**, y eso está cerrado midiendo, no leyendo documentación (D-045):
+
+| palanca | resultado medido |
+| --- | --- |
+| `recordFrame` | ignorado para un clip de subtítulo |
+| `trackIndex` | ignorado; Resolve coloca en la pista 1 |
+| desplazar el SRT | sólo empuja hacia delante, y la inserción ya va por delante |
+| marcas In/Out | no gobiernan la inserción (y son del usuario: no se escriben) |
+| cabezal, colocando desde la página Edit | inserción idéntica, 287316 en las dos pasadas (D-049) |
+
+La inserción cae al **final de la timeline**, no al final de la pista —`finDeLaPista: 273714` frente a `finDeLaTimeline: 287315`—, así que ni siquiera una pista de subtítulos vacía ayudaría.
+
+De ahí la única ruta que gana: **clonar la timeline con los cues ya en su sitio** (D-050/D-051). `Timeline.Export(ruta, 1)` produce un DRT, que es un ZIP con XML dentro; `nle-drt.cjs` mueve los `<Start>` de la zona de subtítulos —**todo o nada**: si un cue no se puede situar sin ambigüedad no se toca ninguno—, `ImportTimelineFromFile` trae el clon y el plugin **verifica cue por cue con la API** antes de limpiar el original, que queda intacto como respaldo. El clon se llama como la timeline más `· subtitulada`; el sufijo no se acumula al subtitular un clon, y el nombre sale del **nombre del archivo**, porque `importOptions.timelineName` se ignora (medido).
+
+Lo que se mide y lo que se retira son **sólo los cues que aparecieron**, identificados por `GetUniqueId()` antes y después: la pista 1 suele llevar trabajo del usuario, y exigirla vacía equivalía a no colocar nunca en un proyecto real (D-041). Si no se puede saber dónde cayeron, no se retira nada y se dice: podrían estar bien, y borrarlos sería tocar el montaje del usuario.
+
+Sincro Studio no simula arrastres con el mouse (invariante 12): dependerían del idioma, la resolución, el workspace y el foco de la ventana, y podrían soltar el archivo sobre una pista equivocada.
 
 ## Selección de pistas
 
@@ -62,11 +83,14 @@ Después de instalar:
 
 1. Cerrar y volver a abrir Resolve.
 2. Abrir `Workspace > Workflow Integrations > Sincro Studio`.
-3. Mantener abierta la aplicación de escritorio Sincro Studio.
-4. Colocar el cabezal en el punto desde el que se desea transcribir.
-5. Marcar las pistas de voz y pulsar **Transcribir desde cabezal**.
+3. Marcar In y Out en el tramo que se quiere transcribir; sin marcas se usa del cabezal al final.
+4. Marcar las pistas de voz y pulsar el botón, que dice cuál de los dos tramos va a usar.
 
-El panel consulta pistas con la API de Resolve, renderiza WAV sin video, envía el trabajo al motor compartido e importa el SRT al Media Pool. La API instalada de Resolve no documenta una operación para convertir un SRT arbitrario directamente en cues de una pista de subtítulos; por eso la primera versión lo deja importado y listo en el proyecto.
+**No hace falta abrir la aplicación a mano.** Si el puente no responde, el panel arranca **sólo el motor** —`--nle-engine`: puente, cola e IPC sin ninguna ventana, con icono en la bandeja— con la ruta que el instalador escribió en `engine.json`. Ese motor se apaga al cerrarse Resolve, esperando antes a que termine el trabajo en curso.
+
+El panel consulta pistas con la API de Resolve, renderiza WAV sin vídeo, envía el trabajo al motor compartido, coloca los cues y —cuando caen al final— clona la timeline con ellos en su sitio.
+
+Lo que se decide sin salir de Resolve, sin dejar de ser un panel compacto (invariante 11): idioma, motor, **precisión** —preguntando **antes** si no hay memoria para la pedida, en vez de contarlo cuando el SRT ya está entregado— y, plegadas en un desplegable, las **opciones de subtítulos**: caracteres por línea, líneas por cue y separación mínima, que viajan por el contrato 4 del puente al mismo compositor que usa la aplicación. La ventana se ajusta al contenido en las dos direcciones y la lista de pistas es la única zona con desplazamiento propio.
 
 La ventana del plugin se registra como ventana propiedad de Resolve: permanece por encima de la timeline mientras Resolve está activo, se minimiza con Resolve y no queda por encima de otras aplicaciones.
 
@@ -111,7 +135,7 @@ UXP Developer Tool no está instalado actualmente en este equipo, así que el pa
 
 ## Límites actuales y próximos adaptadores
 
-- Resolve: el SRT entra al Media Pool; la inserción automática de cues depende de una API que la versión instalada no expone.
+- Resolve: los cues **se colocan**, y si caen al final la timeline se clona con ellos en su sitio. Lo que no existe es una API para elegir el fotograma o para mover un elemento ya colocado; por eso el clon —y no una llamada más— es la forma de que queden donde el usuario los quería (D-045, D-050).
 - Premiere: el SRT entra al bin activo; la API UXP 25.6 expone pistas de captions para lectura, pero no una operación documentada para crear cues desde un SRT.
 - Final Cut Pro: requiere una aplicación macOS y FCPXML.
 - Avid: conviene empezar por SRT/AAF antes de un plugin nativo.

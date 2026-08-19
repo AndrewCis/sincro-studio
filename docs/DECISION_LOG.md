@@ -653,7 +653,7 @@ Mutaciones comprobadas: delta roto lo caza la verificación; verificación quita
 
 ## D-052 — P1-22: el pulido del flujo del plugin, con dos fallos que estaban ocultos
 
-**Fecha:** 19 de agosto de 2026. **Estado:** implementado; pendiente la primera pasada real del usuario.
+**Fecha:** 18 de agosto de 2026. **Estado:** implementado; pendiente la primera pasada real del usuario.
 
 Seis frentes reportados tras la primera pasada de la Ruta B. Dos de ellos eran defectos silenciosos que nadie habría encontrado leyendo el código.
 
@@ -674,9 +674,11 @@ Mutación comprobada en los seis: quitar el saneo del BOM, acumular sufijos, no 
 
 **Corrección del frente C, el mismo día:** la primera versión crecía pero **no encogía nunca**, y el usuario lo vio de inmediato. Medía `documentElement.scrollHeight`, que vale como mínimo lo que mide la ventana: en cuanto la ventana crecía, ese número no podía volver a bajar y el panel se quedaba grande con espacio muerto debajo. Ahora se mide la caja del `<main>` —que no sabe nada del tamaño de la ventana— y se observa ese elemento en vez del `body`, que la ventana estira. El mínimo del redimensionado sale de `getMinimumSize()` en lugar de un 360 escrito a mano, que era otro suelo artificial. La prueba nueva exige las dos direcciones y, sobre todo, **la de encoger**; mutarla de vuelta a `scrollHeight` reproduce el síntoma del usuario y la pone en rojo.
 
+**Ajuste de sitio, pedido por el usuario:** la casilla «Bajar la precisión si falta memoria» cruzaba las dos columnas y dejaba media fila vacía a la derecha de Precisión. Ahora va **en la segunda columna, junto a su desplegable**, con el cuadradito alineado al borde de arriba del desplegable y no a su etiqueta. Medido a 390 px —el ancho real del panel— la sección pasa de 150 px a 120 px diciendo exactamente lo mismo, que es lo que pide el invariante 11.
+
 ## D-053 — Probar el modo motor arrancándolo: dos fallos que ninguna lectura habría encontrado
 
-**Fecha:** 19 de agosto de 2026. **Estado:** verificado contra el sistema real.
+**Fecha:** 18 de agosto de 2026. **Estado:** verificado contra el sistema real.
 
 El modo motor compilaba, pasaba la suite y estaba mal en dos sitios. Los dos salieron al **arrancarlo**, no al leerlo:
 
@@ -688,3 +690,17 @@ El modo motor compilaba, pasaba la suite y estaba mal en dos sitios. Los dos sal
 **Y una guardia que nació mal.** La primera versión comprobaba que los nombres buenos *aparecieran* en el fuente, y al mutar la rama de Windows a `icon.png` la prueba seguía en verde: los nombres seguían estando en la otra rama. Ahora extrae los candidatos del propio fuente y **comprueba el disco**, que es lo que va a hacer `new Tray`. Con eso la mutación cae.
 
 **Nota de proceso, porque costó caro:** instrumentar el `main.js` compilado para diagnosticar dejó un archivo con un error de sintaxis, y el usuario se encontró el diálogo «A JavaScript error occurred in the main process» al abrir su aplicación. Diagnosticar tocando el artefacto que el usuario está usando es una mala idea aunque se restaure después; el envoltorio que carga `main.js` desde fuera y registra a un archivo hace el mismo trabajo sin tocar nada suyo.
+
+## D-054 — La documentación se audita contra el código, no contra el recuerdo
+
+**Fecha:** 18 de agosto de 2026. **Estado:** hecho.
+
+Repaso completo de los documentos después de tres tandas seguidas —Ruta B, P1-22 y el modo motor— en las que sólo se actualizó este registro. Lo que apareció:
+
+- **`NLE_INTEGRATIONS.md` afirmaba un límite que la medición había matado dos días antes** —«las APIs no ofrecen una operación para insertar sus cues»— y explicaba un botón que ya no existe («Transcribir desde cabezal»), sin una palabra de las marcas In/Out ni del clon. Es el documento al que el README manda a quien llega nuevo: el más leído de los tres y el más desactualizado.
+- **El modo motor no estaba en `ARCHITECTURE.md`.** Es una forma entera de arrancar la aplicación —sin ventana, con bandeja, que muere con Resolve— y no aparecía en ningún documento estructural.
+- **El mapa de módulos listaba uno de los cuatro** de `plugins/shared`; la historia del contrato del puente se paraba en el 3 cuando el código va por el 4; la suite figuraba con 536 pruebas cuando son 580; el runbook seguía diciendo que crear cues «no está documentado».
+- **Dos fechas falsas:** D-052 y D-053 se fecharon el 19 de agosto y los commits son del 18.
+- Y una del propio repaso, que es justo la razón de auditar contra el código: escribí que `engine.json` vive en `%APPDATA%` y vive **junto al plugin**, en ProgramData. Lo dijo el instalador al comprobarlo.
+
+**Regla:** una tanda no está terminada porque el registro esté escrito. El registro dice **por qué** se decidió algo; el handoff dice **qué hace hoy** el programa, el backlog **qué falta**, y la guía del NLE **cómo se usa**. Un documento que afirma un límite ya derribado es peor que uno incompleto: le cierra la puerta a quien venga detrás.

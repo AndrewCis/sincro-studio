@@ -6,7 +6,7 @@
 
 ```text
 pnpm check         PASS
-pnpm test          PASS — 536/537 TypeScript (1 saltada)
+pnpm test          PASS — 580 TypeScript: 579 pasan, 1 saltada
 pnpm test:python   PASS — 117/117 Python (20 + 90 + 7 en tres grupos)
 pnpm build         PASS
 ```
@@ -117,7 +117,10 @@ La suite contiene casos específicos para errores ya encontrados durante el desa
 - los juegos cerrados del validador no aceptan lo que heredan de `Object.prototype`;
 - el reporte no publica ningún límite que no mida sin declararlo;
 - cola conserva configuración individual y vuelve `running` a `pending`;
-- exportación no sobrescribe y conserva códecs A/V.
+- exportación no sobrescribe y conserva códecs A/V;
+- la ventana del plugin **encoge** además de crecer: mutar la medida a `scrollHeight` reproduce el síntoma que reportó el usuario y pone la prueba en rojo;
+- el lanzador de Windows **reenvía sus argumentos**, sin lo cual `--nle-engine` se pierde y se abre la aplicación entera;
+- todo icono que el código pueda elegir para la bandeja **existe en el disco**: la primera versión de esta guardia sólo miraba el fuente y sobrevivía a la mutación.
 
 ## Evidencia manual/real
 
@@ -329,6 +332,22 @@ cosas era evidente antes de medirlas.
 
 Consecuencia práctica: el reconformado ya sirve con una exportación normal en AAC, que es el caso
 habitual. Queda por medir un remontaje hecho por el usuario en DaVinci con sus propios ajustes.
+
+### Modo motor del plugin, arrancado de verdad — 18 de agosto de 2026
+
+Compilaba y pasaba la suite, y estaba roto en dos sitios. Los dos salieron **arrancándolo**:
+
+| comprobación | resultado |
+| --- | --- |
+| proceso lanzado por el plugin | `--nle-engine` presente y `MainWindowHandle = 0`: ninguna ventana |
+| puente | responde `/v1/status` con `contract: 4` |
+| `GET /v1/preflight?precision=` | NVIDIA GeForce RTX 3070, 6583 MiB libres |
+| bandeja | `new Tray` con `assets/sincro-studio.ico` y menú de dos entradas |
+| vigilancia | `tasklist` detecta `Resolve.exe` |
+
+Los dos defectos: el lanzador de C# no recibía `string[] args` —el flag se perdía y se abría la aplicación con ventana— y el icono pedido (`assets/icon.png`) no existe, con lo que `new Tray` lanzaba y el motor habría quedado corriendo **sin ventana y sin forma de cerrarlo a mano**.
+
+**Sin verificar todavía, y hace falta el usuario:** que el icono aparezca en su bandeja de notificaciones y que el motor muera al cerrar él Resolve. La detección está medida; el ciclo completo no.
 
 ## Comprobación del paquete
 
