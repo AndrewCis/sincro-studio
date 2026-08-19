@@ -763,3 +763,32 @@ Hoy el panel sólo elige idioma, motor y precisión; el resto de la composición
 - la casilla de bajar la precisión pasó a la segunda columna, junto a su desplegable: la sección del panel bajó de 150 px a 120 px a 390 px de ancho.
 
 **Sin verificar todavía, y hace falta el usuario:** el icono visible en su bandeja de notificaciones, que el motor muera al cerrar él Resolve, y una pasada completa con las opciones del panel puestas.
+
+#### P1-23 — Dos formas de colocar: subtítulos nativos y/o rótulos Text+ (decidido el 18 de agosto de 2026; SIN EJECUTAR, se mide antes)
+
+**Lo que abrió esto:** AutoSubs, el plugin más usado del nicho ([tmoroney/auto-subs](https://github.com/tmoroney/auto-subs), MIT). Leído su `autosubs_core.lua`: **no usa la pista de subtítulos**. Coloca rótulos **Text+ en una pista de vídeo** con `mediaPool:AppendToTimeline({{ mediaPoolItem = plantilla, mediaType = 1, startFrame = 0, endFrame = dur, recordFrame = posición, trackIndex = n }})` —y ahí `recordFrame` **sí manda**— y luego inyecta el texto de cada cue por Fusion: `GetFusionCompByIndex(1)` → `FindToolByID("TextPlus")` → `SetInput("StyledText", texto)`.
+
+**Corrección obligada a D-045:** la medición era correcta, la conclusión era demasiado ancha. El README instalado dice que `mediaType` sólo admite **1 (vídeo) y 2 (audio)**; no hay valor para subtítulo. Lo cierto es que no se puede elegir el fotograma **de un clip de subtítulo**; de un clip de vídeo sí.
+
+**Decisión del usuario:** las dos vías conviven **como opciones del panel**, no una en lugar de la otra.
+
+1. **Subtítulos nativos** (lo de hoy): cues de verdad en la pista de subtítulos, ligeros y exportables por el sistema de Resolve; la posición exacta cuesta el clon de la timeline.
+2. **Rótulos Text+**: colocación al fotograma **en la timeline del usuario, sin clonar y sin mover nada**, estilizables; a cambio son títulos, no subtítulos, y pesan un comp de Fusion por cue.
+
+**Sondeo hecho, respondido y retirado el 19 de agosto de 2026** (D-055, D-056). **La puerta 3 está muerta:** el `AppendToTimeline` con `startFrame`/`endFrame` **mata a Resolve con SIGABRT** —medido dos veces, la segunda con el registro por delante que lo señaló con siete milisegundos de margen—. Quedan dos datos firmes de esas pasadas: un SRT importado **no tiene `Frames`** (sólo `Duration`), o sea que no es un clip con rango propio; y **Fusion sí se alcanza desde el Workflow Integration**, con lo que la vía de los rótulos Text+ es construible desde el plugin. El código del sondeo se retiró y en su sitio quedan una lápida y una prueba que la sostiene. La primera pasada **tumbó Resolve con SIGABRT** dentro de las llamadas del propio sondeo, así que ahora vive detrás de una casilla del panel apagada de fábrica. De esa pasada quedan dos datos firmes: un SRT importado **no tiene `Frames`** —sí `Duration`—, o sea que no es un clip con rango propio; y **Fusion sí se alcanza desde el Workflow Integration**, con lo que la vía de los rótulos Text+ es construible desde el plugin. Falta saber cuál de las dos llamadas mató a Resolve, y para eso el registro ahora se escribe **antes** de llamar. Va dentro de la colocación normal: no hace falta un botón ni una pasada especial, sólo transcribir como siempre. Todo lo que mide se escribe en `%APPDATA%\Sincro Studio\logs\resolve-plugin.log` con el prefijo **`SONDA ·`**, y con eso se leen las tres respuestas:
+
+| línea del registro | qué contesta |
+| --- | --- |
+| `SONDA · cuánto dura el SRT importado` | si Resolve da rango al clip, y de dónde salió el `endFrame` |
+| `AppendToTimeline (clipInfo completo · …)` con su `crecimiento` | **la puerta 3**: si el dict completo colocó, y dónde |
+| `SONDA · separación entre cues, ya en la timeline` | si la separación del compositor sobrevivió a la rejilla |
+| `SONDA · ¿se alcanza Fusion desde el plugin?` | si los rótulos Text+ son construibles desde aquí |
+
+**Las tres preguntas que decide esa pasada:**
+
+- **Puerta 3 —** ¿un `clipInfo` **completo** (`startFrame`, `endFrame`, `mediaType`, `trackIndex`, `recordFrame`) coloca el SRT en su sitio? Lo que se midió el 18 de agosto fue un dict **incompleto**, sin `startFrame`/`endFrame`/`mediaType`. Probabilidad baja —un cue no es un clip de medios— pero nunca se probó y el clon entero depende de eso.
+- ¿`GetFusionCompByIndex` es alcanzable desde el **Workflow Integration**? AutoSubs corre como script de Resolve, que no es nuestro entorno.
+- ¿Cuánto cuesta inyectar texto en ~500 comps de Fusion, y qué le hace eso al proyecto?
+
+**Idea guardada, a revisar (pedida por el usuario):** cuando la vía sea el clon, acercarlo a «no se movió nada» con dos llamadas que la API sí tiene y el plugin hoy no usa: `Project.SetCurrentTimeline(clon)` para dejarlo dentro, y `Timeline.SetName()` para **intercambiar los nombres** —primero la original pasa a «X · sin subtítulos», que libera el nombre, y entonces el clon puede llamarse «X»—. Renombrar la timeline del usuario es meter mano en su proyecto: opcional, apagado de fábrica y anunciado. Y antes hay que comprobar qué sobrevive al viaje DRT (etalonaje, Fusion, marcadores, banderas), porque en cuanto el clon pasa a ser «la» timeline ese riesgo deja de estar amortiguado.
+

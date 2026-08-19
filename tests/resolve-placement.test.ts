@@ -85,6 +85,12 @@ type Hipotesis = "punto-in" | "punto-out" | "final-de-pista" | "fijo" | "cabezal
 
 interface Opciones {
   hipotesis: Hipotesis;
+  /** Distancia entre los cues del SRT, para poder medir separaciones apretadas. */
+  espaciadoMs?: number;
+  /** Cuántos fotogramas dura cada cue colocado. Con el espaciado decide el hueco resultante. */
+  duracionDeCue?: number;
+  /** Siembra un clip en la pista de vídeo 1, con o sin la API de Fusion, para la sonda de viabilidad. */
+  clipDeVideo?: "conFusion" | "sinFusion";
   /** Cues que ya tiene la pista 1, como los 481 del usuario. */
   cuesExistentes?: number;
   puntoFijo?: number;
@@ -124,13 +130,22 @@ function crearResolveFalso(opciones: Opciones) {
   const cuesDelSrt = new Map<string, number[]>();
   /** Cada SRT es una lista de milisegundos de inicio; el relativo empieza en 240 ms. */
   const registrarSrt = (ruta: string, offsetMs: number) => {
-    cuesDelSrt.set(ruta, [0, 1, 2, 3].map((indice) => PRIMER_CUE_MS + indice * 15_000 + offsetMs));
+    const espaciado = opciones.espaciadoMs ?? 15_000;
+    cuesDelSrt.set(ruta, [0, 1, 2, 3].map((indice) => PRIMER_CUE_MS + indice * espaciado + offsetMs));
   };
   registrarSrt("relativo.srt", 0);
 
   const pistas: FakeItem[][] = [[]];
   for (let indice = 0; indice < (opciones.cuesExistentes ?? 0); indice += 1) {
     pistas[0]!.push(crearItem(indice * 100, indice * 100 + 50, `cue del usuario ${indice}`));
+  }
+  /** Pistas de vídeo del doble: existen para que la sonda de Fusion tenga a quién preguntar. */
+  const pistasDeVideo: FakeItem[][] = [[]];
+  if (opciones.clipDeVideo) {
+    const base = crearItem(0, 100, "clip de vídeo del usuario");
+    pistasDeVideo[0]!.push(opciones.clipDeVideo === "conFusion"
+      ? Object.assign(base, { GetFusionCompCount: async () => 0 })
+      : base);
   }
   let marcas: Record<string, { in: number; out: number }> = {};
   if (opciones.marcasIniciales) marcas = JSON.parse(JSON.stringify(opciones.marcasIniciales));
@@ -199,7 +214,7 @@ function crearResolveFalso(opciones: Opciones) {
       ]));
       return true;
     },
-    GetTrackCount: async (tipo: string) => (tipo === "subtitle" ? pistas.length : 0),
+    GetTrackCount: async (tipo: string) => (tipo === "subtitle" ? pistas.length : tipo === "video" ? pistasDeVideo.length : 0),
     AddTrack: async (tipo: string) => {
       if (tipo !== "subtitle") return false;
       pistas.push([]);
@@ -208,7 +223,11 @@ function crearResolveFalso(opciones: Opciones) {
     // Copia, como hace Resolve: devuelve una lista nueva en cada llamada. Con la lista viva, borrar
     // mientras se recorre se salta la mitad de los elementos, y esa trampa la puso este doble en su
     // primera versión.
-    GetItemListInTrack: async (tipo: string, indice: number) => (tipo === "subtitle" ? [...(pistas[indice - 1] ?? [])] : []),
+    GetItemListInTrack: async (tipo: string, indice: number) => {
+      if (tipo === "subtitle") return [...(pistas[indice - 1] ?? [])];
+      if (tipo === "video") return [...(pistasDeVideo[indice - 1] ?? [])];
+      return [];
+    },
     GetMarkInOut: async () => JSON.parse(JSON.stringify(marcas)),
     SetMarkInOut: async (entrada: number, salida: number, tipo: string) => {
       llamadas.push(`SetMarkInOut(${entrada},${salida},${tipo})`);
@@ -271,7 +290,7 @@ function crearResolveFalso(opciones: Opciones) {
       marcas = {};
       const nuevos = tiempos.map((ms) => {
         const inicio = punto + Math.round(ms * (24_000 / 1_001) / 1_000);
-        return crearItem(inicio, inicio + 40, "cue nuevo");
+        return crearItem(inicio, inicio + (opciones.duracionDeCue ?? 40), "cue nuevo");
       });
       (pistas[trackIndex - 1] ??= []).push(...nuevos);
       // Como Resolve: devuelve UN elemento aunque haya creado varios.
@@ -283,6 +302,7 @@ function crearResolveFalso(opciones: Opciones) {
     contexto: { resolve: timeline, timeline, mediaPool },
     llamadas,
     pistas,
+    pistasDeVideo,
     marcasActuales: () => marcas,
     cabezalActual: () => cabezal,
     clon: () => clonImportado,
@@ -730,4 +750,64 @@ test("con cues del usuario delante, se mide dónde cayó LO NUESTRO y no el prim
   assert.equal(resultado.removedMisplaced, 0);
   assert.deepEqual(llamadas.filter((linea) => linea.startsWith("DeleteClips")), []);
   assert.equal(pistas[0]!.length, 481 + 4, "sus 481 más los 4 nuestros");
+});
+
+/* ------------------------------------------------------------------------------------------------
+ * Lo que quedó del sondeo de la puerta 3 (D-056).
+ *
+ * La puerta se cerró de la peor manera —el clipInfo completo mata a Resolve con SIGABRT—, pero dos
+ * medidas de aquella pasada siguen valiendo y se quedan puestas: la separación real entre cues y si
+ * la API de Fusion se alcanza desde el plugin, que es lo que hace construible la vía de los rótulos.
+ * ---------------------------------------------------------------------------------------------- */
+
+test("la puerta 3 queda cerrada: ningún clipInfo vuelve a llevar rango", async () => {
+  // 19 de agosto de 2026, 01:11:20,830 nuestro registro anuncia el AppendToTimeline con
+  // `startFrame 0 + endFrame 1456`; 01:11:20,837 el registro de Resolve dice SIGABRT. Siete
+  // milisegundos. Esta prueba existe para que nadie —yo el primero— lo vuelva a intentar de memoria.
+  const fuente = readFileSync(join(process.cwd(), "plugins", "shared", "nle-placement.cjs"), "utf8");
+  // Se miran las LLAMADAS, no los comentarios: la lápida que explica el SIGABRT tiene que poder citar
+  // el dict que mató a Resolve sin que la propia guardia la acuse de reabrirlo.
+  const codigo = fuente.replace(/\/\*[\s\S]*?\*\//gu, " ").replace(/\/\/[^\n]*/gu, " ");
+  const formas = /const FORMAS_DE_COLOCAR = \[[\s\S]*?\n\];/u.exec(codigo)?.[0] ?? "";
+  assert.ok(formas, "no se encontró la lista de formas de colocar");
+  assert.doesNotMatch(formas, /endFrame/u, "un clipInfo de subtítulo con endFrame tumba Resolve");
+  assert.doesNotMatch(formas, /startFrame/u, "y con startFrame, lo mismo");
+  assert.match(fuente, /MATA a Resolve/u, "y el porqué queda escrito donde alguien lo reabriría");
+});
+
+test("la separación se mide en fotogramas, y un hueco de uno se denuncia", async () => {
+  // Cues cada 1000 ms a 23,976 fps son 24 fotogramas de distancia. Con cues de 23 fotogramas queda
+  // UN fotograma de hueco: exactamente el síntoma de que la rejilla se comió la separación que el
+  // compositor promete. La duda la puso el usuario; ésta es la medida que la contesta.
+  const { lineas } = await colocar({ hipotesis: "punto-in", espaciadoMs: 1_000, duracionDeCue: 23 });
+  const linea = lineas.find((texto) => texto.includes("separación entre cues"));
+  assert.ok(linea, "la separación se mide siempre, no sólo cuando falla");
+  assert.match(linea!, /"minimo":"1"/u, "el mínimo medido es de un fotograma");
+  assert.match(linea!, /"porDebajo":3/u, "y las tres están por debajo de las dos esperadas");
+  assert.match(linea!, /se comió separación/u, "y se dice en palabras, no sólo en números");
+});
+
+test("con dos fotogramas de hueco, la promesa del compositor sobrevive y se dice", async () => {
+  const { lineas } = await colocar({ hipotesis: "punto-in", espaciadoMs: 1_000, duracionDeCue: 22 });
+  const linea = lineas.find((texto) => texto.includes("separación entre cues"));
+  assert.match(linea!, /"minimo":"2"/u);
+  assert.match(linea!, /"porDebajo":0/u);
+  assert.match(linea!, /sobrevivió al redondeo/u);
+});
+
+test("Fusion se pregunta sin tocar nada, y «no contestó» no es lo mismo que «no hay a quién preguntar»", async () => {
+  const conFusion = await colocar({ hipotesis: "punto-in", clipDeVideo: "conFusion" });
+  assert.match(conFusion.lineas.find((texto) => texto.includes("¿se alcanza Fusion"))!,
+    /"alcanzable":true/u, "el método contestó: los rótulos son construibles desde el plugin");
+
+  const sinFusion = await colocar({ hipotesis: "punto-in", clipDeVideo: "sinFusion" });
+  assert.match(sinFusion.lineas.find((texto) => texto.includes("¿se alcanza Fusion"))!,
+    /"alcanzable":false/u, "si el método no existe al otro lado del puente, se dice");
+
+  const sinClips = await colocar({ hipotesis: "punto-in" });
+  assert.match(sinClips.lineas.find((texto) => texto.includes("¿se alcanza Fusion"))!,
+    /no hay ningún clip/u, "y sin clip al que preguntar no se concluye nada: eso no es un no");
+
+  // Sólo lectura: la sonda no puede haber tocado la pista de vídeo de nadie.
+  assert.equal(conFusion.pistasDeVideo[0]!.length, 1, "el clip sigue ahí, ni uno más ni uno menos");
 });

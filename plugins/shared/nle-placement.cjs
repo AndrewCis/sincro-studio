@@ -64,6 +64,25 @@ let log = null;
 
 /** Cuántas veces se intenta colocar antes de rendirse diciendo por qué. */
 const MAXIMOS_INTENTOS_DE_COLOCACION = 3;
+/**
+ * Cuántos cues seguidos se miden para comprobar la separación. Cada uno son dos llamadas —`GetStart`
+ * y `GetEnd`—, así que la muestra es corta a propósito: once separaciones seguidas bastan para ver si
+ * la rejilla de fotogramas se comió un hueco, y medir los 481 costaría casi mil viajes a Resolve.
+ */
+const MUESTRA_DE_SEPARACIONES = 12;
+
+/**
+ * La separación que el compositor promete, en fotogramas.
+ *
+ * Es el mismo 2 de `minGapForFrameRate` en `packages/subtitle-core`: la separación profesional no se
+ * expresa en milisegundos sino en DOS FOTOGRAMAS de la cadencia (25 → 80 ms, 24 → 83, 30 → 67). Aquí
+ * se comprueba lo único que aquel cálculo no puede garantizar solo: que después de que Resolve
+ * convierta los milisegundos del SRT a la rejilla, la distancia siga siendo dos fotogramas. A 25 y 50
+ * la cuenta es exacta; a 24, 23,976, 29,97, 30 y 60 un fotograma no cae en un número entero de
+ * milisegundos y el redondeo puede costar uno. La duda la puso el usuario y ésta es su medida.
+ */
+const SEPARACION_ESPERADA_FOTOGRAMAS = 2;
+
 /** Tope de lecturas de `GetStart()` por intento: cada una es un viaje de ida y vuelta a Resolve. */
 const MUESTRA_DE_INICIOS = 32;
 
@@ -293,6 +312,60 @@ async function borrarLoColocado(timeline, indicePista, motivo, aBorrar) {
 }
 
 /**
+ * La separación real entre cues **ya colocados**, en fotogramas.
+ *
+ * `GetEnd()` de Resolve es exclusivo —el fotograma siguiente al último del cue—, así que la separación
+ * es `inicio del siguiente − fin del anterior`, y dos fotogramas de hueco dan exactamente 2.
+ *
+ * No decide nada: sólo mide y lo deja escrito. Un cue que no conteste se salta, y con menos de dos
+ * cues legibles se dice que no se pudo medir en vez de inventar un mínimo.
+ */
+async function medirSeparaciones(items, frameRate) {
+  const muestra = items.slice(0, MUESTRA_DE_SEPARACIONES);
+  const tramos = [];
+  for (const item of muestra) {
+    const inicio = Number((await llamarResolve(item, "GetStart")).valor);
+    const fin = Number((await llamarResolve(item, "GetEnd")).valor);
+    if (Number.isFinite(inicio) && Number.isFinite(fin)) tramos.push({ inicio, fin });
+  }
+  tramos.sort((izquierda, derecha) => izquierda.inicio - derecha.inicio);
+  const huecos = [];
+  for (let i = 1; i < tramos.length; i += 1) huecos.push(tramos[i].inicio - tramos[i - 1].fin);
+  if (huecos.length === 0) return { medidas: 0, minimo: null, cortas: 0, huecos: [], frameRate };
+  return {
+    medidas: huecos.length,
+    minimo: Math.min(...huecos),
+    cortas: huecos.filter((hueco) => hueco < SEPARACION_ESPERADA_FOTOGRAMAS).length,
+    huecos,
+    frameRate
+  };
+}
+
+/**
+ * ¿Se alcanza la API de Fusion desde el Workflow Integration? **Sólo lectura.**
+ *
+ * Decide si la vía de los rótulos Text+ es construible desde aquí: AutoSubs pone el texto de cada cue
+ * con `GetFusionCompByIndex(1)` → `FindToolByID("TextPlus")` → `SetInput("StyledText", …)`, pero corre
+ * como script de Resolve, que no es este entorno. Aquí se pregunta por el primer clip que ya exista en
+ * la pista de vídeo 1 y sólo se cuenta cuántos comps tiene: no inserta, no modifica y no toca nada del
+ * montaje. Un 0 es respuesta válida —ese clip no tiene Fusion, pero el método SÍ contestó—; lo que se
+ * mide es si el método existe al otro lado del puente.
+ *
+ * **Medido dos veces el 19 de agosto de 2026: `alcanzable: true`.** Los rótulos son construibles.
+ */
+async function sondearFusion(timeline) {
+  const lista = await llamarResolve(timeline, "GetItemListInTrack", "video", 1);
+  const primero = Array.isArray(lista.valor) ? lista.valor[0] : null;
+  if (!primero) return { alcanzable: null, nota: "no hay ningún clip en la pista de vídeo 1 al que preguntar" };
+  const comps = await llamarResolve(primero, "GetFusionCompCount");
+  return {
+    alcanzable: comps.ok,
+    comps: describeValue(comps.valor),
+    nota: comps.ok ? "el método contestó: la vía de los rótulos es construible desde el plugin" : errorText(comps.error)
+  };
+}
+
+/**
  * Las formas de `AppendToTimeline`, de la más específica a la más simple.
  *
  * `recordFrame` va con el fotograma real y no con cero: el intento medido pidió cero y Resolve lo
@@ -304,6 +377,26 @@ async function borrarLoColocado(timeline, indicePista, motivo, aBorrar) {
  * de ahí no se puede retirar nada sin adivinar cuál era de quién.
  */
 const FORMAS_DE_COLOCAR = [
+  /**
+   * **NUNCA se manda `startFrame`/`endFrame` en un clipInfo de subtítulo: MATA a Resolve.**
+   *
+   * Medido dos veces el 19 de agosto de 2026 (D-056). El clipInfo completo era la última variante de
+   * la API sin probar —lo que cerró D-045 fue un dict a medias, sin rango— y la respuesta no es que
+   * se ignore: es un SIGABRT. Con el registro escrito por delante, las dos líneas quedaron pegadas:
+   *
+   * ```text
+   * 01:11:20,830  ahora va el AppendToTimeline · startFrame 0 + endFrame 1456 + trackIndex 1 + recordFrame 285857
+   * 01:11:20,837  Resolve: Caught termination signal SIGABRT
+   * ```
+   *
+   * Siete milisegundos. Y encaja con lo demás que se midió en esa pasada: un SRT importado **no tiene
+   * `Frames`** —sólo `Duration`—, o sea que no es un clip con rango propio, y el dict de `clipInfo`
+   * está pensado para medios que sí lo tienen. Contar las pistas de vídeo, que era la otra sospechosa,
+   * resultó inocente: 385, 179, 79, 3 y 2 elementos leídos sin despeinarse.
+   *
+   * La colocación exacta en la pista nativa está cerrada. Lo que queda es el clon (Ruta B) y los
+   * rótulos Text+ en pista de vídeo, que sí aceptan `recordFrame` porque ahí el medio tiene rango.
+   */
   {
     etiqueta: "clipInfo con pista y posición",
     usaPista: true,
@@ -580,6 +673,9 @@ async function colocarSrt(contexto, peticion) {
     relativo: Boolean(srtRelativo && srtRelativo !== srtAbsoluto)
   });
 
+  // Viabilidad de la vía de los rótulos Text+, medida sin insertar nada (ver `sondearFusion`).
+  log.info("¿se alcanza Fusion desde el plugin?", await sondearFusion(timeline));
+
   // Elegir pista: la primera, tenga o no trabajo del usuario, porque es la única que Resolve usa
   // para un clip de subtítulo. Ver `chooseSubtitleTrack`.
   let pistas = await subtitleTracks(timeline);
@@ -742,6 +838,20 @@ async function colocarSrt(contexto, peticion) {
         break;
       }
       const { inicios, completa } = await leerIniciosDeItems(nuestros);
+      const separaciones = await medirSeparaciones(nuestros, frameRate);
+      log.info("separación entre cues, ya en la timeline", {
+        medidas: separaciones.medidas,
+        esperado: `${SEPARACION_ESPERADA_FOTOGRAMAS} fotogramas`,
+        minimo: describeValue(separaciones.minimo),
+        porDebajo: separaciones.cortas,
+        huecos: separaciones.huecos.join(", ") || "(no se pudo medir ninguna)",
+        frameRate,
+        lectura: separaciones.medidas === 0
+          ? "sin datos: no se leyeron dos cues seguidos"
+          : separaciones.cortas > 0
+            ? "la rejilla de fotogramas se comió separación: hay que cuantizar en fotogramas antes de escribir el SRT"
+            : "la separación del compositor sobrevivió al redondeo"
+      });
       const validos = inicios.filter((valor) => Number.isFinite(valor));
       const primerFotograma = validos.length > 0 ? Math.min(...validos) : Number.NaN;
       // Lo que se lee es dónde empezó el primer CUE, que es el punto de inserción más el hueco que

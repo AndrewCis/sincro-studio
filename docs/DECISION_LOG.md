@@ -691,6 +691,66 @@ El modo motor compilaba, pasaba la suite y estaba mal en dos sitios. Los dos sal
 
 **Nota de proceso, porque costó caro:** instrumentar el `main.js` compilado para diagnosticar dejó un archivo con un error de sintaxis, y el usuario se encontró el diálogo «A JavaScript error occurred in the main process» al abrir su aplicación. Diagnosticar tocando el artefacto que el usuario está usando es una mala idea aunque se restaure después; el envoltorio que carga `main.js` desde fuera y registra a un archivo hace el mismo trabajo sin tocar nada suyo.
 
+## D-055 — El sondeo de la puerta 3: qué se manda, qué NO se manda y cuándo abstenerse
+
+**Fecha:** 19 de agosto de 2026. **Estado:** construido; espera una pasada real del usuario.
+
+AutoSubs —el plugin más usado del nicho, MIT— coloca al fotograma exacto, y leyendo su `autosubs_core.lua` se ve cómo: **no usa la pista de subtítulos**. Pone rótulos Text+ en una pista de vídeo con `mediaPool:AppendToTimeline({{ mediaPoolItem, mediaType = 1, startFrame, endFrame, recordFrame, trackIndex }})` —ahí `recordFrame` **sí manda**— y escribe el texto de cada cue por Fusion (`GetFusionCompByIndex(1)` → `FindToolByID("TextPlus")` → `SetInput("StyledText", …)`).
+
+**Corrección a D-045, que afirmaba más de lo medido.** El README instalado documenta `mediaType` con sólo dos valores, 1 (vídeo) y 2 (audio): no hay ninguno para subtítulo. Lo cierto es que no se puede elegir el fotograma **de un clip de subtítulo**; de un clip de vídeo sí. Y lo que nosotros medimos fue un `clipInfo` **incompleto**, sin `startFrame` ni `endFrame`. Esa variante nunca se probó y de ella depende que el clon siga haciendo falta.
+
+**Tres decisiones del sondeo, para que nadie las rediscuta:**
+
+1. **Se manda el rango, NO `mediaType`.** Pedirle a Resolve que trate un SRT como vídeo invita al único accidente que no se puede limpiar: dejarlo en una pista de vídeo del usuario. Se añade lo que faltaba —`startFrame`/`endFrame`— y nada más.
+2. **Sin saber cuánto dura el clip, esas formas no se intentan.** La duración sale de `Frames`/`Duration` del clip importado y, si Resolve no las da, del último cue del propio SRT (`srtSpanMs`, que es exacto porque el archivo lo escribimos nosotros). Si ninguna contesta se abstiene: un `endFrame` inventado sería colocar a ciegas en el proyecto del usuario.
+3. **Red de seguridad en pistas de vídeo.** El conteo de subtítulos no vería un SRT enrutado al montaje, el plugin creería que no se colocó nada y probaría la forma siguiente, acumulando basura. Ahora se cuenta antes y después; si una pista de vídeo crece, **se para en seco**, no se retira nada —ahí está su montaje— y se dice dónde mirar.
+
+**Y dos preguntas más que viajan en la misma pasada, porque una pasada del usuario cuesta una sesión:**
+
+- **La separación real entre cues, medida en fotogramas.** La duda la puso él: si el compositor promete 80 ms y la timeline trabaja en fotogramas, ¿sobrevive la promesa? A 25 y 50 fps la cuenta es exacta; a 24, 23,976, 29,97, 30 y 60 un fotograma no cae en un número entero de milisegundos y el redondeo puede costar uno. El sondeo mide once separaciones seguidas y dice el mínimo. Si aparece un hueco de un fotograma, la solución es cuantizar nosotros antes de escribir el SRT.
+- **¿Se alcanza Fusion desde el Workflow Integration?** Es lo que decide si los rótulos Text+ son construibles desde el plugin, porque AutoSubs corre como script de Resolve y ése no es nuestro entorno. Se pregunta **sin insertar nada**: se le cuenta los comps al primer clip que ya exista en la pista de vídeo 1. Un 0 es respuesta válida; lo que se mide es si el método existe al otro lado del puente.
+
+## D-056 — La puerta 3 tumbó Resolve: qué se sabe, qué no, y por qué el sondeo queda apagado
+
+**Fecha:** 19 de agosto de 2026. **Estado:** CERRADO con nombre y apellido. El código del sondeo se retiró; queda la lápida y una prueba que la sostiene.
+
+Primera pasada real del sondeo. **DaVinci Resolve murió.** Las dos líneas que importan, cruzadas por reloj:
+
+```text
+nuestro registro   05:55:39.720  SONDA · cuánto dura el SRT importado
+                                 fotogramas 1456 · fuente «Duration del clip»
+registro de Resolve 00:55:39,975  Caught termination signal SIGABRT
+```
+
+255 milisegundos. Y en ese hueco sólo corre lo que el sondeo añadió: contar las pistas de vídeo y el `AppendToTimeline` con `startFrame`/`endFrame`. **Resolve murió dentro del sondeo**, y no hay ninguna duda sobre eso.
+
+**Lo que sí quedó medido, y no es poco:**
+
+- **`Frames` viene vacío para un clip de subtítulo; `Duration` sí llega** (`00:01:00:16` → 1456 fotogramas). Un SRT importado **no tiene rango de medios propio**, que es exactamente la razón por la que `AppendToTimeline` no lo posiciona: el dict de `clipInfo` está pensado para clips con fotogramas dentro, y un cue de subtítulo no los tiene.
+- **Fusion se alcanza desde el Workflow Integration** (`{"alcanzable":true,"comps":"0"}`). La vía de los rótulos Text+ es construible desde el plugin. Ésa era la incógnita que decidía si la opción 2 era siquiera posible, y está contestada.
+- **Nada se colocó y nada se perdió.** Resolve guardó el proyecto 335 ms antes de morir («Saving project took 40 ms»), las marcas In/Out seguían puestas en la última lectura, y la muerte fue antes de tocar la pista: no hubo cues que retirar ni montaje que deshacer.
+
+**Segunda pasada, con el registro escrito por delante. Culpable identificada:**
+
+```text
+01:11:20,679  SONDA · voy a contar las pistas de vídeo
+01:11:20,830  SONDA · pistas de vídeo contadas; ahora va el AppendToTimeline
+              startFrame 0 + endFrame 1456 + trackIndex 1 + recordFrame 285857
+01:11:20,837  Resolve: Caught termination signal SIGABRT
+```
+
+**Siete milisegundos.** Es el `AppendToTimeline` con el clipInfo completo. Contar las pistas de vídeo —la otra sospechosa— resultó inocente: leyó 385, 179, 79, 3 y 2 elementos en 151 ms y siguió viva.
+
+Así que la puerta 3 no está cerrada: está **podrida**. La API no ignora el rango en un clip de subtítulo — se estrella. Y encaja con lo medido en la misma pasada: un SRT importado no tiene `Frames`, o sea que no es un medio con rango propio, y el dict de `clipInfo` está pensado para los que sí lo tienen.
+
+**Qué se hizo con el sondeo:** retirarlo. Las dos formas nuevas, la casilla del panel, el conteo de pistas de vídeo y la lectura de duración salieron del código; un sondeo cuya respuesta ya se tiene sólo es una trampa esperando. En su lugar quedan **una lápida en `FORMAS_DE_COLOCAR`** —con las dos líneas del registro pegadas, para que nadie lo reintente de memoria— y **una prueba que cae** si alguien vuelve a meter `startFrame`/`endFrame` en un clipInfo, comprobada mutándola.
+
+**Lo que sí se quedó, porque vale por sí solo:** la medida de la separación entre cues en fotogramas (la duda del usuario sobre los 80 ms) y la sonda de Fusion, que respondió `alcanzable: true` en las dos pasadas y por tanto deja construible la vía de los rótulos Text+.
+
+**Decisión:** el sondeo pasa a una casilla del panel, **apagada de fábrica**, con el riesgo escrito al lado —«tumbó Resolve», «guarda tu proyecto antes»—. La colocación normal no hace ninguna de esas dos llamadas; se comprueba con una prueba que cae si alguien las devuelve al camino de siempre. Un sondeo que puede matar el programa del usuario no puede correr sin que él lo decida, y el aviso tiene que estar donde se marca la casilla y no en un documento que nadie abre.
+
+**Lectura provisional, con la confianza que merece:** que el clipInfo completo mate a Resolve con un clip de subtítulo encaja con todo lo demás —`mediaType` sólo admite vídeo y audio, y el clip no tiene `Frames`—, y apunta a que la puerta 3 no sólo está cerrada sino que está podrida. Pero **es una inferencia, no una medición**, y no se escribirá como conclusión hasta que una pasada con el registro por delante señale la llamada exacta.
+
 ## D-054 — La documentación se audita contra el código, no contra el recuerdo
 
 **Fecha:** 18 de agosto de 2026. **Estado:** hecho.

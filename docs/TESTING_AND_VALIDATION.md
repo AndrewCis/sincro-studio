@@ -6,7 +6,7 @@
 
 ```text
 pnpm check         PASS
-pnpm test          PASS — 580 TypeScript: 579 pasan, 1 saltada
+pnpm test          PASS — 584 TypeScript: 583 pasan, 1 saltada
 pnpm test:python   PASS — 117/117 Python (20 + 90 + 7 en tres grupos)
 pnpm build         PASS
 ```
@@ -23,7 +23,7 @@ Estas pruebas no equivalen a ejecutar Cohere/Qwen/Hy-MT2 completos ni a consumir
 | `conform-core.test.ts` | huellas, regiones conservadas, reordenamientos, cues huérfanos, lectura de SRT y supervivencia a una recodificación en AAC | Unitaria pura + audio real cortado con FFmpeg |
 | `retention.test.ts` | uso por categoría, plan y confirmación, y sobre todo que nada en uso se ofrezca: trabajo vivo sin fila en la cola, artefactos de un trabajo en curso, grabación abierta y descargas de la sesión | Carpetas de datos falsas en `tmpdir()` con edades controladas |
 | `resolve-plugin-harness.test.ts` | arranca el plugin de Resolve **con Electron**, sustituyendo sólo `WorkflowIntegration.node`: comprueba que la ventana abre y es visible, que el preload expone el puente, que los datos del panel salen de Resolve y no de un mock, que sin Sincro Studio abierto lo dice y desactiva el botón, y que **con una Sincro Studio anterior al plugin** —el caso de D-042, en el que la aplicación responde pero le faltan piezas— lo dice antes de gastar el render | Electron real + doble del módulo nativo |
-| `resolve-placement.test.ts` | el motor de colocación entero contra un Resolve simulado, con las **seis hipótesis** de inserción (punto In, punto Out, final de pista, un fotograma fijo, el caso real del 17 de agosto —final de la timeline, 1459 fotogramas por delante del sitio pedido— y el cabezal): que acabe en el sitio con cualquiera de ellas o diga con precisión por qué no pudo, que **no exista ninguna llamada capaz de escribir las marcas** del usuario, que el cabezal vuelva donde estaba, que `DeleteClips` nunca pida ripple, y que con cues del usuario delante se mida **lo colocado** y no el primero de la pista (D-041) | Doble de Resolve que crea un TimelineItem por cue |
+| `resolve-placement.test.ts` | el motor de colocación entero contra un Resolve simulado, con las **seis hipótesis** de inserción (punto In, punto Out, final de pista, un fotograma fijo, el caso real del 17 de agosto —final de la timeline, 1459 fotogramas por delante del sitio pedido— y el cabezal, más H7: que Resolve honre `recordFrame` con el clipInfo COMPLETO, que es el sondeo de la puerta 3): que acabe en el sitio con cualquiera de ellas o diga con precisión por qué no pudo, que **no exista ninguna llamada capaz de escribir las marcas** del usuario, que el cabezal vuelva donde estaba, que `DeleteClips` nunca pida ripple, y que con cues del usuario delante se mida **lo colocado** y no el primero de la pista (D-041) | Doble de Resolve que crea un TimelineItem por cue |
 | `qc-profiles.test.ts` | perfiles de control de calidad: severidad por perfil, que `DELIVERY_BLOCKING_WARNING_CODES` siga derivándose idéntica, escapado y neutralización de fórmulas del CSV, códigos de tiempo con y sin cadencia, y que una línea sin espacios en chino, japonés o coreano **sí** se mida | Unitaria pura |
 | `qc-report-desktop.test.ts` | el almacén de perfiles —escritura atómica, archivo corrupto, archivo bloqueado—, el escapado del HTML del PDF y la validación de lo que llega por IPC | Archivos temporales reales + unitaria pura |
 | `qc-report-ui.test.ts` | que los nueve idiomas tengan todas las claves, que la insignia del cue y el reporte publiquen el mismo límite y la misma severidad, y que exportar no reviente en ningún idioma | Unitaria pura |
@@ -55,6 +55,7 @@ Estas pruebas no equivalen a ejecutar Cohere/Qwen/Hy-MT2 completos ni a consumir
 | `media-e2e.test.ts` | segunda pista y WAV mono sin video | E2E FFmpeg real |
 | `nle-bridge.test.ts` | token loopback, offset y progreso | Integración local |
 | `nle-core.test.ts` | diálogo/música/SFX y timecode/drop-frame | Unitaria |
+| `resolve-placement.test.ts` · sondeo | las tres preguntas de P1-23 sin Resolve: que el clipInfo **completo** se pruebe primero y lleve rango, que sin saber la duración esas formas **no se intenten**, que un SRT enrutado a una pista de vídeo **pare la colocación en seco**, que la separación entre cues se mida en fotogramas y se denuncie un hueco de uno, y que la sonda de Fusion sea de sólo lectura | Doble de Resolve con pistas de vídeo y cues espaciables |
 | `nle-drt.test.ts` | el módulo DRT: ZIP propio de ida y vuelta, mover cues todo-o-nada, ambigüedad que no toca nada, y que los `Start` de vídeo/audio no se rozan aunque coincidan en número | Unitaria sobre DRT sintéticos con la estructura real medida |
 | `nle-plugins.test.ts` | estructura, estilo compacto y aislamiento/restauración, y el panel ejecutado de verdad sobre un DOM falso: que **pregunte** antes de bajar la precisión y que las tres respuestas hagan cosas distintas —cancelar no transcribe nada—, que no pregunte cuando no hay nada que decidir, y que al terminar diga que terminó | Estática + el renderer real en un `vm`; no host NLE real |
 | `provider-contracts.test.ts` | puntuación segura y TXT | Unitaria |
