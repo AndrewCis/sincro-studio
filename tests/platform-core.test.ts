@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { join } from "node:path";
 import {
   huggingFaceCacheDirectory,
   meetsFreeMemoryRequirement,
@@ -11,6 +12,8 @@ import {
   pythonExecutableCandidates,
   pythonExecutableIn,
   pythonRuntimeCandidates,
+  resolvePluginInstallArguments,
+  resolvePluginInstallPlan,
   resolveRuntimeLayout,
   sidecarDirectory,
   virtualEnvironmentPython,
@@ -195,4 +198,44 @@ test("la RAM del host se vigila aparte de la del acelerador", () => {
   const suficiente = checkHostMemory(3_500, { totalMiB: 32_000, freeMiB: 9_000 });
   assert.equal(suficiente.ok, true);
   assert.match(suficiente.detail, /9000 MiB/u);
+});
+
+test("el plugin de Resolve se instala desde donde esté la aplicación, y con el lanzador correcto", () => {
+  /**
+   * El plugin no viajaba en el instalador —ni sus módulos ni el script— así que toda la integración
+   * con Resolve era inalcanzable para quien no tuviera el repositorio. Al meterlo, apareció una
+   * trampa de rutas que sólo se ve instalado:
+   *
+   * el script escribe un `engine.json` diciéndole al plugin dónde está Sincro Studio para poder
+   * arrancarlo solo, y da por hecho que el ejecutable está junto a la raíz de los archivos. Eso es
+   * cierto en el repositorio y **falso** instalado: los recursos van a `<instalación>\\resources` y
+   * el ejecutable se queda un nivel más arriba. Sin decírselo, una instalación real habría escrito
+   * un `engine.json` apuntando a un ejecutable inexistente y el plugin habría pedido abrir Sincro
+   * Studio a mano para siempre — un fallo silencioso, del tipo que ya costó días con el BOM.
+   */
+  const instalada = resolvePluginInstallPlan(
+    { packaged: true, resources: "C:\\App\\resources", userData: "C:\\Datos" },
+    "C:\\App\\Sincro Studio.exe"
+  );
+  assert.equal(instalada.script, join("C:\\App\\resources", "scripts", "install-resolve-plugin.ps1"));
+  assert.equal(instalada.repositoryRoot, "C:\\App\\resources");
+  assert.equal(instalada.launcher, "C:\\App\\Sincro Studio.exe", "instalada, el lanzador se dice");
+
+  /**
+   * En desarrollo se devuelve `null` a propósito: `process.execPath` es el `electron.exe` de
+   * `node_modules`, que no sabe arrancar nada. Con `null`, el script cae a su comportamiento de
+   * siempre y busca el «Sincro Studio.exe» del repositorio, que ahí sí es el bueno.
+   */
+  const enDesarrollo = resolvePluginInstallPlan(
+    { packaged: false, resources: "G:\\repo", userData: "G:\\repo" },
+    "G:\\repo\\node_modules\\electron\\dist\\electron.exe"
+  );
+  assert.equal(enDesarrollo.launcher, null, "en desarrollo NO se pasa electron.exe como lanzador");
+
+  // Y los argumentos: el `-Launcher` sólo aparece cuando hay uno que decir.
+  const conLanzador = resolvePluginInstallArguments(instalada);
+  assert.ok(conLanzador.includes("-Launcher"));
+  assert.equal(conLanzador[conLanzador.indexOf("-Launcher") + 1], "C:\\App\\Sincro Studio.exe");
+  assert.ok(conLanzador.includes("-NonInteractive"), "nada de esto puede abrir una pregunta en consola");
+  assert.ok(!resolvePluginInstallArguments(enDesarrollo).includes("-Launcher"));
 });

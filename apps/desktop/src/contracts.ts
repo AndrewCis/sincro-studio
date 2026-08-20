@@ -320,6 +320,15 @@ export interface DesktopDiagnosticRequest {
   };
 }
 
+/** Cómo fue el intento de instalar el plugin de un NLE. */
+export interface DesktopNlePluginResult {
+  ok: boolean;
+  /** Una frase para el usuario. Si `ok` es falso, dice qué le falta y cómo se arregla. */
+  message: string;
+  /** Dónde quedó instalado, cuando se pudo. Vacío si no. */
+  path: string;
+}
+
 export interface DesktopDiagnosticResult {
   path: string;
 }
@@ -690,6 +699,15 @@ export interface SincroDesktopApi {
   testAzureConnection(): Promise<AzureConnectionResult>;
   connectAzureAccount(): Promise<AzureConnectionResult>;
   disconnectAzure(): Promise<AzureSettingsPublic>;
+  /**
+   * Instala el plugin de DaVinci Resolve en `ProgramData`, o explica por qué no se pudo.
+   *
+   * **Nunca lanza**: los tres motivos por los que falla —Resolve no instalado, falta el SDK de
+   * Workflow Integrations, o el usuario no tiene permiso sobre `ProgramData`— son situaciones
+   * normales y esperables, no errores del programa. Un diálogo de excepción no le dice al usuario
+   * cuál de las tres le pasó, y son tres arreglos distintos.
+   */
+  installResolvePlugin(): Promise<DesktopNlePluginResult>;
   openExternal(url: string): Promise<void>;
   cancelJob(jobId: string): Promise<boolean>;
   openOutput(path: string): Promise<void>;

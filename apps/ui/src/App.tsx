@@ -24,6 +24,7 @@ import type {
   DesktopStoragePlan,
   DesktopStorageUsage,
   DesktopStudioCue,
+  DesktopNlePluginResult,
   DesktopStudioDocument,
   DesktopStudioSaveFormat,
   DesktopStudioSaveResult,
@@ -35,6 +36,7 @@ import { AZURE_UI_COPY } from "./azure-i18n.js";
 import { AUDIO_CHANNEL_UI_COPY } from "./audio-channel-i18n.js";
 import { EXPORT_UI_COPY } from "./export-i18n.js";
 import { MODELS_UI_COPY } from "./models-i18n.js";
+import { NLE_COPY } from "./nle-i18n.js";
 import { STORAGE_UI_COPY } from "./storage-i18n.js";
 import {
   fillStorageSentence,
@@ -321,6 +323,15 @@ export function App() {
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<"general" | "azure" | "export" | "qc" | "models" | "storage">("general");
+  /**
+   * Instalación del plugin de DaVinci Resolve.
+   *
+   * `null` es «todavía no se ha intentado», que no es lo mismo que «falló». El resultado se queda
+   * en pantalla a propósito: el plugin no aparece hasta reiniciar Resolve, así que si el mensaje se
+   * borrase solo, el usuario no tendría ninguna forma de saber si llegó a instalarse.
+   */
+  const [nlePluginState, setNlePluginState] = useState<"idle" | "working">("idle");
+  const [nlePluginResult, setNlePluginResult] = useState<DesktopNlePluginResult | null>(null);
   const [models, setModels] = useState<DesktopModelsSnapshot | null>(null);
   const [modelProgress, setModelProgress] = useState<Record<string, number>>({});
   const [modelBusy, setModelBusy] = useState<string | null>(null);
@@ -396,6 +407,7 @@ export function App() {
   const audioChannelCopy = AUDIO_CHANNEL_UI_COPY[uiLanguage];
   const exportCopy = EXPORT_UI_COPY[uiLanguage];
   const modelsCopy = MODELS_UI_COPY[uiLanguage];
+  const nleCopy = NLE_COPY[uiLanguage];
   const qcCopy = QC_UI_COPY[uiLanguage];
   const precisionCopy = PRECISION_UI_COPY[uiLanguage];
   // Las cifras que se enseñan salen del catálogo medido, nunca del texto traducido, y se escriben
@@ -644,6 +656,17 @@ export function App() {
    * guardar, borrar y elegir sustituyen la instantánea completa. Es lo que evita que la lista siga
    * enseñando un perfil que ya se borró.
    */
+  const installResolvePlugin = useCallback(async () => {
+    setNlePluginState("working");
+    try {
+      if (window.sincro) setNlePluginResult(await window.sincro.installResolvePlugin());
+    } finally {
+      // En `finally` porque el botón tiene que volver aunque el puente muera: dejarlo en «Instalando…»
+      // para siempre es peor que un mensaje de error, porque no se puede ni reintentar.
+      setNlePluginState("idle");
+    }
+  }, []);
+
   const refreshQcProfiles = useCallback(async () => {
     if (!window.sincro) return;
     setQcError("");
@@ -2124,6 +2147,18 @@ export function App() {
               <span><strong>{jobLogCopy.title}</strong><small>{jobLogCopy.description}</small></span>
               <button className="secondary-button" type="button" onClick={() => { void openJobLogs(); }} disabled={!desktopAvailable}>{jobLogCopy.openButton}</button>
             </div>
+          <fieldset className="nle-setting">
+            <legend>{nleCopy.title}</legend>
+            <p>{nleCopy.intro}</p>
+            <button type="button" onClick={() => { void installResolvePlugin(); }} disabled={nlePluginState === "working"}>
+              {nlePluginState === "working" ? nleCopy.installing : nleCopy.install}
+            </button>
+            {/* Los dos requisitos se dicen ANTES de intentarlo: los dos son motivos legítimos de
+                fallo y saberlos de antemano ahorra un intento y un mensaje de error. */}
+            <small>{nleCopy.needsStudio}</small>
+            <small>{nleCopy.needsRestart}</small>
+            {nlePluginResult && <p className={nlePluginResult.ok ? "nle-ok" : "nle-error"}>{nlePluginResult.message}</p>}
+          </fieldset>
           </>}
           {settingsTab === "export" && <div className="export-settings">
             <div className="export-settings-intro"><span className="engine-icon local"><Icon name="folder"/></span><div><strong>{exportCopy.title}</strong><p>{exportCopy.description}</p></div></div>

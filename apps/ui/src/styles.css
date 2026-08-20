@@ -1423,6 +1423,18 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 }
 
 /* Gestor de modelos */
+/* Integración con editores de vídeo, en Configuración > General. El plugin de Resolve se instala
+   desde aquí porque el script necesita el SDK de Resolve: hacerlo durante la instalación de Sincro
+   Studio reventaría en cualquier equipo sin Resolve. */
+.nle-setting { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 14px;
+  border: 1px solid var(--line); border-radius: 10px; }
+.nle-setting legend { padding: 0 6px; font-weight: 700; }
+.nle-setting p { margin: 0; }
+.nle-setting small { color: var(--muted); line-height: 1.45; }
+.nle-setting button { align-self: flex-start; }
+.nle-setting .nle-ok { color: var(--ok, #2f855a); }
+.nle-setting .nle-error { color: var(--danger, #c53030); }
+
 .models-settings { display: flex; flex-direction: column; gap: 12px; }
 .models-intro { color: var(--muted); margin: 0; }
 .models-summary { display: flex; flex-wrap: wrap; gap: 16px; font-size: 0.85rem; color: var(--muted); }

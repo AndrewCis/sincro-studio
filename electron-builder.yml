@@ -44,6 +44,28 @@ extraResources:
       - "!**/.cache/**"
   - from: scripts/windows-credential-store.ps1
     to: scripts/windows-credential-store.ps1
+  # El plugin de DaVinci Resolve y su instalador.
+  #
+  # Faltaban los dos, y con ellos toda la integración con Resolve quedaba fuera del alcance de quien
+  # no tuviera el repositorio: los archivos sencillamente no estaban en el paquete. Van como archivos
+  # reales fuera del asar porque Resolve los copia a ProgramData y PowerShell no puede leer del asar.
+  #
+  # NO se instalan durante la instalación de Sincro Studio: el script exige el SDK de Resolve y
+  # reventaría en un equipo sin Resolve. Se instalan desde la aplicación, cuando el usuario lo pide.
+  #
+  # Premiere no viaja todavía porque no tiene instalador: copiarlo sin forma de instalarlo sería
+  # engordar el paquete con algo inalcanzable.
+  - from: plugins/resolve
+    to: plugins/resolve
+    filter:
+      - "**/*"
+      - "!**/node_modules/**"
+  - from: plugins/shared
+    to: plugins/shared
+    filter:
+      - "**/*.cjs"
+  - from: scripts/install-resolve-plugin.ps1
+    to: scripts/install-resolve-plugin.ps1
   # Muchas de las licencias de terceros exigen entregar sus avisos junto al binario. Fuera del asar
   # para que se puedan leer sin abrir la aplicación.
   - from: THIRD-PARTY-NOTICES.md

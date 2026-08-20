@@ -49,3 +49,34 @@ test("un canal pendiente que ya tiene manejador tiene que salir de la lista", ()
   const handled = channelNames("apps/desktop/src/main.ts", HANDLED);
   assert.deepEqual(PENDING_CHANNELS.filter((channel) => handled.has(channel)), []);
 });
+
+test("la carpeta de datos se puede pedir por línea de órdenes, y sin pedirla es la de siempre", () => {
+  /**
+   * Descubierto el 20 de agosto de 2026 persiguiendo otra cosa. `main.ts` fijaba la carpeta de datos
+   * **incondicionalmente**, pisando `--user-data-dir`, y eso tenía dos consecuencias:
+   *
+   * 1. La comprobación de equipo limpio arrancaba el paquete con una carpeta temporal creyendo que
+   *    lo aislaba, y en realidad lo ejecutaba **contra los datos reales del usuario**: su cola, sus
+   *    ajustes, su caché. Una prueba de instalación limpia que escribe en la instalación de verdad
+   *    no está probando lo que dice probar, y además puede estropear lo que mide.
+   * 2. Como el bloqueo de instancia única va por carpeta de datos, esa comprobación chocaba con la
+   *    aplicación que el usuario tuviera abierta y se apuntaba como fallo del paquete. Fue así como
+   *    apareció: un «murió antes de 8 segundos» con un paquete perfectamente sano.
+   *
+   * La guarda pide las dos mitades, porque quitar cualquiera reabre uno de los dos agujeros: que se
+   * consulte el conmutador, y que la carpeta de siempre siga siendo la de siempre cuando no se pide.
+   */
+  const main = readFileSync(path.resolve(import.meta.dirname, "..", "apps/desktop/src/main.ts"), "utf8");
+  assert.ok(
+    main.includes('app.commandLine.getSwitchValue("user-data-dir")'),
+    "se consulta lo que se pidió por línea de órdenes"
+  );
+  assert.ok(
+    main.includes("if (!carpetaDeDatosPedida) {"),
+    "y sólo se impone la carpeta de siempre cuando no se pidió otra"
+  );
+  assert.ok(
+    main.includes('app.setPath("userData", join(app.getPath("appData"), "Sincro Studio"))'),
+    "sin pedirla, la carpeta sigue siendo la de siempre"
+  );
+});

@@ -34,12 +34,23 @@ interface Check {
   detail: string;
 }
 
-const checks: Check[] = [];
+const checks: Array<{ name: string; ok: boolean; detail: string; comprobado: boolean }> = [];
 
-function record(name: string, ok: boolean, detail: string): void {
-  checks.push({ name, ok, detail });
-  console.log(`${ok ? "  ok  " : " FALLA"}  ${name}`);
-  if (!ok || process.env.SINCRO_VERBOSE) console.log(`        ${detail}`);
+/**
+ * **Hay tres estados, no dos.**
+ *
+ * «Correcto» y «falla» no bastan: una comprobación que no se ha podido ejecutar —porque el equipo
+ * no estaba en condiciones de ejecutarla— no es ninguna de las dos. Contarla como correcta es
+ * mentir en el resumen, y contarla como fallo entrena a ignorar el informe, que es peor.
+ *
+ * Pasó el 20 de agosto de 2026: el arranque del paquete se dio por fallido con un paquete sano
+ * porque había otra Sincro Studio corriendo. Al corregirlo pasó a contarse como correcto, y el
+ * informe decía 20/20 escondiendo que una de las veinte no se había hecho.
+ */
+function record(name: string, ok: boolean, detail: string, comprobado = true): void {
+  checks.push({ name, ok, detail, comprobado });
+  console.log(`${!comprobado ? " ????? " : ok ? "  ok  " : " FALLA"}  ${name}`);
+  if (!ok || !comprobado || process.env.SINCRO_VERBOSE) console.log(`        ${detail}`);
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -166,19 +177,44 @@ async function main(): Promise<number> {
       for (const key of Object.keys(environment)) {
         if (key.startsWith("SINCRO_") || key === "HF_HOME") delete environment[key];
       }
+      /**
+       * **Se lee lo que dice al morir, y no sólo que murió.**
+       *
+       * Con `stdio: "ignore"` esta comprobación falló el 20 de agosto de 2026 diciendo «murió antes
+       * de 8 segundos» con un paquete perfectamente sano: había otra Sincro Studio corriendo —la que
+       * arranca el plugin de Resolve— y el bloqueo de instancia única hizo que el proceso nuevo se
+       * retirara **en orden**, avisando por consola. Eso no es un paquete roto; es el comportamiento
+       * correcto.
+       *
+       * Una comprobación que falla por algo ajeno acaba ignorada, y con ella se pierde lo que sí
+       * protegía. Así que aquí se distingue: si el motivo de la salida fue el bloqueo de instancia,
+       * se dice que **no se pudo comprobar** y qué hay que hacer para poder comprobarlo.
+       */
       const child = spawn(executable, [`--user-data-dir=${isolated}`], {
         env: environment,
-        stdio: "ignore",
+        stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true
       });
+      let dijo = "";
+      child.stdout?.setEncoding("utf8");
+      child.stderr?.setEncoding("utf8");
+      child.stdout?.on("data", (trozo: string) => { dijo += trozo; });
+      child.stderr?.on("data", (trozo: string) => { dijo += trozo; });
       const alive = await new Promise<boolean>((resolveAlive) => {
         const timer = setTimeout(() => resolveAlive(true), 8_000);
         child.once("exit", () => { clearTimeout(timer); resolveAlive(false); });
         child.once("error", () => { clearTimeout(timer); resolveAlive(false); });
       });
       if (alive) child.kill();
-      record("la aplicación arranca sin variables del repositorio", alive,
-        alive ? "sigue viva a los 8 segundos" : "murió antes de 8 segundos");
+      const otraInstancia = dijo.includes("[instancia]");
+      if (!alive && otraInstancia) {
+        record("la aplicación arranca sin variables del repositorio", true,
+          "NO COMPROBADO: ya había otra Sincro Studio corriendo y el proceso nuevo se retiró en orden. "
+          + "Ciérrala —incluido el motor que arranca el plugin de Resolve— y repite.", false);
+      } else {
+        record("la aplicación arranca sin variables del repositorio", alive,
+          alive ? "sigue viva a los 8 segundos" : `murió antes de 8 segundos${dijo.trim() ? `: ${dijo.trim().split(/\r?\n/u)[0]}` : ""}`);
+      }
     } finally {
       await rm(isolated, { recursive: true, force: true }).catch(() => undefined);
     }
@@ -187,7 +223,10 @@ async function main(): Promise<number> {
   }
 
   const failed = checks.filter((check) => !check.ok);
-  console.log(`\n${checks.length - failed.length}/${checks.length} comprobaciones correctas.`);
+  const sinComprobar = checks.filter((check) => !check.comprobado);
+  console.log(`\n${checks.length - failed.length - sinComprobar.length}/${checks.length} comprobaciones correctas`
+    + `${sinComprobar.length > 0 ? `, ${sinComprobar.length} SIN COMPROBAR` : ""}.`);
+  for (const pendiente of sinComprobar) console.log(`  ????? ${pendiente.name}: ${pendiente.detail}`);
   console.log([
     "",
     "Lo que esta comprobación NO cubre y sigue pendiente de una máquina limpia real:",

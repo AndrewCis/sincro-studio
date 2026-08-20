@@ -1,5 +1,20 @@
+<#
+  Instala el plugin de Sincro Studio en DaVinci Resolve.
+
+  Sirve para las dos vidas del proyecto, y por eso el lanzador es un parámetro aparte:
+
+  - **Desde el repositorio**, sin argumentos: la raíz es la carpeta de encima de `scripts\` y el
+    lanzador es el `Sincro Studio.exe` que hay en ella.
+  - **Desde la aplicación instalada**, donde esa suposición es falsa: los archivos viven en
+    `<instalación>\resources\` y el ejecutable está un nivel más arriba, en `<instalación>\`. La
+    aplicación pasa entonces `-RepositoryRoot <resources>` y `-Launcher <su propio ejecutable>`.
+
+  Sin `-Launcher`, una instalación real habría escrito un `engine.json` apuntando a un ejecutable
+  que no existe, y el plugin habría pedido abrir Sincro Studio a mano para siempre.
+#>
 param(
-  [string]$RepositoryRoot = (Split-Path -Parent $PSScriptRoot)
+  [string]$RepositoryRoot = (Split-Path -Parent $PSScriptRoot),
+  [string]$Launcher = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -52,7 +67,7 @@ foreach ($sobrante in Get-ChildItem -LiteralPath $sharedTarget -Filter *.cjs) {
 # El plugin vive en ProgramData y no tiene forma de adivinar dónde quedó Sincro Studio, así que lo
 # apunta quien sí lo sabe: este instalador. Sin este archivo el plugin no arranca nada y pide abrir
 # la aplicación, que es el comportamiento anterior; no se inventa una ruta.
-$launcher = Join-Path $RepositoryRoot "Sincro Studio.exe"
+$launcher = if ($Launcher -ne "") { $Launcher } else { Join-Path $RepositoryRoot "Sincro Studio.exe" }
 if (Test-Path -LiteralPath $launcher -PathType Leaf) {
   # **UTF-8 SIN BOM, y a mano.** `Set-Content -Encoding utf8` de Windows PowerShell 5.1 escribe el
   # BOM, y `JSON.parse` del plugin lanza con esos tres bytes delante: el autoarranque del motor

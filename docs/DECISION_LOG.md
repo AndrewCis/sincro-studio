@@ -710,6 +710,50 @@ AutoSubs —el plugin más usado del nicho, MIT— coloca al fotograma exacto, y
 - **La separación real entre cues, medida en fotogramas.** La duda la puso él: si el compositor promete 80 ms y la timeline trabaja en fotogramas, ¿sobrevive la promesa? A 25 y 50 fps la cuenta es exacta; a 24, 23,976, 29,97, 30 y 60 un fotograma no cae en un número entero de milisegundos y el redondeo puede costar uno. El sondeo mide once separaciones seguidas y dice el mínimo. Si aparece un hueco de un fotograma, la solución es cuantizar nosotros antes de escribir el SRT.
 - **¿Se alcanza Fusion desde el Workflow Integration?** Es lo que decide si los rótulos Text+ son construibles desde el plugin, porque AutoSubs corre como script de Resolve y ése no es nuestro entorno. Se pregunta **sin insertar nada**: se le cuenta los comps al primer clip que ya exista en la pista de vídeo 1. Un 0 es respuesta válida; lo que se mide es si el método existe al otro lado del puente.
 
+## D-075 — El plugin de Resolve viaja en el instalador, y por el camino aparecieron dos fallos en las propias comprobaciones
+
+**Fecha:** 20 de agosto de 2026. **Estado:** hecho y verificado sobre el paquete construido.
+
+**El hueco:** ni los módulos del plugin ni su instalador viajaban en el paquete. Se vio mirando dentro de `win-unpacked`: `resources/` tenía `app.asar`, `scripts`, `sidecars` y `workers`, y ni rastro de `plugins`. Quien instalara Sincro Studio **no podía instalar el plugin de Resolve**: los archivos no estaban. Toda la integración —semanas de trabajo— era inalcanzable sin el repositorio.
+
+**Lo hecho:** `plugins/resolve`, `plugins/shared/*.cjs` y `scripts/install-resolve-plugin.ps1` van en `extraResources`, fuera del asar porque PowerShell no lee de dentro. Y se instala **desde la aplicación** —Configuración › General—, no durante la instalación de Sincro Studio: el script exige el `WorkflowIntegration.node` del SDK de Resolve y reventaría en cualquier equipo sin Resolve. Un instalador que falla por algo que no le incumbe es un instalador roto. Premiere no viaja todavía porque no tiene instalador, y copiarlo sin forma de instalarlo sería engordar el paquete con algo inalcanzable.
+
+**La trampa que sólo se ve instalado:** el script escribe un `engine.json` diciéndole al plugin dónde está Sincro Studio para poder arrancarlo solo, y daba por hecho que el ejecutable está junto a la raíz de los archivos. Cierto en el repositorio, **falso instalado**: los recursos van a `<instalación>\resources` y el ejecutable se queda un nivel más arriba. Sin corregirlo, una instalación real habría escrito un `engine.json` apuntando a un ejecutable inexistente y el plugin habría pedido abrir la aplicación a mano para siempre — fallo silencioso, del mismo tipo que el del BOM (D-052). Ahora el lanzador es un parámetro (`-Launcher`) y `resolvePluginInstallPlan` decide su valor: el ejecutable real instalado, `null` en desarrollo —donde `process.execPath` es el `electron.exe` de `node_modules`, que no sabe arrancar nada—.
+
+**Y por el camino, dos fallos en las comprobaciones, que son peores que un fallo en el código porque falsean el veredicto:**
+
+1. **`main.ts` pisaba `--user-data-dir`.** Fijaba la carpeta de datos incondicionalmente, así que `clean-machine-check` llevaba **desde el 2 de agosto** arrancando el paquete con una carpeta temporal creyendo que lo aislaba, y en realidad ejecutándolo **contra los datos reales del usuario**: su cola, sus ajustes, su caché. Una prueba de instalación limpia que escribe en la instalación de verdad no prueba lo que dice probar, y además puede estropear lo que mide. De paso, como el bloqueo de instancia única va por carpeta de datos, chocaba con la aplicación que el usuario tuviera abierta y se apuntaba como fallo del paquete.
+2. **La comprobación no leía lo que la aplicación decía al morir.** Con `stdio: "ignore"` sólo veía que el proceso había salido, así que un `[instancia] Ya hay una Sincro Studio corriendo` —que es el comportamiento **correcto**— se informaba como «murió antes de 8 segundos». Ahora lo lee.
+
+**Y al arreglar el segundo apareció el tercero, que es el más sutil:** al dejar de contarse como fallo pasó a contarse como **correcto**, y el informe decía 20/20 escondiendo que una de las veinte no se había hecho. Hay tres estados, no dos. Contar como correcta una comprobación que no se pudo ejecutar es mentir en el resumen; contarla como fallo entrena a ignorar el informe, que acaba siendo peor.
+
+**Verificado:** el paquete reconstruido lleva los doce archivos del plugin, y `clean-machine-check` da **20/20 con la aplicación del repositorio abierta** —que es la prueba de que el aislamiento funciona de verdad, no de que no hubiera nada con lo que chocar—.
+
+## D-074 — Modificar el proyecto en disco y recargarlo: analizado, NO se hace, y lo que se salva de la idea
+
+**Fecha:** 20 de agosto de 2026. **Estado:** idea del usuario, analizada y **descartada como vía**. No implementada. Se registra para que nadie la vuelva a proponer sin conocer los motivos, y porque una parte sí sirve.
+
+**La idea, con sus palabras:** *«modificar el proyecto para que importe subtítulos en pista nativa y tiempos sin crear nuevo timeline: pausar el autosave de davinci, modificar y recargar el proyecto y devolver el autosave»*.
+
+Es una idea buena, y ataca el único punto que la vía de subtítulos no resuelve: que la timeline conserve su **identidad interna** en vez de ser un clon con el nombre intercambiado.
+
+**Lo que SÍ funciona de la idea, comprobado en el README de la API instalada:**
+
+- El ciclo de recarga existe y está soportado: `SaveProject()` → `CloseProject(project)` → `LoadProject(nombre)`. Con el proyecto cerrado, el archivo de disco pasa a ser la verdad y Resolve lo relee entero al abrirlo. **Es una palanca que este proyecto no ha usado nunca.**
+- El autosave **no se puede pausar desde la API** —no aparece en el README; es una preferencia del usuario, no un ajuste del proyecto—. Pero resulta innecesario: con el proyecto cerrado no hay nada que autoguardar. El instinto del usuario de que había que neutralizarlo era correcto; la forma es cerrar, no pausar.
+- `ExportProject`/`ImportProject` existen, pero `ImportProject` **crea** un proyecto en vez de modificar el que hay, así que como vía sería peor que la timeline nueva.
+
+**Por qué NO se hace, en orden de gravedad:**
+
+1. **El formato del proyecto es propietario y binario.** Ya nos topamos con él trabajando el DRT: los cues de subtítulo son `Sm2TiGenerator` con un `FieldsBlob` binario sin documentar. Escribir cues correctos en la base del proyecto es ingeniería inversa de un formato cerrado, y frágil en cada versión de Resolve.
+2. **No hay red.** Todo lo demás que hace este plugin la tiene: si sale mal, se retira lo que se puso. Escribir en la base de datos del proyecto cambia el peor caso de «quedan unos cues sueltos» a «el proyecto del usuario está corrupto».
+3. **Cerrar y reabrir se lleva el historial de deshacer** y el estado de la interfaz. La operación pasa a ser irreversible desde dentro de Resolve.
+4. **Con una biblioteca de proyectos en red** (PostgreSQL) no hay archivo que editar, así que la vía no sería universal.
+
+**El balance:** semanas de ingeniería inversa frágil, con el proyecto del usuario en juego, para ganar la identidad interna de la timeline sobre una solución —clon + intercambio de nombres, D-060— que ya está medida y funciona. No sale.
+
+**Lo que queda anotado como aprovechable:** el ciclo `CloseProject`/`LoadProject` para forzar a Resolve a releer de disco. Si alguna vez aparece una vía **soportada** de escribir en el proyecto, ése es el paso que la completaría.
+
 ## D-073 — La colocación está medida y funciona; el texto sigue sin entrar por ninguna de las seis vías
 
 **Fecha:** 20 de agosto de 2026. **Estado:** colocación **probada con material real**. Escritura del texto: **no funciona**, seis vías intentadas.

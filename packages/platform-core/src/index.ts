@@ -262,6 +262,50 @@ export function pythonRuntimeCandidates(layout: RuntimeLayout = runtimeLayout())
     : [join(layout.resources, ".venv")];
 }
 
+/**
+ * Qué hay que ejecutar para instalar el plugin de DaVinci Resolve, y con qué argumentos.
+ *
+ * Vive aquí y no en el proceso main por la misma razón que el resto de la disposición: es una
+ * decisión de rutas, se puede probar sin Electron, y equivocarse es silencioso.
+ *
+ * **El lanzador es el punto delicado.** El script escribe un `engine.json` que le dice al plugin
+ * dónde está Sincro Studio para poder arrancarlo solo. Instalada, la aplicación vive en
+ * `<instalación>\Sincro Studio.exe` y sus recursos en `<instalación>\resources`, así que la
+ * suposición del script —el ejecutable junto a la raíz— es falsa y hay que decírselo.
+ *
+ * En desarrollo se devuelve `null` a propósito: `process.execPath` es el `electron.exe` de
+ * `node_modules`, que no sabe arrancar nada. Con `null`, el script cae a su comportamiento de
+ * siempre y busca el `Sincro Studio.exe` del repositorio, que es el correcto ahí.
+ */
+export interface ResolvePluginInstallPlan {
+  script: string;
+  repositoryRoot: string;
+  /** `null` en desarrollo: el script encuentra solo el lanzador junto a la raíz. */
+  launcher: string | null;
+}
+
+export function resolvePluginInstallPlan(
+  layout: RuntimeLayout = runtimeLayout(),
+  execPath: string = process.execPath
+): ResolvePluginInstallPlan {
+  return {
+    script: join(layout.resources, "scripts", "install-resolve-plugin.ps1"),
+    repositoryRoot: layout.resources,
+    launcher: layout.packaged ? execPath : null
+  };
+}
+
+/** Los argumentos de PowerShell, en orden. Separado para que la prueba no tenga que ejecutar nada. */
+export function resolvePluginInstallArguments(plan: ResolvePluginInstallPlan): string[] {
+  const argumentos = [
+    "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+    "-File", plan.script,
+    "-RepositoryRoot", plan.repositoryRoot
+  ];
+  if (plan.launcher) argumentos.push("-Launcher", plan.launcher);
+  return argumentos;
+}
+
 /** Sidecars multimedia que viajan con el instalador. */
 export function sidecarDirectory(layout: RuntimeLayout = runtimeLayout()): string {
   return join(layout.resources, "sidecars", "ffmpeg", `${process.platform}-${process.arch}`);

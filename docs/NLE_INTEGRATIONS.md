@@ -80,6 +80,10 @@ Se elige en el panel, en «Cómo colocar». El motor es `plugins/shared/nle-rotu
 
 **Estado.** La colocación está **medida en máquina**: desvío cero respecto al fotograma pedido, sin ripple, sin tocar ninguna otra pista. La escritura del texto **todavía no entra** por ninguna de las vías; es lo único que falta para que la vía sea utilizable. Ver D-070 a D-073.
 
+### Ideas descartadas, y por qué
+
+- **Modificar el proyecto en disco y recargarlo** (D-074). Cerrar el proyecto, escribir los cues en su base de datos y volver a abrirlo daría subtítulos en la pista nativa conservando la identidad de la timeline. El ciclo de recarga existe y está soportado —`SaveProject`/`CloseProject`/`LoadProject`—, y el autosave, que no se puede pausar por API, deja de importar con el proyecto cerrado. Lo que lo tumba es el paso del medio: el formato del proyecto es propietario y binario, y el peor caso pasa de «quedan cues sueltos» a «proyecto corrupto». Se guarda el ciclo de recarga como palanca por si aparece una vía soportada de escritura.
+
 ## Selección de pistas
 
 La recomendación automática favorece nombres como `Diálogo`, `VO`, `Narración`, `Boom`, `Lav` y `Mic`. Excluye nombres de música, `SFX`, efectos, foley y ambiente. Una pista silenciada no se recomienda automáticamente, pero sí se puede elegir manualmente.

@@ -61,6 +61,7 @@ const api: SincroDesktopApi = {
   testAzureConnection: () => ipcRenderer.invoke("azure:connection:test"),
   connectAzureAccount: () => ipcRenderer.invoke("azure:account:connect"),
   disconnectAzure: () => ipcRenderer.invoke("azure:disconnect"),
+  installResolvePlugin: () => ipcRenderer.invoke("nle:install-resolve-plugin"),
   openExternal: (url: string) => ipcRenderer.invoke("external:open", url) as Promise<void>,
   cancelJob: (jobId) => ipcRenderer.invoke("job:cancel", jobId) as Promise<boolean>,
   openOutput: (path) => ipcRenderer.invoke("artifact:open", path) as Promise<void>,

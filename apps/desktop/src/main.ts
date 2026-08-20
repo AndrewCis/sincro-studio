@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { rm, stat, unlink, writeFile } from "node:fs/promises";
@@ -24,6 +25,8 @@ import {
   detectComputeCapabilities,
   huggingFaceCacheDirectory,
   pythonRuntimeCandidates,
+  resolvePluginInstallArguments,
+  resolvePluginInstallPlan,
   sidecarDirectory
 } from "../../../packages/platform-core/src/index.js";
 import { inspectPythonRuntime } from "../../../packages/python-runtime/src/index.js";
@@ -66,7 +69,8 @@ import type {
   DesktopStudioOpenRequest,
   DesktopStudioRecomposeRequest,
   DesktopStudioSaveRequest,
-  DesktopDiagnosticRequest
+  DesktopDiagnosticRequest,
+  DesktopNlePluginResult
 } from "./contracts.js";
 import { conformStudioSession } from "./conform-job.js";
 import { createDiagnosticReport, validateDiagnosticRequest } from "./diagnostics.js";
@@ -164,7 +168,27 @@ const studioSessions = new Map<string, {
 const repositoryRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 
 app.setName("Sincro Studio");
-app.setPath("userData", join(app.getPath("appData"), "Sincro Studio"));
+/**
+ * La carpeta de datos del usuario, **salvo que se pida otra por línea de órdenes**.
+ *
+ * Fijarla siempre garantiza que la cola y los ajustes vivan en el mismo sitio se llame como se
+ * llame el ejecutable. Pero fijarla **incondicionalmente** pisaba `--user-data-dir`, y eso tenía
+ * dos consecuencias que se descubrieron el 20 de agosto de 2026 persiguiendo un fallo de otra cosa:
+ *
+ * 1. La comprobación de equipo limpio arrancaba el paquete con `--user-data-dir=<temporal>` creyendo
+ *    que lo aislaba, y en realidad lo estaba ejecutando **contra los datos reales del usuario**: su
+ *    cola, sus ajustes, su caché. Una prueba de instalación limpia que escribe en la instalación de
+ *    verdad no está probando lo que dice probar.
+ * 2. Como el bloqueo de instancia única va por carpeta de datos, esa comprobación chocaba con la
+ *    aplicación que el usuario tuviera abierta y se apuntaba como fallo del paquete.
+ *
+ * Con la excepción, quien pide explícitamente otra carpeta la recibe —que es justo lo que esa
+ * comprobación necesita— y quien no pide nada sigue teniendo la de siempre.
+ */
+const carpetaDeDatosPedida = app.commandLine.getSwitchValue("user-data-dir");
+if (!carpetaDeDatosPedida) {
+  app.setPath("userData", join(app.getPath("appData"), "Sincro Studio"));
+}
 
 /**
  * Se fija antes de tocar nada del disco. Instalada, la aplicación vive en una carpeta de sólo
@@ -1245,6 +1269,70 @@ function registerIpc(): void {
     void shell.openExternal(allowedExternalUrl(prompt.verificationUri));
   }));
   ipcMain.handle("azure:disconnect", () => azureRuntime.clear());
+  /**
+   * Instalar el plugin de DaVinci Resolve, desde la aplicación.
+   *
+   * Sin esto, la integración con Resolve era inalcanzable para quien no tuviera el repositorio: ni
+   * los módulos del plugin ni su instalador viajaban en el paquete, y el script sólo se podía
+   * ejecutar a mano desde el código fuente.
+   *
+   * **No se hace durante la instalación de Sincro Studio, y es a propósito.** El script necesita el
+   * `WorkflowIntegration.node` del SDK de Resolve; en un equipo sin Resolve fallaría, y un
+   * instalador que falla por algo que no le incumbe es un instalador roto. Aquí es una acción del
+   * usuario, repetible, y que puede explicar qué falta.
+   *
+   * **Nunca lanza.** Los tres motivos de fallo —no hay Resolve, falta el SDK, no hay permiso sobre
+   * `ProgramData`— son situaciones normales con tres arreglos distintos, y una excepción no
+   * distingue entre ellas. Se devuelve el mensaje del propio script, que sí sabe cuál fue.
+   */
+  ipcMain.handle("nle:install-resolve-plugin", async (): Promise<DesktopNlePluginResult> => {
+    if (process.platform !== "win32") {
+      return { ok: false, message: "El plugin de DaVinci Resolve sólo existe para Windows.", path: "" };
+    }
+    const plan = resolvePluginInstallPlan();
+    return new Promise((entregar) => {
+      const proceso = spawn("powershell.exe", resolvePluginInstallArguments(plan), {
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"]
+      });
+      let salida = "";
+      let error = "";
+      proceso.stdout.setEncoding("utf8");
+      proceso.stderr.setEncoding("utf8");
+      proceso.stdout.on("data", (trozo: string) => { salida += trozo; });
+      proceso.stderr.on("data", (trozo: string) => { error += trozo; });
+      proceso.once("error", (fallo: Error) => entregar({
+        ok: false,
+        message: `No se pudo ejecutar el instalador del plugin: ${fallo.message}`,
+        path: ""
+      }));
+      proceso.once("close", (codigo: number | null) => {
+        if (codigo === 0) {
+          // La penúltima línea del script es la ruta donde quedó instalado.
+          const lineas = salida.trim().split(/\r?\n/u).filter((linea) => linea.trim() !== "");
+          entregar({
+            ok: true,
+            message: "Plugin instalado. Reinicia DaVinci Resolve y ábrelo en Workspace > Workflow Integrations.",
+            path: lineas.at(-2)?.trim() ?? ""
+          });
+          return;
+        }
+        /**
+         * El mensaje del script, recortado. Sale de `throw` con texto en español —«No se encontró
+         * WorkflowIntegration.node del SDK oficial de Resolve»— y eso es más útil que cualquier
+         * frase nuestra: dice exactamente cuál de los tres motivos fue.
+         */
+        const motivo = (error.trim() || salida.trim()).split(/\r?\n/u)[0]?.trim() ?? "";
+        entregar({
+          ok: false,
+          message: motivo
+            ? `No se pudo instalar el plugin: ${motivo.slice(0, 300)}`
+            : "No se pudo instalar el plugin. Comprueba que DaVinci Resolve Studio está instalado.",
+          path: ""
+        });
+      });
+    });
+  });
   ipcMain.handle("external:open", async (_event, value: unknown) => {
     await shell.openExternal(allowedExternalUrl(value));
   });
