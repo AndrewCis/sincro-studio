@@ -230,6 +230,20 @@ test("Resolve plugin stays compact, dark, and restores track state", async () =>
     "y llega al motor saneada, no tal cual venga");
   /** **E · Opciones de subtítulos en el panel**, plegadas para no engordarlo (invariante 11). */
   assert.match(html, /<details id="subtitle-options"/u);
+  /**
+   * **Cada opción lleva su deslizador, y la rueda del ratón cambia el valor.**
+   *
+   * Pedido por el usuario el 20 de agosto de 2026: la fila era etiqueta a la izquierda, casilla a la
+   * derecha, y medio panel de aire en medio.
+   *
+   * `passive: false` no es un detalle: sin él el navegador ignora el `preventDefault` y el panel se
+   * desplazaría A LA VEZ que cambia el número, que es peor que no tener rueda.
+   */
+  assert.equal((html.match(/class="deslizador"/gu) ?? []).length, 3, "un deslizador por opción");
+  assert.match(html, /data-para="chars-per-line"/u, "y cada uno sabe a qué casilla acompaña");
+  assert.ok(panel.includes("function conectarOpcionesDeSubtitulos()"), "el panel los conecta");
+  assert.ok(panel.includes("{ passive: false }"), "y la rueda puede frenar el desplazamiento");
+  assert.ok(panel.includes("evento.shiftKey ? paso * 10 : paso"), "con Mayúsculas salta de diez en diez");
   assert.match(html, /id="chars-per-line"/u);
   assert.match(html, /id="max-lines"/u);
   assert.match(html, /id="min-gap"/u);
@@ -560,7 +574,15 @@ async function runResolvePanel(options: {
       // la diferencia entre poder encoger y no poder.
       if (selector === "main") return contenido;
       return elements.get(selector.replace("#", "")) ?? fakeElement();
-    }
+    },
+    /**
+     * El doble tenía `querySelector` y no `querySelectorAll`, así que en cuanto el panel empezó a
+     * buscar los deslizadores por clase, nueve pruebas de otras cosas reventaron con un
+     * `TypeError`. Una lista vacía es la respuesta correcta aquí: estas pruebas no van de los
+     * deslizadores —de eso se encarga la guarda del HTML— y lo que exigen es que el arranque del
+     * panel no se caiga.
+     */
+    querySelectorAll: () => []
   };
   const escuchasDeVentana = new Map<string, Listener>();
   const window = {

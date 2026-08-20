@@ -87,17 +87,32 @@
 
       <details id="subtitle-options" class="options">
         <summary>Opciones de subtítulos</summary>
+        <!--
+          Cada fila lleva su deslizador en el hueco que antes estaba vacío, y la rueda del ratón
+          cambia el valor por encima de cualquiera de los dos controles.
+
+          El deslizable de «Separación mínima» llega sólo a 500 ms aunque la casilla acepte 5000: el
+          estándar son 80 ms y por encima de medio segundo ya es un caso raro. Con el recorrido
+          entero, la zona que de verdad se toca cabría en seis píxeles y el deslizador no serviría
+          para nada. Quien necesite más lo escribe en la casilla, que sigue aceptándolo.
+        -->
         <div class="options-grid">
           <label>
             <span>Caracteres por línea</span>
+            <input class="deslizador" type="range" min="1" max="80" step="1" value="42"
+                   data-para="chars-per-line" aria-label="Caracteres por línea">
             <input id="chars-per-line" type="number" min="1" max="80" step="1" value="42">
           </label>
           <label>
             <span>Líneas por subtítulo</span>
+            <input class="deslizador" type="range" min="1" max="4" step="1" value="2"
+                   data-para="max-lines" aria-label="Líneas por subtítulo">
             <input id="max-lines" type="number" min="1" max="4" step="1" value="2">
           </label>
           <label>
             <span>Separación mínima (ms)</span>
+            <input class="deslizador" type="range" min="0" max="500" step="5" value="80"
+                   data-para="min-gap" aria-label="Separación mínima en milisegundos">
             <input id="min-gap" type="number" min="0" max="5000" step="10" value="80">
           </label>
         </div>

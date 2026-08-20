@@ -527,6 +527,69 @@ function modoDeColocacion() {
   return $("#placement-mode")?.value === "titles" ? "titles" : "subtitles";
 }
 
+/**
+ * **Los deslizadores y la rueda del ratón sobre las opciones de subtítulos.**
+ *
+ * Pedido por el usuario el 20 de agosto de 2026: *«que se pueda con ruedita del mouse mover los
+ * valores de los subtítulos y meter un slider en el espacio vacío»*. Y el hueco estaba ahí: la
+ * fila era etiqueta a la izquierda, casilla a la derecha, y medio panel de aire en medio.
+ *
+ * Tres decisiones que no son obvias:
+ *
+ * 1. **La rueda actúa al pasar por encima, sin hacer clic antes.** Es lo que hace el propio
+ *    Resolve en sus inspectores, así que es lo que la mano espera. A cambio hay que llamar a
+ *    `preventDefault`, y por eso sólo escuchan los dos controles —que son pequeños— y no la fila
+ *    entera: sobre la etiqueta y sobre el aire, la rueda sigue desplazando el panel.
+ * 2. **`passive: false` es obligatorio.** Sin él el navegador ignora el `preventDefault`, y el
+ *    panel se desplazaría A LA VEZ que cambia el número, que es lo peor de los dos mundos.
+ * 3. **Con Mayúsculas salta de diez en diez.** Ir de 42 a 20 caracteres de uno en uno son
+ *    veintidós vueltas de rueda.
+ */
+function conectarOpcionesDeSubtitulos() {
+  for (const deslizador of document.querySelectorAll(".deslizador")) {
+    const casilla = $(`#${deslizador.dataset.para}`);
+    if (!casilla) continue;
+
+    // El deslizador nace donde ya esté la casilla, no en el valor que traiga el HTML.
+    deslizador.value = casilla.value;
+
+    /** Deja el valor dentro de los topes de la casilla, que es la que manda de verdad. */
+    const acotar = (numero) => Math.min(Math.max(numero, Number(casilla.min)), Number(casilla.max));
+
+    const ponerValor = (numero, quienManda) => {
+      const acotado = acotar(numero);
+      if (quienManda !== "casilla") casilla.value = String(acotado);
+      /**
+       * El deslizador tiene sus propios topes y pueden ser más estrechos: el de la separación
+       * llega a 500 y la casilla acepta 5000. Escribir 2000 a mano deja el deslizador al final
+       * en vez de mentir con una posición intermedia.
+       */
+      deslizador.value = String(Math.min(Math.max(acotado, Number(deslizador.min)), Number(deslizador.max)));
+    };
+
+    deslizador.addEventListener("input", () => ponerValor(Number(deslizador.value), "deslizador"));
+    casilla.addEventListener("input", () => {
+      // Mientras teclea puede haber un valor a medias —o vacío—: eso no se acota ni se corrige.
+      const escrito = Number(casilla.value);
+      if (casilla.value !== "" && Number.isFinite(escrito)) ponerValor(escrito, "casilla");
+    });
+    casilla.addEventListener("change", () => {
+      const escrito = Number(casilla.value);
+      ponerValor(Number.isFinite(escrito) ? escrito : Number(deslizador.value), "deslizador");
+    });
+
+    const conLaRueda = (evento) => {
+      evento.preventDefault();
+      const paso = Number(casilla.step) || 1;
+      const salto = evento.shiftKey ? paso * 10 : paso;
+      // Rueda hacia arriba es `deltaY` negativo, y hacia arriba tiene que subir el número.
+      ponerValor(Number(casilla.value) + (evento.deltaY < 0 ? salto : -salto), "deslizador");
+    };
+    deslizador.addEventListener("wheel", conLaRueda, { passive: false });
+    casilla.addEventListener("wheel", conLaRueda, { passive: false });
+  }
+}
+
 function sincronizarAvisoDeColocacion() {
   const aviso = $("#placement-mode-note");
   if (aviso) aviso.textContent = AVISOS_DE_COLOCACION[modoDeColocacion()];
@@ -645,6 +708,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#transcribe").addEventListener("click", transcribe);
   $("#precision").addEventListener("change", syncPrecisionFallback);
   syncPrecisionFallback();
+  conectarOpcionesDeSubtitulos();
   $("#placement-mode").addEventListener("change", sincronizarAvisoDeColocacion);
   sincronizarAvisoDeColocacion();
   $("#open-output").addEventListener("click", () => window.sincroResolve?.openOutput(resultPath));

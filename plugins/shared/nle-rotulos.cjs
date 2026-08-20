@@ -701,6 +701,58 @@ async function escribirConGuion(comp, texto) {
   if (!yaSeAvisoDelGuion) {
     log.info("ROTULOS · ahora va comp.Execute con un guion de Fusion (nunca probado en este puente)");
     yaSeAvisoDelGuion = true;
+    /**
+     * **¿Funciona el canal por el que comprobamos? Una vez por pasada.**
+     *
+     * Puesto el 20 de agosto de 2026, y tapa un agujero de mi propio razonamiento. Las tres vías del
+     * guion —`Execute`, `RunScript`, `ExecuteFile`— fallan con el MISMO error, y siempre al devolver
+     * el resultado. De ahí saqué que el guion no llega a ejecutarse: si se hubiera ejecutado, su
+     * `SetData` habría dejado el texto y `GetData` lo habría traído.
+     *
+     * Pero eso da por bueno que `GetData` funciona, y **eso no lo ha medido nadie**. Si `GetData`
+     * tampoco sabe devolver su valor, el guion podría estar corriendo perfectamente y yo estaría
+     * leyendo por un canal roto — que es exactamente la clase de suposición que ya me ha costado
+     * tres conclusiones falsas en este mismo puente.
+     *
+     * Escribir y releer una clave nuestra lo decide en dos llamadas y no toca nada del usuario.
+     */
+    const testigo = "sincro-canal-abierto";
+    const puesto = await llamarSinMirar(comp, "SetData", "SincroPrueba", testigo);
+    const traido = await llamarSinMirar(comp, "GetData", "SincroPrueba");
+    log.info("ROTULOS · ¿sirve SetData/GetData para comprobar nada?", {
+      SetData: puesto.ok ? describeValue(puesto.valor) : `lanzó (${errorText(puesto.error)})`,
+      GetData: traido.ok ? describeValue(traido.valor) : `lanzó (${errorText(traido.error)})`,
+      vaYVuelve: traido.valor === testigo,
+      lectura: traido.valor === testigo
+        ? "el canal funciona: si el guion no deja el texto ahí, es que el guion NO se ejecuta"
+        : "OJO: el canal NO funciona, así que «el guion no se ejecutó» era una conclusión sin base"
+    });
+
+    /**
+     * **Y qué es `StyledText` de verdad cuando el puente lo entrega.**
+     *
+     * En Fusion una entrada no es un valor: es un objeto `Input` con su propia vida —fuente,
+     * fotogramas clave, expresiones—. Asignarle una cadena encima puede estar reemplazando el objeto
+     * en nuestro lado y no tocando nada del suyo, que encajaría con todo lo medido. Si al pedirlo
+     * llega un objeto, la vía no es asignar sino hablarle a ese objeto; si llega una cadena o nada,
+     * esa puerta tampoco existe.
+     */
+    const laEntrada = (await buscarHerramientaDeTexto(comp)).herramienta;
+    let queEs = "(no hay herramienta)";
+    if (laEntrada) {
+      try {
+        const valor = laEntrada.StyledText;
+        queEs = valor === null || valor === undefined
+          ? "no devuelve nada"
+          : `${typeof valor}${typeof valor === "object" ? ` · expone: ${clavesDeTodo(valor).join(", ").slice(0, 300)}` : ` · ${describeValue(valor).slice(0, 80)}`}`;
+      } catch (error) {
+        queEs = `lanzó (${errorText(error)})`;
+      }
+    }
+    log.info("ROTULOS · ¿qué es StyledText al pedirlo?", {
+      queEs,
+      lectura: "si es un objeto Input, la vía es hablarle a él y no asignarle una cadena encima"
+    });
   }
   /**
    * **El guion escribe y además deja la relectura donde podamos recogerla.**
