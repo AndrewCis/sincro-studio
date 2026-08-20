@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { freemem } from "node:os";
 import { resolve } from "node:path";
 import {
   detectComputeCapabilities,
@@ -444,16 +445,86 @@ export function localEngineMemoryMessage(
   return parts.join(" ");
 }
 
-export function localWorkerExitMessage(exitCode: number, stderr = ""): string {
+/**
+ * Cuánta RAM libre le queda al sistema, en MiB. Inyectable para poder probarlo sin depender de la
+ * máquina que corra la suite.
+ */
+export type FreeSystemMemoryReader = () => number;
+
+/** La RAM libre del sistema en MiB. Una función para poder sustituirla en las pruebas. */
+export function freeSystemMemoryMiB(): number {
+  return Math.round(freemem() / (1024 * 1024));
+}
+
+export function localWorkerExitMessage(
+  exitCode: number,
+  stderr = "",
+  freeSystemMiB: number | null = null
+): string {
   const unsignedCode = exitCode >>> 0;
   const hexadecimalCode = `0x${unsignedCode.toString(16).toUpperCase().padStart(8, "0")}`;
   const detail = stderr.trim().slice(-2_000);
   if (unsignedCode === 0xC0000005) {
+    /**
+     * **Lo que el motor dijo antes de morirse va en el mensaje.**
+     *
+     * Esta rama calculaba `detail` y lo tiraba. El resultado: tres caídas seguidas en el equipo del
+     * usuario —con la precisión ya en nf4, o sea con VRAM de sobra— y ni una pista de por qué. Un
+     * fallo nativo no se diagnostica por su código: se diagnostica por lo último que imprimió el
+     * proceso, que puede ser un error de CUDA, un modelo que no cargó o una excepción de Python.
+     *
+     * Se recorta al final —que es donde está la causa— y el redactado de rutas lo hace quien lo
+     * escribe en el registro, igual que con cualquier otra salida de proceso.
+     */
+    const pistas = detail ? ` Lo último que dijo el motor: ${detail.slice(-600)}` : "";
+    /**
+     * **Si murió cargando los pesos, el consejo de la GPU es el consejo equivocado.**
+     *
+     * Diagnosticado el 19 de agosto de 2026 reproduciéndolo fuera de Resolve. El registro de
+     * eventos de Windows dio las tres caídas idénticas: módulo `torch_cpu.dll`, **mismo
+     * desplazamiento**, y la traza de Python apuntando a `torch/storage.py:__getitem__` dentro de
+     * `_materialize_copy`: leyendo el archivo de pesos **mapeado en memoria**.
+     *
+     * El archivo está entero —2152 tensores, tamaño exacto, se lee de punta a punta sin error de
+     * E/S— y el modelo carga sin despeinarse en float16 y en nf4 cuando el archivo ya está en la
+     * caché del sistema. O sea: no es la tarjeta, no es la precisión y no es el archivo. Es que
+     * mapear y leer 3,9 GB necesita RAM del sistema, y cuando no la hay el fallo de página no se
+     * puede servir. Mandar al usuario a cerrar cosas de la GPU es mandarlo al sitio equivocado.
+     */
+    if (/Loading weights/iu.test(detail)) {
+      /**
+       * **Qué se sabe de esta caída, y qué NO.** Corregido el 19 de agosto de 2026 con el dato del
+       * usuario en la mano: la primera versión de este mensaje culpaba a la RAM, y su captura
+       * mostró **9995 MiB libres** al morir. Con diez gigas libres no falta memoria.
+       *
+       * Lo que sí está medido: el motor muere leyendo el archivo de pesos mapeado en memoria
+       * (`torch/storage.py:__getitem__`, siempre el mismo desplazamiento de `torch_cpu.dll`); el
+       * archivo está entero y se lee de punta a punta sin error; el modelo carga en float16 y en nf4
+       * cuando entra; y **es intermitente**. En ese equipo, además, el registro de Windows lleva 36
+       * reinicios del controlador SATA en una semana (storahci, evento 129), que es exactamente lo
+       * que tumba una lectura en vuelo.
+       *
+       * Así que el mensaje dice lo que se sabe —la lectura de los pesos falló— y lo que hay que
+       * hacer —reintentar, que suele entrar—, sin señalar a un culpable que puede no serlo.
+       */
+      const memoria = freeSystemMiB === null
+        ? ""
+        : ` Al morir quedaban ${Math.round(freeSystemMiB)} MiB de RAM libres`
+          + `${freeSystemMiB > 4_096 ? ", así que no fue falta de memoria" : ", y eso es poco: cierra lo que ocupe RAM"}.`;
+      return [
+        "El motor local se cerró LEYENDO los pesos del modelo (0xC0000005).",
+        "No es la tarjeta gráfica ni la precisión elegida: los 3,9 GB de pesos se leen mapeados en",
+        "memoria, y esa lectura falló. Suele entrar al segundo intento, así que vuelve a darle.",
+        "Si se repite a menudo, mira el estado del disco donde vive la caché de modelos: una lectura",
+        "que se corta a mitad es la causa típica. El trabajo permanece en la cola y los bloques",
+        "terminados se reutilizarán."
+      ].join(" ") + memoria + pistas;
+    }
     return [
       "El motor local se cerró por un fallo nativo de memoria (0xC0000005).",
       "Cierra aplicaciones que estén usando la GPU —por ejemplo DaVinci Resolve— y vuelve a intentarlo.",
       "El trabajo permanece en la cola y los bloques terminados se reutilizarán."
-    ].join(" ");
+    ].join(" ") + pistas;
   }
   return `El worker local terminó con código ${exitCode} (${hexadecimalCode})${detail ? `: ${detail}` : "."}`;
 }
@@ -659,7 +730,7 @@ export class LocalAsrProvider implements TranscriptionProvider {
     if (request.signal?.aborted) throw request.signal.reason ?? new Error("Operación cancelada.");
     if (exitCode !== 0 || workerError || !finalResult) {
       throw new LocalWorkerError(
-        workerError ?? localWorkerExitMessage(exitCode, stderr),
+        workerError ?? localWorkerExitMessage(exitCode, stderr, freeSystemMemoryMiB()),
         workerErrorCode,
         workerErrorMetrics
       );

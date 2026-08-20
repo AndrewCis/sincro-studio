@@ -29,6 +29,10 @@ header strong,header small { display:block; } header strong { font-family:Georgi
 .compact-settings .fallback-row>span { margin:0;color:var(--ink);font-size:8px;font-weight:700 }
 .fallback-row small { display:block;margin-top:3px;color:var(--muted);font-size:8px;font-weight:400;line-height:1.45 }
 .fallback-row.disabled { opacity:.45;cursor:default }
+/* El modo de colocación y su aviso. Una sola columna: la frase es larga a propósito, porque dice lo
+   que le va a pasar a la timeline del usuario. */
+.placement-mode { grid-template-columns:1fr; gap:6px }
+.placement-mode .options-note { margin:0;padding:0;color:var(--muted);font-size:8px;line-height:1.5 }
 .progress-card>div:first-child{display:flex;justify-content:space-between;font-size:9px}.progress-track{height:5px;margin-top:9px;overflow:hidden;border-radius:5px;background:#303731}.progress-track i{display:block;width:0;height:100%;border-radius:5px;background:linear-gradient(90deg,var(--green),#9bc9a9);transition:width .2s ease}
 .primary { height:42px;border:0;border-radius:9px;color:white;background:#4d8561;font-weight:800;box-shadow:0 8px 22px rgba(40,90,59,.2)}.primary:hover{background:#58956d}.primary:disabled{opacity:.45}
 .message { min-height:28px;margin:0;color:var(--muted);font-size:8px;line-height:1.5;text-align:center}.message[data-state="error"]{color:#e1a99d}.message[data-state="success"]{color:#a9d2b6}

@@ -710,6 +710,374 @@ AutoSubs —el plugin más usado del nicho, MIT— coloca al fotograma exacto, y
 - **La separación real entre cues, medida en fotogramas.** La duda la puso él: si el compositor promete 80 ms y la timeline trabaja en fotogramas, ¿sobrevive la promesa? A 25 y 50 fps la cuenta es exacta; a 24, 23,976, 29,97, 30 y 60 un fotograma no cae en un número entero de milisegundos y el redondeo puede costar uno. El sondeo mide once separaciones seguidas y dice el mínimo. Si aparece un hueco de un fotograma, la solución es cuantizar nosotros antes de escribir el SRT.
 - **¿Se alcanza Fusion desde el Workflow Integration?** Es lo que decide si los rótulos Text+ son construibles desde el plugin, porque AutoSubs corre como script de Resolve y ése no es nuestro entorno. Se pregunta **sin insertar nada**: se le cuenta los comps al primer clip que ya exista en la pista de vídeo 1. Un 0 es respuesta válida; lo que se mide es si el método existe al otro lado del puente.
 
+## D-073 — La colocación está medida y funciona; el texto sigue sin entrar por ninguna de las seis vías
+
+**Fecha:** 20 de agosto de 2026. **Estado:** colocación **probada con material real**. Escritura del texto: **no funciona**, seis vías intentadas.
+
+**Lo que quedó medido en la máquina del usuario, y es lo que cierra la pregunta de fondo:**
+
+```text
+SONDA · dónde cayó el primer rótulo · pedido: 7416 · cayoEn: 7416 · desvío: 0 · "en su sitio"
+SONDA · ¿se movió el primero al llegar el segundo? · primeroSigueIgual: true
+ROTULOS · todos colocados · {"colocados":57,"pedidos":57,"pista":4}
+```
+
+`recordFrame` **manda** desde el Workflow Integration, con desvío cero; no ripplea; ninguna otra pista se movió; y el `clipInfo` **con rango** no mató a Resolve, lo que confirma que la lápida de D-056 valía sólo para el clip de subtítulo.
+
+**Lo que NO funciona, y hay que decirlo sin adornos:** `escritos: 0` en todas las pasadas. Seis vías intentadas por rótulo:
+
+| vía | resultado medido |
+| --- | --- |
+| `herramienta.StyledText = texto` | la herramienta se encuentra (`FindTool("Text1")`), pero el valor no llega a Fusion |
+| `herramienta.SetInput("StyledText", …)` | el método no existe sobre esa herramienta |
+| `comp.Execute(guion)` | `Execute: Parse - Unknown object type detected for key:result (type:-1)` |
+| `comp.RunScript(ruta)` | por probar |
+| `comp.ExecuteFile(ruta)` | por probar |
+| relectura por `SetData`/`GetData` | tampoco devuelve el texto, lo que apunta a que el guion **no llega a ejecutarse** |
+
+**La corrección más incómoda del día:** el «SE PUEDE ESCRIBIR» de D-068 era un **falso positivo**. Se comprobaba releyendo **el mismo objeto** al que se acababa de escribir, y si el puente entrega un envoltorio de JavaScript eso coincide siempre, haya llegado a Fusion o no. Ahora se relee sobre una herramienta **pedida de nuevo** a la composición, y con esa comprobación la escritura da negativo. D-068 queda anulado en su conclusión; lo que sí conserva es el método: la entrada de Fusion es una propiedad y no una llamada.
+
+**Y sobre `Execute`:** la palabra que importa del error es `result`. El fallo es al **traer de vuelta** lo que el guion devuelve, no necesariamente al ejecutarlo — el guion terminaba en `SetData(…)` y devolvía `nil`, que el puente no sabe empaquetar. Se le añadió `return 'escrito'`, y se abrieron las dos puertas que toman **ruta de archivo** en vez de cadena, `RunScript` y `ExecuteFile`, que no tienen ese problema en ninguno de los dos sentidos. Pero el hecho de que `GetData` tampoco devolviera nada apunta a que la llamada muere antes de ejecutar, y entonces ninguna de las tres serviría.
+
+**Si las seis fallan, la vía que queda es la de AutoSubs:** empaquetar la plantilla como `.drb` con el texto ya resuelto por una macro, e importarla con `ImportFolderFromFile`. Ellos escriben con `SetInput` porque corren como script de Resolve, que es otro contexto; desde el Workflow Integration ese método no está.
+
+**Dos correcciones de comportamiento del mismo día, las dos pedidas o provocadas por el uso real:**
+
+- **No se devuelve al usuario a la página Deliver.** El render la abre para sacar el audio, así que cuando la colocación pregunta «¿dónde estabas?» la respuesta ya viene contaminada, y encima se realimenta: una pasada le deja en Deliver y la siguiente lo lee como suyo. Sus subtítulos acababan de aparecer en la timeline y la pantalla que veía era la de exportar. Deliver se trata como paso interno; cualquier otra página sí se restaura.
+- **Se avisa cuando no hay marcas In/Out.** Una pasada suya salió sin marcas: el tramo empezó en el cabezal —fotograma 8174— y su material empieza en el 7416. Los rótulos cayeron exactos setecientos cincuenta fotogramas más tarde y el principio no se transcribió. Él lo describió como «aparece con un delay al inicio» y «partes del inicio no se generan», y perdió una pasada creyendo que fallaban los rótulos. El plugin no puede adivinar si eso es lo que quería; lo que sí puede es no callárselo.
+
+## D-072 — Leer AutoSubs entero corrigió tres cosas mías, una de ellas una regla que yo mismo había escrito
+
+**Fecha:** 20 de agosto de 2026. **Estado:** copiado de `AutoSubs-App/src-tauri/resources/modules/autosubs_core.lua` (2333 líneas, MIT), verificado línea por línea sobre una copia local.
+
+El usuario lo pidió así: *«puedes revisar la app que te compartí autosubs que lo hace y te ahorras todos los mil intentos y robas la lógica que están usando ahí?»*. Tenía razón en el reproche: llevaba días midiendo a ciegas cosas que estaban escritas en un archivo que él mismo me había pasado. Lo que salió de leerlo:
+
+**1. El `clipInfo` SÍ lleva rango, y mi regla era una extrapolación.** AutoSubs manda `{ mediaPoolItem, mediaType = 1, startFrame = 0, endFrame = duration, recordFrame, trackIndex }` (L1380-1387). D-056 midió el SIGABRT con un clipInfo de **subtítulo**; generalizarlo a todo clipInfo fue cosa mía, no de la medición. Y sin rango cada rótulo dura lo que dure la plantilla —cinco segundos— y se pisan unos a otros: el rango ES la duración del subtítulo. La lápida de D-056 se acota a lo que de verdad midió.
+
+**2. `endFrame` va en fotogramas de la PLANTILLA, no de la timeline.** `duration = (clip_timeline_duration / frame_rate) * template_frame_rate` (L1370), con `template_frame_rate` sacado de `templateItem:GetClipProperty()["FPS"]`. Son coordenadas de la fuente. Una plantilla a 24 fps en una timeline a 23,976 habría ido descuadrándose rótulo a rótulo.
+
+**3. Los huecos cortos se cierran.** `joinThreshold = frame_rate` —un segundo— y si al siguiente cue le falta menos que eso, el rótulo se estira: `clip_timeline_duration + frames_between + 1` (L1345, L1358-1367). Sin esto, entre cue y cue aparece un parpadeo de rótulo que entra y sale. Los huecos de más de un segundo se respetan, que es cuando el rótulo debe desaparecer de verdad.
+
+**4. `AppendToTimeline` devuelve una tabla VACÍA, en silencio, si la pista está bloqueada.** Su comentario lo dice tal cual, en inglés: desbloquear temporalmente las pistas bloqueadas para que `AppendToTimeline` no devuelva una tabla vacía sin avisar (L1566-1587). Se desbloquea antes y se vuelve a bloquear después.
+
+**5. La herramienta se busca primero por NOMBRE:** `comp:FindTool("Template") or comp:FindToolByID("TextPlus")` (L1441). Una plantilla con varios Text+ dentro —un título con sombra, o con fondo— haría que buscar por tipo cogiera el que no lleva el texto.
+
+**6. Ni un `Lock`/`Unlock` ni un `StartUndo` en su camino de colocación.** El grep sobre las 2333 líneas da cero; sólo aparecen en el render de miniaturas. Lo que hace para refrescar la vista es mover el cabezal al primer subtítulo, con el comentario literal *«Force timeline refresh by jumping to the first subtitle»* (L1620-1623). **Eso deshace la hipótesis de D-069**, que era mía y no estaba probada, y además ahorra 2500 llamadas en una tanda de quinientos rótulos.
+
+**7. `"Generator"` está en su lista de tipos de plantilla**, y en la mía no estaba. Es lo que devuelven las versiones antiguas y muchas plantillas reales: sin él se descarta una plantilla válida.
+
+**En lo que NO se le copia, y a propósito:** AutoSubs borra los rótulos previos **por pista y solape temporal, sin comprobar autoría** (L1268-1289) — borra cualquier clip que caiga en esa pista dentro del rango, sea suyo o no. Aquí la pista es nuestra y se reconoce por nombre, así que sólo se retira lo propio. Su `SetClipColor("Green")` sí se copia, pero como pista visual: el grep de `GetClipColor` en su código da cero, o sea que ni ellos lo releen.
+
+**La lección de proceso, que es la que más cuesta:** el usuario me pasó el enlace de AutoSubs hace días y lo usé para *entender el enfoque*, no para *copiar el código*. Entre medias hubo dos SIGABRT, una prueba de concepto que le movió el montaje y tres conclusiones falsas. Cuando existe una implementación libre y en producción de exactamente lo que se quiere hacer, leerla entera va **antes** de medir, no después.
+
+## D-071 — Un Text+ arrastrado NO tiene MediaPoolItem: la plantilla tiene que ser una composición del Media Pool
+
+**Fecha:** 20 de agosto de 2026. **Estado:** medido en la máquina del usuario, con el Text+ delante.
+
+```text
+"plantilla": { "GetMediaPoolItem": "contesta vacío", "nombre": "(no hay)" }
+```
+
+El método **existe y contesta**; contesta que ese clip no viene de ningún sitio. Así que **D-057 tenía razón** y la duda que le puse encima —que fuera otra conclusión sacada de enumerar en vez de llamar— era infundada. Vale la pena dejarlo escrito: la desconfianza en el método también se puede aplicar mal, y sospechar de una conclusión correcta cuesta tiempo igual que creerse una falsa.
+
+**Consecuencia para la vía de los rótulos:** sin `MediaPoolItem` no se puede repetir con `AppendToTimeline`, que es lo único que coloca sin ripplear. Un Text+ arrastrado desde el panel de efectos no sirve de plantilla, por muy Text+ que sea. Lo que sí es un clip del Media Pool es una **composición de Fusion** creada ahí dentro, y su tipo también viene traducido, así que la lista de tipos aceptados incluye ahora las trece traducciones de «Fusion Composition» además de las de «Fusion Title».
+
+**Y un defecto propio que esto destapó, corregido en el mismo cambio:** el panel le dijo al usuario *«arrastra un Text+ a una pista de vídeo»* **teniendo él uno puesto en la pista 3**. El motivo del fallo era otro y el mensaje no los distinguía. Ahora se cuentan los rótulos que ya hay: si los hay, el mensaje dice que existen, que Resolve no les da origen, y cómo se crea la plantilla que sí sirve. Pedirle dos veces lo que ya hizo es peor que no decirle nada, porque le hace dudar de que lo hiciera bien.
+
+## D-070 — Los rótulos Text+ se colocan de verdad, y la sonda es el primer rótulo de la pasada
+
+**Fecha:** 20 de agosto de 2026. **Estado:** implementado y probado automáticamente (12 pruebas propias en `tests/resolve-rotulos.test.ts`). **No probado todavía con Resolve delante.**
+
+**El motor:** `plugins/shared/nle-rotulos.cjs`, con la misma forma que el de subtítulos —probable sin Resolve, `createTitlePlacer(registro)`, todo el diálogo con la API detrás de `llamarResolve`—. La rama `placementMode === "titles"` de `nle-placement.cjs` deja de ser una salida temprana y lo llama.
+
+**La decisión de fondo: el primer rótulo ES la sonda.** Que `AppendToTimeline` con `{mediaPoolItem, mediaType: 1, trackIndex, recordFrame}` respete el fotograma **nunca se ha llamado desde este puente**; todo lo que se sabe viene de leer AutoSubs, que corre como script de Resolve. Es exactamente la clase de suposición que ya falló tres veces aquí. Así que en vez de una pasada de medición aparte —que obliga al usuario a un viaje más y a leer un registro—, la medición va dentro:
+
+1. Se coloca **uno**, se relee dónde cayó y se compara con lo pedido. Fuera de tolerancia: se retira y se para, con el desvío exacto en el mensaje.
+2. Se coloca el **segundo** y se comprueba que el primero **no se movió**. Ésa es la diferencia entre colocar y ripplear, y es lo que le movió el montaje un minuto a la derecha en la prueba de concepto anterior (D-058).
+3. Sólo entonces van los demás, en lotes de 25, verificando cada lote **releyendo la timeline** y no el valor que devuelve Resolve —que ya devolvió un elemento mientras la pista subía dieciséis—.
+
+Con un rótulo mal puesto se para a tiempo; con quinientos, ya es el destrozo.
+
+**Reglas que el motor no negocia:**
+
+- **Pista propia, nueva y con nombre.** `Sincro · Rótulos`. Nunca una pista del usuario. Es lo que hace cierta la promesa de «no se mueve nada tuyo» —aunque `AppendToTimeline` resultara sobrescribir, sólo podría sobrescribir rótulos nuestros— y lo que permite retirarlos sin adivinar cuáles son.
+- **Ningún `clipInfo` lleva rango.** Sin `startFrame` ni `endFrame`: mata a Resolve (D-056). Que AutoSubs sí lo mande no cambia nada, porque AutoSubs no corre aquí. Hay una prueba que lo comprueba clipInfo por clipInfo.
+- **La tanda anterior se retira ANTES de colocar la nueva**, no después: si fuera al final, un fallo a la mitad dejaría dos tandas encima.
+- **Si algo sale mal, se retira todo.** Media tanda es peor que ninguna, porque el usuario no puede saber cuál falta.
+- **El texto se empareja por fotograma**, no por el orden en que Resolve devuelva la lista. Emparejar mal le pone a cada rótulo el texto del vecino, que es peor que dejarlos vacíos porque parece que funciona.
+- **Un `Lock`/`Unlock` por rótulo, con el `finally` dentro del bucle.** Si envolviera el bucle entero, un fallo en el rótulo cuatrocientos dejaría bloqueadas las trescientas noventa y nueve anteriores.
+- **El registro completo sólo en el primero, el último y los fallos.** Dos líneas por rótulo llenarían el archivo —`nle-log` rota a 512 KB— y rotarían fuera justo la línea escrita por delante que señalaría una caída, que es la técnica que resolvió D-056.
+
+**La plantilla.** Un rótulo hay que sacarlo de algún `MediaPoolItem`. Se busca por dos caminos: un clip del Media Pool cuyo nombre o cuyo **tipo traducido** sea un título de Fusion —las trece traducciones van copiadas de AutoSubs, porque el tipo viene en el idioma de la interfaz y el usuario tiene Resolve en español—, y si no, el `GetMediaPoolItem()` de un Text+ que él ya tenga en una pista de vídeo. Ese segundo camino es el que no le pide preparar nada, y de paso re-mide lo que D-057 dio por imposible mirando en vez de llamando. Si no hay ninguno, no se toca la timeline y el panel dice qué falta.
+
+**Lo que el panel NO promete: Ctrl+Z.** `StartUndo`/`EndUndo` agrupan la escritura de **una** composición, no las N colocaciones. Prometer una tecla que no lo deshace todo es peor que no decir nada. Lo que sí es cierto, y lo hace el motor, es que repetir la pasada retira la tanda anterior.
+
+**Lo que queda sin medir y hay que mirar en la primera pasada real:** si `recordFrame` se respeta desde este puente (lo dirá la sonda del primer rótulo), qué duración toma un rótulo colocado sin rango y qué le pasa cuando el siguiente cae cerca, cuánto tarda el ciclo completo por rótulo, y si el texto con tildes y comillas tipográficas se relee idéntico —lo medido se hizo a propósito sin ellas—.
+
+## D-068 — SE PUEDE ESCRIBIR: la entrada de Fusion es una PROPIEDAD, no una llamada
+
+**Fecha:** 20 de agosto de 2026. **Estado:** medido dos veces en la máquina del usuario. La vía de los rótulos Text+ es construible desde el panel.
+
+```text
+intento 1 · SetInput sobre la herramienta      → lanzó (herramienta.SetInput is not a function)
+intento 2 · la entrada como propiedad          → devolvió true · después: "Sincro prueba de escritura" · pego: true
+VEREDICTO: SE PUEDE ESCRIBIR por «la entrada como propiedad»
+```
+
+`herramienta.StyledText = texto` **escribe, y el texto se queda** — comprobado releyendo, no por el booleano. El tercer camino (`comp.Execute`) ni hizo falta.
+
+**Por qué esto estuvo enterrado tres días.** Porque la pregunta se hacía mal. Se preguntaba «¿existe `SetInput`?» —una **llamada**— cuando en Fusion una entrada es una **propiedad**, y asignar no pasa por donde pasa llamar. Encima `llamarResolve` se niega por diseño a invocar lo que no ve, así que ni siquiera se llegaba a intentar. Tres conclusiones seguidas de «la vía está muerta» salieron todas de mirar en vez de probar.
+
+**Y la composición llega entera:** `AddTool`, `FindTool`, `FindToolByID`, `GetToolList`, `Execute`, `Paste`, `SetActiveTool`, `StartUndo`/`EndUndo`, `Lock`/`Unlock`, `UpdateViews`, `Save`, `Render`… Todo el camino de AutoSubs está abierto desde el Workflow Integration.
+
+**Lo que queda para que los rótulos existan:** (1) un Text+ con `MediaPoolItem` que se pueda repetir —un rótulo insertado no lo tiene (D-057)—; (2) colocarlos en bloque con `AppendToTimeline` y `recordFrame`, que para un clip de vídeo sí manda y **no ripplea** (D-058); (3) escribirle a cada uno su cue por la propiedad, entre `Lock` y `Unlock`.
+
+## D-069 — La timeline no se movió: se quedó vieja la vista, y hay que bloquear la composición para tocarla
+
+**Fecha:** 20 de agosto de 2026. **Estado:** protegido; falta la confirmación del usuario de que el síntoma desapareció.
+
+El usuario lo describió con precisión: su timeline **parecía** desplazada después de una pasada, y al arrastrar el cabezal éste caía desfasado del ratón **exactamente esa misma cantidad**; al cambiar de timeline y volver, ni una cosa ni la otra. Preguntó si era fallo de Resolve, de Sincro o de los dos.
+
+**No se movió nada.** Las seis pasadas del registro dan las mismas posiciones fotograma a fotograma:
+
+```text
+video 1: 27 clip(s), de 7416 a 8874 · video 2: 1 clip(s), de 8721 a 8790 · audio 1: 1 clip(s), de 7416 a 8874
+```
+
+Lo único que cambia entre pasadas es la aparición de `video 3` —su Text+—. Así que el dato está intacto y lo que se quedó viejo es la **vista**, que es justo lo que su propia prueba —cambiar de timeline y volver— demostraba y por eso lo arreglaba: al reconstruirla, el desfase se va.
+
+**La causa probable y lo hecho.** Cambiarle una entrada a una composición de Fusion sin avisar deja a la interfaz repintando sobre un estado que ya no es. Fusion tiene la manera de hacerlo bien y no se estaba usando: `Lock()` congela el repintado mientras dura el cambio, `Unlock()` lo devuelve, `StartUndo`/`EndUndo` dejan el cambio como **un** paso de deshacer y `UpdateViews` pide el repintado. Es lo que hace AutoSubs. La escritura va ahora entre las cuatro, con el `Unlock` en `finally` —dejarle la composición bloqueada al usuario sería mucho peor que el desfase— y una prueba que exige el orden y cae si el `Unlock` sale del `finally`.
+
+**Honestidad sobre lo que NO está probado:** que esto sea *la* causa no está demostrado, sólo es el sospechoso que encaja y que además había que arreglar de todas formas. La prueba de control es una pasada en **subtítulos nativos**, que no toca Fusion: si ahí también se desfasa, la causa es anterior y está en otro sitio.
+
+## D-067 — La composición de Fusion llega entera al plugin; lo que no llega es `SetInput` sobre la herramienta
+
+**Fecha:** 20 de agosto de 2026. **Estado:** medido con un Text+ real en la timeline del usuario. Quedan dos caminos por probar.
+
+Con el Text+ puesto en la pista de vídeo 3, la sonda por fin tuvo a quién preguntar, y contestó:
+
+```text
+alcanzable: true · pista 3 · clip "Text+"
+metodosDeLaComposicion: AbortRender, ActiveTool, AddMedia, AddTool, AddToolAction, AskUser,
+  ClearUndo, Copy, CopySettings, CurrentFrame, CurrentTime, EndUndo, Execute, ExecuteFile,
+  Export, FindTool, FindToolByID, GetMarkers, GetToolList, …
+FindToolByID: devuelve herramienta · GetToolList: devuelve herramienta
+metodosDeLaHerramienta: UpdateWordAnimation
+tieneSetInput: false · devuelto: "lanzó (SetInput no existe en esta versión de Resolve)"
+```
+
+**Lo que esto dice, y es mucho más de lo que teníamos:** la **composición de Fusion llega entera** al Workflow Integration —con `AddTool`, `FindTool`, `FindToolByID`, `GetToolList` y, sobre todo, `Execute`—, y `FindToolByID("TextPlus")` **devuelve la herramienta**. Todo el camino de AutoSubs está abierto salvo el último palmo: la herramienta, enumerada, sólo enseña `UpdateWordAnimation`, y `SetInput` no responde.
+
+**Por qué no se cierra aquí.** Que un camino esté cerrado no cierra los otros dos, y en Fusion hay tres maneras de escribir una entrada:
+
+1. `herramienta.SetInput("StyledText", texto)` — **medido: no está.**
+2. La entrada **como propiedad**: `herramienta.StyledText = texto`. Es como Fusion las expone en su propio lenguaje, y es una asignación, no una llamada: puede pasar por donde una llamada no pasa.
+3. `comp.Execute(guion)` — meter un guion **dentro** de Fusion, que se ejecuta en su contexto y no depende de lo que el puente exponga. `Execute` está en la lista de la composición.
+
+Los tres se intentan ahora en orden, cada uno **releyendo** el texto después, y el resultado dice **por dónde** entró. Cada intento deja su línea en el registro antes de ejecutarse, porque `Execute` mete código en Fusion y en este puente ya hubo dos SIGABRT (D-056).
+
+**Y la lección de método, otra vez la misma:** `tieneSetInput: false` salía de `typeof herramienta.SetInput === "function"`, y `llamarResolve` se niega a llamar lo que no ve. Eso está bien en producción —protege contra versiones viejas de Resolve— y es exactamente lo que no se puede hacer al medir. Para las sondas hay ahora `llamarSinMirar`, que llama y recoge lo que salga.
+
+## D-066 — `resolve.Fusion()` NO es la puerta; `GetFusionCompByIndex` sobre el clip SÍ existe
+
+**Fecha:** 20 de agosto de 2026. **Estado:** medido en la máquina del usuario. Falta un Text+ real para cerrar la última pregunta.
+
+Con las sondas llamando en vez de enumerando, la pasada dio tres respuestas limpias:
+
+1. **`resolve.Fusion()` no sirve.** El objeto llega, pero `GetCurrentComp`, `GetCompList`, `GetVersion` y `GetAttrs` **no existen** en él. Lo que expone —`AskQuit`, `ShowConsole`, `NewScript`, `CustomizeHotkeys`, `__Login`— es la **aplicación** Fusion, no el objeto de scripting de composiciones. La conclusión anterior, que lo daba por «alcanzable» leyendo su lista de claves, era falsa: enumerar no es preguntar.
+2. **`IResolve_GetAppScriptObject` da una vuelta y vuelve al principio.** Devuelve el objeto de scripting de **Resolve** —`GetProjectManager`, `GetMediaStorage`, `OpenPage`, `GetProductName`… y `Fusion`—, que es de donde salíamos. Sin `GetCurrentComp` tampoco.
+3. **Y la buena: los métodos de Fusion SÍ están en el clip.** `GetFusionCompCount()` contesta `0` para un clip de vídeo normal, y `GetFusionCompByIndex(1)` contesta con el error de Resolve `Unable to get Fusion compositions for item (errorCode:6)`. Las dos son **respuestas**, no ausencias: el puente trae los métodos y quien dice que no hay composición es Resolve, sobre un clip que efectivamente no la tiene.
+
+**Consecuencia:** la vía de los rótulos **no está cerrada**. Se entra por el `TimelineItem`, no por `Fusion()`, que es exactamente por donde entra AutoSubs. Lo que falta para cerrarlo es un Text+ de verdad en una pista de vídeo de «Sincro test»: con él, la sonda pide el comp, busca la herramienta, le escribe `StyledText` y **relee**.
+
+**Dos defectos propios que este mismo registro destapó, ya corregidos:**
+
+- El inventario listaba los doce primeros clips. En esa timeline la pista 1 tiene veintisiete trozos que contestan todos lo mismo, así que los doce se gastaban repitiendo la misma línea y **el único clip interesante, el de la pista 2, quedaba fuera del recorte**. Ahora las respuestas iguales se agrupan con su cuenta y todo lo que está por encima de la pista 1 se lista entero: los rótulos caen arriba, nunca en la pista del montaje.
+- `0` se leía como «contesta vacío». Cero es una respuesta —`GetFusionCompCount` contesta cero para un clip normal— y confundirla con «no vino nada» borra justo el dato que prueba que el método existe.
+
+**Y el veredicto de la sonda ya se dice en el panel.** Vivía sólo en el registro, así que «te falta poner un Text+» y «este puente no trae Fusion» daban la misma pantalla: una se arregla con un gesto y la otra no se arregla. Hacerle abrir un archivo de registro para distinguirlas es no habérselo dicho.
+
+## D-065 — Una sonda que confunde «no hay» con «no sé» no es una sonda
+
+**Fecha:** 20 de agosto de 2026. **Estado:** corregido; falta la pasada del usuario que dé la respuesta.
+
+La sonda de Fusion decidía a quién preguntar con `GetFusionCompCount() > 0`. Cuando el método no llega por el puente, `llamarResolve` devuelve error, `Number(undefined)` es `NaN`, y `NaN > 0` es falso: **el mismo camino que un clip sin composición**. El usuario arrastró un Text+ a la pista de vídeo 2, el registro lo vio —`video 2: 1 clip(s), de 8721 a 8790`— y la sonda siguió contestando «ningún clip con composición de Fusion» tres pasadas seguidas.
+
+Las dos respuestas llevan a decisiones **opuestas**: «no hay» dice «pon un Text+ y repite»; «no sé» dice «el puente no trae Fusion, la vía está cerrada». Mezclarlas es peor que no medir, porque parece una medición.
+
+**Lo corregido:** se pide la composición siempre, sin filtrar por la cuenta, y el resultado es un inventario que dice de cada clip qué respondió cada método —`NO CONTESTA` frente a `contesta vacío`—, más la lectura en palabras de qué significa cada caso. Tres dobles en las pruebas cubren las tres respuestas, y la mutación que devuelve el filtro cae.
+
+**Y la segunda lección, del mismo día:** enumerar no es preguntar. `resolve.Fusion()` se dio por «alcanzable» porque su lista de claves traía `IFusion_CreateComp`; pero esa lista —`AskQuit`, `ShowConsole`, `NewScript`, `__Login`— es la de la **aplicación** Fusion, no la del objeto de scripting que trae `GetCurrentComp`. Ahora la sonda **llama** a `GetCurrentComp`, `GetCompList`, `GetVersion` y `GetAttrs`, y de propina a `IResolve_GetAppScriptObject` —la entrada que más promete de toda la lista— con la línea del registro escrita **antes** de la llamada, porque es nativa y en este mismo puente ya hubo dos SIGABRT (D-056).
+
+**Lo que se rompió por el camino, y es lo que el usuario vio:** el aviso del desplegable prometía «esta pasada colocará subtítulos», cierto antes de que el modo rótulos dejara de tocar la timeline. Después ya no colocaba nada, y él leyó la promesa, no vio aparecer nada y lo reportó como que **no transcribe** — cuando sí transcribía: 16 cues y el SRT en el Media Pool. El aviso era lo que mentía. Ya dice que no coloca nada, con una prueba que impide que vuelva a prometerlo.
+
+## D-064 — El 0xC0000005 era el techo de memoria comprometida, y hasta llegar ahí se culpó a tres inocentes
+
+**Fecha:** 19–20 de agosto de 2026. **Estado:** CERRADO. El usuario subió el archivo de paginación, reinició y los subtítulos nativos volvieron a funcionar.
+
+**El veredicto, primero, porque las vueltas de abajo son el camino y no la respuesta:** el equipo tenía el archivo de paginación **fijado en 16 GB**, y con Resolve abierto la memoria comprometida iba por **36,2 de 46,9 GB**. Cargar los pesos pide casi cuatro gigas de golpe contra ese techo, y cuando no entran Windows no puede servir el fallo de página: acceso inválido. La prueba que lo cerró fue que en float16 el mismo intento devolvió un `MemoryError` limpio **tres veces seguidas** — el mismo problema, dicho por Python en vez de por un volcado. El usuario subió el techo, reinició y funcionó.
+
+**Y el otro veredicto, el que importa para la próxima vez:** en el camino se acusó a la GPU, luego a la RAM libre y luego al disco. Las tres acusaciones se dieron con seguridad y las tres eran falsas. Lo que las tumbó fue un dato del usuario cada vez: su captura con **9995 MiB libres** mató la de la RAM; que el fallo se repitiera igual copiando a C: mató la del disco. **Un diagnóstico que sólo encaja no está probado; hay que buscar el dato que lo mate.** Los 36 reinicios de storahci que anoté como culpa del disco seguían ahí después del arreglo: correlacionaban y no causaban.
+
+Tres pasadas seguidas del usuario murieron con `0xC0000005`, y nuestro mensaje le decía «cierra aplicaciones que estén usando la GPU». Cerró cosas y bajó la precisión a nf4. **Siguió muriendo.** Diagnóstico, en cuatro pasos y sin gastarle una pasada más:
+
+1. **Reproducido fuera de Resolve**, con el mismo WAV y desde la CLI. Resolve no tenía nada que ver.
+2. **El worker, a mano y con `faulthandler`**, dio la traza que faltaba: `torch/storage.py:__getitem__` dentro de `transformers/core_model_loading.py:_materialize_copy`. Está leyendo el archivo de pesos **mapeado en memoria**.
+3. **El registro de eventos de Windows** dio las tres caídas idénticas: módulo `torch_cpu.dll`, **el mismo desplazamiento** (`0x664a0b9`) en las tres.
+4. **Y las coartadas cayeron una a una:** el archivo está entero —2152 tensores, tamaño exacto al byte, se lee de punta a punta a 1669 MB/s sin un solo error de E/S—; el modelo carga sin problema en float16 en CPU, en float16 en CUDA **y en nf4**; y en cuanto el archivo quedó caliente en la caché del sistema, la misma reproducción que fallaba dos veces **pasó dos veces seguidas**.
+
+**Conclusión:** no es la tarjeta, no es la precisión y no es el archivo. Mapear y leer 3,9 GB de pesos necesita **RAM del sistema**, y cuando no la hay el fallo de página no se puede servir: acceso inválido. Encaja con todo lo demás —el equipo tenía 8,8 GB libres de 30,9 con Resolve cargado con un proyecto de tres horas, y una de las caídas de esa tanda fue directamente «se quedó sin memoria del sistema»—.
+
+**Lo corregido:** cuando el `stderr` muestra que murió en `Loading weights`, el mensaje ya no habla de la GPU. Dice que son los 3,9 GB de pesos, que hace falta RAM, **cuánta quedaba libre en ese momento**, y que la segunda vez suele entrar porque el archivo queda en caché — que es exactamente lo que el usuario venía haciendo a mano sin saber por qué funcionaba.
+
+**Las dos correcciones intermedias, que se dejan escritas porque son la lección:** la segunda versión del mensaje culpaba a la RAM libre, y la captura del usuario mostró **9995 MiB libres** al morir — con diez gigas libres no falta memoria, así que esa conclusión era falsa. La tercera culpó al disco, apoyada en los 36 reinicios de storahci; el usuario copió el modelo a otra unidad y falló idéntico. Ninguna de las dos miraba la memoria **comprometida**, que es distinta de la libre y es la que tiene el techo.
+
+El mensaje que quedó no señala culpable: dice que falló la LECTURA de los pesos, que no es la tarjeta ni la precisión elegida, que reintentar suele bastar, y cuánta RAM quedaba libre **con su lectura** —sobra o falta—, para que el número no se lea al revés.
+
+**Lo que queda propuesto y sin hacer:** un reintento automático tras el fallo de carga, y una comprobación del techo de memoria comprometida antes de empezar, como la que ya existe para la VRAM. Las dos cambian comportamiento, así que esperan su visto bueno.
+
+## D-063 — Un fallo nativo no se diagnostica por su código, sino por lo que el proceso dijo antes de morir
+
+**Fecha:** 19 de agosto de 2026. **Estado:** arreglado; espera la próxima pasada del usuario para dar la causa.
+
+`localWorkerExitMessage` calculaba el final del `stderr` del motor **y lo tiraba** en la rama del 0xC0000005. Consecuencia medida: tres caídas seguidas en el equipo del usuario y ni una pista de por qué.
+
+Y la explicación fácil no vale: en la última caída la precisión ya era **nf4** —pico medido 1.835 MiB— con **4.776 MiB libres** en la tarjeta. No es un techo de VRAM. Un acceso inválido con Resolve renderizando justo antes huele a contexto de CUDA, a carga de modelo o a una excepción de Python, y eso sólo lo dice el `stderr`.
+
+Ahora el mensaje arrastra los últimos 600 caracteres de lo que imprimió el motor, con su etiqueta —«Lo último que dijo el motor»— para que no se lea como parte del consejo. Se conserva el FINAL y no el principio, que es donde está la causa. Mutación comprobada: quitarlo pone la suite en rojo.
+
+## D-062 — El panel no puede recargarse a mitad de un trabajo, y la página Deliver se devuelve entera
+
+**Fecha:** 19 de agosto de 2026. **Estado:** arreglado, con prueba y mutación.
+
+Tres cosas reportadas por el usuario en la misma pasada. **Las dos primeras eran el mismo defecto.**
+
+**1 y 2 · El panel se recargaba al recuperar el foco.** Releer el contexto al volver al panel es correcto —las marcas se ponen en Resolve, no aquí—, pero con un trabajo en marcha hacía tres cosas malas a la vez:
+
+- **reactivaba el botón**, así que parecía terminado mientras la barra seguía corriendo;
+- **borraba el mensaje**, incluido el error que explicaba el fallo. Por eso el usuario dijo «como si nada hubiera pasado»: la transcripción había reventado —`0xC0000005`, fallo nativo de memoria del motor local con Resolve reteniendo la VRAM— y el aviso que lo decía se perdió al volver a la ventana;
+- podía **cambiar las pistas marcadas** bajo los pies del trabajo que las estaba usando.
+
+Ahora hay una bandera: mientras hay trabajo, `loadContext` no hace nada. El botón vuelve a la vida en un solo sitio —el `finally` de la transcripción—, que es el único punto en el que el trabajo terminó de verdad, colocación incluida. La prueba deja una transcripción **colgada a propósito**, simula el foco y exige que el botón siga gris y el mensaje intacto; quitar la guardia la pone en rojo.
+
+**3 · La página Deliver se quedaba en «Audio Only».** El plugin carga ese preset para sacar el WAV, y al terminar le devolvía formato y códec pero **no el preset**: la siguiente vez que el usuario fuera a exportar su vídeo, exportaba sólo audio.
+
+No hay ninguna llamada que lea el preset actual —`GetRenderPresetList` da los nombres, no cuál está puesto—, así que se hace al revés: **`SaveAsNewRenderPreset` congela sus ajustes** en un preset temporal antes de tocar nada, y al terminar se recarga y se borra. Si el temporal existiera de una pasada anterior que no pudo limpiar, se borra antes de guardar.
+
+## D-061 — «Cómo colocar» se elige en el panel, y el aviso llega DESPUÉS de elegir
+
+**Fecha:** 19 de agosto de 2026. **Estado:** el selector y los avisos, hechos; los rótulos, esperando la sonda.
+
+Dos modos en el panel, delante y no escondidos, porque la elección **cambia lo que le pasa a la timeline del usuario**:
+
+- **Pista de subtítulos** (de fábrica). Cues nativos. Como la API no deja elegir el fotograma, al terminar su timeline **se sustituye por una copia idéntica** con los subtítulos puestos y la de antes se guarda intacta en «Respaldos de timelines».
+- **Rótulos Text+** *(en pruebas)*. Caen en el fotograma exacto sobre una pista de vídeo, sin copiar nada. Falta la pieza que escribe el texto.
+
+**El aviso aparece debajo del desplegable y cambia con la elección.** «Tu timeline se sustituye por una copia» es exactamente lo que nadie espera, y hasta ahora sólo se contaba **al terminar**, cuando ya había pasado. Un aviso escrito de antemano en la documentación no lo lee nadie; éste vive pegado a la decisión.
+
+**Y el modo elegido viaja en la petición aunque hoy sólo uno coloque distinto.** Si el usuario pide rótulos, el resultado lo devuelve y el panel se lo dice en la misma frase del desenlace: «pediste rótulos, todavía no se les puede escribir el texto, esta pasada fue por la pista de subtítulos». Callarlo le dejaría creyendo que tiene rótulos en una pista de vídeo cuando lo que tiene son cues.
+
+**Corrección del mismo día, con el usuario mirando el resultado:** el modo rótulos NO coloca como subtítulos «mientras tanto». Eligió rótulos **para que su timeline no se duplique**, y colocar por la vía nativa hace exactamente lo contrario: le clona la timeline, le intercambia los nombres y le mueve la pestaña. Ahora esa vía entrega el SRT al Media Pool, **no toca el montaje** y dice qué falta. Mutación comprobada: quitar la salida temprana devuelve el clonado y la suite lo caza.
+
+**Y una puerta que se nos había pasado, ahora en el registro de cada pasada:** el README del scripting documenta `Resolve.Fusion()` —«Returns the Fusion object. Starting point for Fusion scripts»— **en la clase Resolve**, que es la que el plugin sí tiene. Si ese objeto llega entero por el puente, `SetInput` llega con él y los rótulos no necesitan ningún script aparte. La sonda es de sólo lectura: pide el objeto y enumera lo que trae.
+
+**Qué falta para que los rótulos sean reales, y en qué orden:**
+
+1. **Que se les pueda escribir el texto.** Desde el plugin está medido que no: la herramienta de Fusion que sale de `GetFusionCompByIndex(1)` **no expone `SetInput`**. Un script de Resolve corre en otro contexto y recibe la variable `fusion` —la aplicación Fusion entera—, que es de donde AutoSubs escribe `StyledText`. Para decidirlo sin construir nada antes está `scripts/resolve-fusion-probe.py`, que enumera lo que el objeto expone de verdad, escribe un texto y **lo relee**. Se instala en `Workspace > Scripts > Utility` y no inserta, borra ni mueve nada.
+2. **De dónde sale el Text+.** Un rótulo insertado no tiene `MediaPoolItem`, así que la vía de AutoSubs necesita **empaquetar una plantilla** e importarla al Media Pool. Y la inserción directa está prohibida: ripplea (D-058).
+3. **Colocar en bloque** con `AppendToTimeline` y `recordFrame`, que para un clip de vídeo **sí** manda.
+
+**Nota de lección aprendida en este mismo cambio:** el panel se ejecuta con `vm.Script`, no como módulo CommonJS. `node --check` lo valida como módulo, donde un `return` de nivel superior es legal, así que **no caza** que un editado se haya llevado por delante el cierre de una función. La comprobación buena es compilarlo como script, y así se hace ahora al tocarlo.
+
+## D-060 — El clon toma el nombre de tu timeline y la vieja se guarda con fecha en su carpeta
+
+**Fecha:** 19 de agosto de 2026. **Estado:** implementado, pedido por el usuario.
+
+Con el clon ya funcionando —montaje copia exacta, cues en su fotograma, original intacta— lo único que delataba que era «otra» timeline era **el nombre de la pestaña**. Así que se intercambian:
+
+```text
+antes:  Timeline 1                      →  después:  Timeline 1                        (el clon, con subtítulos)
+        Timeline 1 · subtitulada                     Timeline 1 · respaldo 2026-08-19 02-40
+```
+
+Y la vieja no se queda suelta en la raíz del Media Pool: va a la carpeta **«Respaldos de timelines»**, una sola para todas, que se crea la primera vez y después se reutiliza. Subtitular diez veces deja diez respaldos ordenados en un sitio, no diez timelines desperdigadas.
+
+**Tres detalles que no son adorno:**
+
+- **El orden del intercambio es obligatorio.** `SetName` exige nombre único, así que primero la original libera el nombre y sólo entonces el clon puede tomarlo. Si la segunda mitad falla, **se deshace la primera**: dejar la original renombrada y el clon con el nombre viejo sería el peor de los mundos, dos timelines y ninguna llamándose como debería. Se comprueba mutándolo.
+- **La fecha y la hora van en el nombre** (`2026-08-19 02-40`, sin dos puntos, que en un nombre de timeline se leen como timecode). Ordena solo, y con varias pasadas se sabe cuál es cuál. Si dos caen en el mismo minuto, un `(2)` resuelve el choque de nombre único.
+- **Mover es orden, no seguridad.** Si la carpeta no se puede crear o `MoveClips` falla, la timeline se queda donde estaba con su nombre de respaldo y queda dicho en el registro; no se cancela nada por eso. Y el movimiento se verifica releyendo el contenido de la carpeta, porque el booleano de `MoveClips` no prueba nada.
+
+**Y el respaldo queda EXACTAMENTE como estaba, que es lo que el usuario pidió al verlo funcionar:** los cues se retiran uno a uno por identidad, y ahora también se retira **la pista de subtítulos que el plugin creó** al empezar, si la creó él y quedó vacía. Una pista del usuario no se toca aunque quede sin nada dentro. Un respaldo con algo nuevo dentro no es un respaldo, y el panel sólo dice «tal y como estaba» cuando las dos cosas se cumplieron.
+
+**Lo que esto NO es:** meter los cues en la timeline original. Eso sigue siendo imposible por API —`ImportTimelineFromFile` sólo crea timelines nuevas— y la única vía sería escribir en el `Project.db` (SQLite) con Resolve cerrado, con formato no documentado y sin verificación intermedia. Esto es la alternativa que da el mismo resultado percibido sin ese riesgo: la pestaña se llama igual, el montaje es el mismo, y lo de antes sigue ahí por si acaso.
+
+## D-059 — Importar el clon cambia la secuencia activa, y por eso el original nunca se limpiaba
+
+**Fecha:** 19 de agosto de 2026. **Estado:** arreglado, con la prueba que reproduce el defecto.
+
+Los cues mal colocados se retiraban del original **en el papel**. En la máquina no:
+
+```text
+se quita lo que el plugin acababa de colocar · devuelto: false · quedan: 15
+el cabezal vuelve donde estaba · lanzó (SetCurrentTimecode: No timeline sequence found)
+```
+
+**`ImportTimelineFromFile` deja la secuencia activa en el clon**, y con otra activa `DeleteClips` sobre la original devuelve `false` sin borrar nada. El error del cabezal justo después lo confirmaba: el contexto de secuencia ya no era el de antes. Cada pasada dejaba quince cues sueltos al final de la timeline del usuario, y la timeline crecía un tramo entero por vuelta —medido en «Sincro test»: 4499 → 5957 → 7416 → 8874—.
+
+**El arreglo:** volver a poner la original como secuencia activa **antes** de limpiar, comprobándolo releyendo el nombre de la activa —el booleano de Resolve no cuenta como prueba—, y **dejar al usuario en el clon** al terminar, que es donde están los subtítulos que pidió. Si aun así la limpieza no queda completa, se dice en el panel cuántos cues quedaron y dónde, en vez de anunciar un original limpio que no lo está.
+
+**La prueba que lo sostiene** no es una aserción nueva sobre el código: es el **doble el que ahora imita a Resolve**. Importar el clon le cambia la secuencia activa y `DeleteClips` sólo funciona sobre la activa. Con eso, la prueba de la Ruta B que ya existía —«el original queda limpio»— pasó a fallar sola, que es exactamente lo que tenía que haber hecho desde el principio. Quitar la vuelta a la original la pone en rojo.
+
+## D-058 — `Insert…IntoTimeline` mueve el montaje: la prueba de concepto de los rótulos hizo daño y se retira
+
+**Fecha:** 19 de agosto de 2026. **Estado:** cerrado. El código se retiró; queda la lápida y una guardia que cae si vuelve.
+
+La prueba de concepto de D-057 corrió cuatro veces en «Sincro test» y **movió el medio del usuario un minuto a la derecha en cada pasada**. Lo destapó el mapa de coordenadas, que se había construido para buscar otra cosa:
+
+```text
+pasada A   marcas 5958-7415 · audio 1: de 5958 a 7416    ← marcas y medio, clavados al fotograma
+pasada B   marcas 7416-8873 · audio 1: de 7416 a 8874    ← todo +1458, la duración del tramo
+```
+
+**`InsertFusionTitleIntoTimeline` no coloca: hace un INSERT con ripple**, con la duración del rango marcado, y empuja a la derecha todo lo que haya después. Cuatro pasadas, cuatro minutos de desplazamiento.
+
+**Y explica entero el síntoma que el usuario reportó**, que yo había atribuido a un desajuste de coordenadas: dentro de una misma pasada, el rótulo se insertaba **antes** de colocar los subtítulos, el medio se iba un minuto a la derecha, y los cues caían en el punto In de un audio que ya no estaba ahí. El usuario veía «los subtítulos salen un minuto antes del audio» y **tenía razón**; lo que estaba mal no eran sus marcas ni el origen de los fotogramas —el mapa demostró que la timeline empieza en `00:00:00:00` y que las marcas coinciden con el medio al fotograma— sino esta llamada.
+
+**Lo que se retira:** `nle-rotulos.cjs` entero, su llamada y sus pruebas. **Lo que queda:** una lápida en el motor y una guardia que exige que **ninguna fuente del plugin** contenga `Insert…IntoTimeline`, comprobada mutándola.
+
+**Lo que sí dejó medido antes de retirarse:**
+
+- `InsertFusionTitleIntoTimeline("Text+")` **existe y devuelve un TimelineItem** en 38–90 ms, con su composición de Fusion.
+- **`SetInput` no existe** en el objeto de la herramienta de Fusion visto desde el Workflow Integration. Sin eso no hay forma de escribir el texto de cada cue, y los rótulos saldrían vacíos.
+- **Un Text+ insertado no tiene `MediaPoolItem`**, así que tampoco sirve para colocar en bloque.
+
+**Consecuencia para la vía de los rótulos:** queda bloqueada en dos puntos, y el camino barato para sondearla ya no existe porque ripplea. Si se retoma, es por donde va AutoSubs —**plantilla Text+ empaquetada e importada al Media Pool**, colocada con `AppendToTimeline` y `recordFrame`, que no ripplea— y hace falta antes resolver cómo se escribe el texto sin `SetInput`.
+
+**Un defecto del instalador que salió con esto:** copiaba los módulos compartidos pero no borraba los que ya no existen, así que `nle-rotulos.cjs` siguió instalado en ProgramData después de retirarlo del repositorio. No lo llamaba nadie, pero ahí estaba, con sus inserciones dentro. Ahora el instalador **poda** lo que el repositorio ya no tiene, con su guardia y su mutación.
+
+**Nota de proceso, la segunda de esta clase:** el sondeo de la puerta 3 mató Resolve y éste movió el montaje. Los dos corrían **dentro del flujo normal**, donde el usuario no los había pedido. Una prueba que escribe en el proyecto no puede vivir en el camino de «pulsé Transcribir»: o va detrás de una acción propia y explícita, o no va.
+
+## D-057 — La prueba de concepto de los rótulos vive en el plugin, y sólo puede correr en un proyecto de pruebas
+
+**Fecha:** 19 de agosto de 2026. **Estado:** construida; espera la pasada del usuario en «Sincro test».
+
+Cerrada la puerta 3, la única vía que queda para poner los subtítulos **en la timeline del usuario, en su sitio y sin clonar** es la de AutoSubs: rótulos Text+ sobre una pista de vídeo, donde `recordFrame` sí manda porque un Text+ es un clip con rango propio y un cue de subtítulo no lo es.
+
+Antes de construir la función hay cuatro cosas que nadie ha medido desde el Workflow Integration, y `plugins/shared/nle-rotulos.cjs` las contesta en una sola pasada:
+
+1. **De dónde sale un Text+ sin empaquetar una plantilla.** `InsertFusionTitleIntoTimeline("Text+")` y, si no, `InsertTitleIntoTimeline`. Ninguna de las dos lleva posición en su firma, así que también se mide **dónde** cae respecto al cabezal.
+2. **Si se le puede escribir el texto.** `GetFusionCompByIndex(1)` → `FindToolByID("TextPlus")` → `SetInput("StyledText", …)`, y **releyendo con `GetInput`**: el booleano de Resolve no prueba nada, lección que ya costó una vuelta con las marcas In/Out.
+3. **Si ese rótulo tiene `MediaPoolItem`.** Es la pregunta que lo decide todo: con él, los 500 cues se colocan de una sola llamada con `recordFrame`, como hace AutoSubs, sin traer ningún archivo; sin él, hay que empaquetar y distribuir una plantilla Text+.
+4. **Si cae en el fotograma pedido.** Es la promesa entera de la vía.
+
+**Dos decisiones sobre dónde vive esto, y son las que la hacen aceptable:**
+
+- **Sólo corre en el proyecto llamado «Sincro test»**, comprobado por nombre antes de tocar nada. No es cortesía: esta prueba **inserta cosas en la timeline**, y el proyecto real del usuario tiene tres horas de montaje y 481 cues suyos. Hay una prueba que cae si alguien quita esa comprobación, y otra que exige que fuera de ese proyecto no se ejecute **ni una sola llamada**.
+- **Corre dentro del flujo normal de colocación, no en un botón aparte.** Así se mide en el mismo punto donde tendría que colocar de verdad, con la misma timeline, el mismo fotograma objetivo y el mismo Media Pool. Y **nunca lanza**: el usuario pulsó Transcribir, no «haz un experimento», así que un fallo de la prueba no puede llevarse por delante el trabajo que sí pidió.
+
+**Lo que deja puesto:** una pista de vídeo nueva con los rótulos que insertó. Se deja a propósito —el rótulo en pantalla **es** la prueba— y el informe dice qué quedó y dónde, para borrarlo de un clic.
+
 ## D-056 — La puerta 3 tumbó Resolve: qué se sabe, qué no, y por qué el sondeo queda apagado
 
 **Fecha:** 19 de agosto de 2026. **Estado:** CERRADO con nombre y apellido. El código del sondeo se retiró; queda la lápida y una prueba que la sostiene.

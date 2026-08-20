@@ -85,6 +85,7 @@ plugins/
   premiere/                        UXP Manifest v5
   shared/nle-core.cjs              detección de diálogo, timecode y nombres de timeline
   shared/nle-placement.cjs         colocar, medir por identidad, clonar o retirar
+  shared/nle-rotulos.cjs           rótulos Text+ en su fotograma, sin clonar la timeline
   shared/nle-drt.cjs               lectura y cirugía del DRT (ZIP + XML) sin dependencias
   shared/nle-log.cjs               registro redactado del plugin
 

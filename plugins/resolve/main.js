@@ -784,6 +784,33 @@ async function renderSelectedAudio(selectedTrackIndexes) {
     previousTrackStates.push(Boolean(await timeline.GetIsTrackEnabled("audio", index)));
   }
   const previousFormat = await project.GetCurrentRenderFormatAndCodec();
+  /**
+   * **Guardar sus ajustes de render como un preset temporal, para poder devolvérselos enteros.**
+   *
+   * El plugin carga «Audio Only» para sacar el WAV, y al terminar le dejaba eso puesto en la página
+   * Deliver: la próxima vez que fuera a exportar su vídeo, exportaba sólo audio. Restaurar formato y
+   * códec no basta, porque el preset seleccionado sigue siendo el nuestro.
+   *
+   * No hay ninguna llamada que lea el preset actual —`GetRenderPresetList` da los nombres, no cuál
+   * está puesto—, así que se hace al revés: `SaveAsNewRenderPreset` congela los ajustes que él tenía
+   * en un preset con nombre nuestro, y al terminar se vuelve a cargar y se borra. Si el nombre ya
+   * existiera de una pasada anterior que no pudo limpiar, se borra antes.
+   */
+  const PRESET_DEL_USUARIO = "Sincro · ajustes previos";
+  let presetGuardado = false;
+  try {
+    await project.DeleteRenderPreset(PRESET_DEL_USUARIO);
+  } catch { /* no existía, que es lo normal */ }
+  try {
+    presetGuardado = Boolean(await project.SaveAsNewRenderPreset(PRESET_DEL_USUARIO));
+  } catch (error) {
+    log.error("no se pudieron guardar los ajustes de render del usuario", error);
+  }
+  log.info("ajustes de render del usuario, guardados para devolvérselos", {
+    preset: PRESET_DEL_USUARIO,
+    guardado: presetGuardado,
+    consecuencia: presetGuardado ? "se restauran al terminar" : "al terminar quedará el preset de sólo audio"
+  });
   // Se lee con la envoltura tolerante porque no todas las versiones tienen que devolver una promesa
   // aquí, y perder el trabajo entero por no poder leer un entero que sólo sirve para restaurar sería
   // absurdo.
@@ -1005,6 +1032,18 @@ async function renderSelectedAudio(selectedTrackIndexes) {
     if (previousFormat?.format) {
       try { await project.SetCurrentRenderFormatAndCodec(previousFormat.format, previousFormat.codec ?? ""); } catch {}
     }
+    // Y su preset entero: sin esto la página Deliver se queda en «Audio Only» y su siguiente
+    // exportación sale sin vídeo. Se borra el temporal después, para no dejarle basura en la lista.
+    if (presetGuardado) {
+      let restaurado = false;
+      try { restaurado = Boolean(await project.LoadRenderPreset(PRESET_DEL_USUARIO)); } catch {}
+      try { await project.DeleteRenderPreset(PRESET_DEL_USUARIO); } catch {}
+      log.info("ajustes de render devueltos al usuario", {
+        preset: PRESET_DEL_USUARIO,
+        restaurado,
+        nota: restaurado ? "su página Deliver vuelve a estar como estaba" : "Resolve no aceptó recargarlo"
+      });
+    }
     if (previousPage && String(previousPage).toLowerCase() !== "deliver") {
       try { await resolve.OpenPage(previousPage); } catch {}
     }
@@ -1037,11 +1076,32 @@ async function importSrt(peticion) {
     log.info("página para colocar", { antes: paginaAntes, pedida: "edit", devuelto: describeValue(abierta) });
   }
   try {
-    return await colocador.colocarSrt({ resolve, timeline, mediaPool }, peticion);
+    return await colocador.colocarSrt({ resolve, timeline, mediaPool, project }, peticion);
   } finally {
-    // El experimento no puede dejarle otra página abierta: se le devuelve la que tenía.
-    if (paginaAntes !== "edit" && paginaAntes !== "undefined") {
+    /**
+     * **Deliver no es «la página que tenía»: es la que abrimos nosotros.**
+     *
+     * Corregido el 20 de agosto de 2026, pedido por el usuario: *«después de crear los subtítulos de
+     * fusion en la línea de tiempo, te manda a la pestaña de export»*. Y tenía razón. El render abre
+     * Deliver para sacar el audio, así que cuando la colocación pregunta «¿dónde estabas?» la
+     * respuesta ya está contaminada: lee Deliver, y al terminar le devuelve ahí.
+     *
+     * Devolverle a Deliver es lo peor de las tres opciones. Sus subtítulos acaban de aparecer en la
+     * timeline y la pantalla que ve no los enseña; encima está la página desde la que se exporta, o
+     * sea la que invita a pensar que el plugin dejó algo a medio hacer.
+     *
+     * Así que Deliver se trata como lo que es —un paso interno— y no se restaura. Cualquier otra
+     * página sí: si él estaba en Color o en Fairlight, eso sí era suyo.
+     */
+    const eraNuestra = paginaAntes === "deliver";
+    if (paginaAntes !== "edit" && paginaAntes !== "undefined" && !eraNuestra) {
       try { await resolve.OpenPage(paginaAntes); } catch {}
+    } else if (eraNuestra) {
+      log.info("no se vuelve a Deliver al terminar", {
+        motivo: "esa página la abrió el plugin para sacar el audio, no el usuario",
+        seQuedaEn: "edit",
+        porQue: "es donde acaban de aparecer los subtítulos"
+      });
     }
   }
 }
@@ -1164,6 +1224,9 @@ async function transcribe(_event, request) {
         // «para no romperse» es exactamente lo que colocaba el subtítulo tres horas más allá.
         srtRelativo: snapshot.result.relativeSrtPath || snapshot.result.srtPath,
         primerCueMs: Number(snapshot.result.firstCueMs) || 0,
+        // Qué pidió el usuario. Hoy sólo cambia lo que se le dice al terminar —los rótulos Text+ aún
+        // no pueden escribir su texto desde este puente— pero queda registrado desde ya.
+        placementMode: request.placementMode === "titles" ? "titles" : "subtitles",
         placement: rendered.placement,
         // La Ruta B (D-050): si los cues caen al final —que es lo medido—, el motor clona la
         // timeline por archivo con los cues ya en su sitio. La carpeta lleva el id del trabajo

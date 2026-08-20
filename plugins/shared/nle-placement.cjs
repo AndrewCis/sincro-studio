@@ -3,6 +3,7 @@
 const path = require("path");
 const { mkdir, readFile: leerArchivo, stat: medirArchivo, writeFile: escribirArchivo } = require("fs/promises");
 const { iniciosDeSubtitulos, moverCuesEnDrt } = require("./nle-drt.cjs");
+const { createTitlePlacer, leerCuesDeSrt, NOMBRE_DE_LA_PISTA } = require("./nle-rotulos.cjs");
 const {
   chooseSubtitleTrack,
   collectionEntries,
@@ -16,6 +17,8 @@ const {
   msToFrames,
   planPlacementCorrection,
   sanitizeTimelineName,
+  backupTimelineName,
+  CARPETA_DE_RESPALDOS,
   subtitledTimelineName,
   timecodeToFrames
 } = require("./nle-core.cjs");
@@ -312,6 +315,235 @@ async function borrarLoColocado(timeline, indicePista, motivo, aBorrar) {
 }
 
 /**
+ * **NUNCA se llama a `Insert…IntoTimeline`: hacen un INSERT con RIPPLE y mueven el montaje.**
+ *
+ * Medido en «Sincro test» el 19 de agosto de 2026. La prueba de concepto de los rótulos insertaba un
+ * Text+ con `InsertFusionTitleIntoTimeline` y **el medio del usuario se corría un minuto a la
+ * derecha en cada pasada**, exactamente la duración del tramo marcado:
+ *
+ * ```text
+ * pasada A  marcas 5958-7415 · audio 1: de 5958 a 7416   ← marcas y medio, clavados
+ * pasada B  marcas 7416-8873 · audio 1: de 7416 a 8874   ← todo +1458 fotogramas
+ * ```
+ *
+ * Y explica entero el síntoma que reportó el usuario —«los subtítulos salen un minuto antes del
+ * audio»—: dentro de una misma pasada, el rótulo se insertaba con ripple **antes** de colocar, el
+ * medio se iba un minuto a la derecha, y los cues caían en el punto In de un audio que ya no estaba
+ * ahí. No era un desajuste de coordenadas: el mapa demostró que el origen es 00:00:00:00 y que las
+ * marcas coinciden con el medio al fotograma. Era esta llamada.
+ *
+ * `AppendToTimeline` con `recordFrame` **no** ripplea —es lo que usa AutoSubs— pero necesita un
+ * `MediaPoolItem`, y un Text+ insertado no tiene ninguno. Si algún día se retoma la vía de los
+ * rótulos, es por ahí: plantilla empaquetada al Media Pool. Por aquí no.
+ */
+
+/**
+ * **Quitar la pista de subtítulos que creó el plugin, para que el respaldo quede como estaba.**
+ *
+ * Pedido por el usuario: un respaldo con algo nuevo dentro no es un respaldo. Cuando los cues acaban
+ * en el clon, lo que el plugin metió en la original tiene que desaparecer entero — los cues ya se
+ * retiran uno a uno por identidad, y esto se lleva lo único que quedaba: la pista vacía que se creó
+ * al principio porque la timeline no tenía ninguna.
+ *
+ * **Sólo se borra si la creamos nosotros Y está vacía.** Una pista del usuario no se toca aunque
+ * quede sin cues, y una pista con algo dentro tampoco: podría ser suyo. Se verifica releyendo el
+ * número de pistas, porque el booleano de `DeleteTrack` no prueba nada.
+ */
+async function quitarLaPistaQueCreamos(timeline, indicePista, laCreamos) {
+  if (!laCreamos) return { quitada: false, motivo: "la pista ya existía: no es nuestra" };
+  const antes = await subtitleTracks(timeline);
+  const destino = antes.find((pista) => pista.index === indicePista);
+  if (!destino) return { quitada: false, motivo: "no se pudo leer la pista" };
+  if (destino.itemCount !== 0) {
+    return { quitada: false, motivo: `la pista tiene ${destino.itemCount} elemento(s): no se toca` };
+  }
+  const borrada = await llamarResolve(timeline, "DeleteTrack", "subtitle", indicePista);
+  const despues = await subtitleTracks(timeline);
+  const quitada = despues.length < antes.length;
+  log.info("la pista de subtítulos que creó el plugin se retira", {
+    pista: indicePista,
+    pistasAntes: antes.length,
+    pistasDespues: despues.length,
+    quitada,
+    devuelto: borrada.ok ? describeValue(borrada.valor) : `lanzó (${errorText(borrada.error)})`,
+    porque: "un respaldo con algo nuevo dentro no es un respaldo"
+  });
+  return { quitada, motivo: quitada ? "" : "Resolve no la quitó" };
+}
+
+/** Cuántos «(2)», «(3)» se prueban antes de rendirse con el nombre del respaldo. */
+const INTENTOS_DE_NOMBRE = 6;
+
+/**
+ * **Guardar la timeline vieja en su carpeta del Media Pool**, una sola para todas.
+ *
+ * Pedido por el usuario: subtitular varias veces no puede dejarle la raíz del Media Pool llena de
+ * timelines viejas. La carpeta se crea la primera vez y después se reutiliza, y el movimiento se
+ * comprueba releyendo el contenido de la carpeta —`MoveClips` devuelve un booleano que, como todos
+ * los de Resolve, no prueba nada—.
+ *
+ * Si algo falla no pasa nada grave: la timeline se queda donde estaba, con su nombre de respaldo, y
+ * queda dicho en el registro. Mover es orden, no seguridad.
+ */
+async function guardarEnCarpetaDeRespaldos(mediaPool, original) {
+  if (!mediaPool || !original) return { ok: false, motivo: "sin Media Pool o sin timeline" };
+  const item = (await llamarResolve(original, "GetMediaPoolItem")).valor;
+  if (!item) return { ok: false, motivo: "la timeline no tiene elemento en el Media Pool" };
+
+  const raizDelPool = (await llamarResolve(mediaPool, "GetRootFolder")).valor;
+  if (!raizDelPool) return { ok: false, motivo: "no se pudo leer la raíz del Media Pool" };
+  const subcarpetas = (await llamarResolve(raizDelPool, "GetSubFolderList")).valor;
+  let carpeta = null;
+  for (const candidata of Array.isArray(subcarpetas) ? subcarpetas : []) {
+    const nombre = describeValue((await llamarResolve(candidata, "GetName")).valor);
+    if (nombre === CARPETA_DE_RESPALDOS) { carpeta = candidata; break; }
+  }
+  if (!carpeta) {
+    carpeta = (await llamarResolve(mediaPool, "AddSubFolder", raizDelPool, CARPETA_DE_RESPALDOS)).valor;
+    log.info("carpeta de respaldos creada", { carpeta: CARPETA_DE_RESPALDOS, creada: Boolean(carpeta) });
+  }
+  if (!carpeta) return { ok: false, motivo: "no se pudo crear la carpeta de respaldos" };
+
+  const movido = await llamarResolve(mediaPool, "MoveClips", [item], carpeta);
+  const dentro = (await llamarResolve(carpeta, "GetClipList")).valor;
+  const nombreDelItem = describeValue((await llamarResolve(item, "GetName")).valor);
+  const nombresDentro = [];
+  for (const clip of Array.isArray(dentro) ? dentro : []) {
+    nombresDentro.push(describeValue((await llamarResolve(clip, "GetName")).valor));
+  }
+  const ok = nombresDentro.includes(nombreDelItem);
+  log.info("timeline vieja guardada en su carpeta", {
+    carpeta: CARPETA_DE_RESPALDOS,
+    timeline: nombreDelItem,
+    ok,
+    dentro: nombresDentro.join(", ") || "(vacía)",
+    devuelto: movido.ok ? describeValue(movido.valor) : `lanzó (${errorText(movido.error)})`
+  });
+  return { ok, motivo: ok ? "" : "Resolve no la movió a la carpeta" };
+}
+
+/**
+ * **Intercambiar los nombres: el clon se queda con el de tu timeline y la original pasa a respaldo.**
+ *
+ * Es lo que convierte «te hemos hecho otra timeline» en «tu timeline ya tiene los subtítulos». El
+ * montaje del clon es copia exacta del original y los cues están en su fotograma; lo único que
+ * delataba que era otra cosa era el nombre de la pestaña.
+ *
+ * **El orden importa y no es intercambiable:** `SetName` exige nombre único, así que primero la
+ * original libera el nombre y sólo entonces el clon puede tomarlo. Si la segunda mitad falla, se
+ * deshace la primera: dejar la original renombrada y el clon con el nombre viejo sería el peor de
+ * los mundos —dos timelines que no se llaman como ninguna de las dos debería—.
+ *
+ * Cada paso se verifica **releyendo el nombre**, porque el booleano de Resolve no prueba nada.
+ */
+async function intercambiarNombres({ proyecto, mediaPool, original, clon, nombreOriginal, ahora }) {
+  if (!original || !clon || !nombreOriginal) return { ok: false, motivo: "faltan la timeline o su nombre" };
+  let respaldo = "";
+  for (let intento = 1; intento <= INTENTOS_DE_NOMBRE; intento += 1) {
+    const candidato = backupTimelineName(nombreOriginal, ahora(), intento);
+    await llamarResolve(original, "SetName", candidato);
+    const quedo = describeValue((await llamarResolve(original, "GetName")).valor);
+    if (quedo === candidato) { respaldo = candidato; break; }
+  }
+  if (!respaldo) {
+    log.error("no se pudo renombrar la original", { nombreOriginal, consecuencia: "los nombres se quedan como estaban" });
+    return { ok: false, motivo: "Resolve no aceptó renombrar la timeline original" };
+  }
+
+  await llamarResolve(clon, "SetName", nombreOriginal);
+  const quedoElClon = describeValue((await llamarResolve(clon, "GetName")).valor);
+  if (quedoElClon !== nombreOriginal) {
+    // Vuelta atrás: la original recupera su nombre y nadie se queda a medias.
+    await llamarResolve(original, "SetName", nombreOriginal);
+    const vuelta = describeValue((await llamarResolve(original, "GetName")).valor);
+    log.error("el clon no pudo tomar el nombre; se deshace el cambio", {
+      pedido: nombreOriginal,
+      quedoElClon,
+      originalVuelveASer: vuelta
+    });
+    return { ok: false, motivo: "Resolve no dejó que el clon tomara el nombre de tu timeline" };
+  }
+
+  await guardarEnCarpetaDeRespaldos(mediaPool, original);
+  log.info("nombres intercambiados", {
+    tuTimelineAhoraEs: nombreOriginal,
+    respaldo,
+    lectura: "para el usuario, su timeline es la que quedó subtitulada; la de antes está debajo, intacta"
+  });
+  return { ok: true, nombre: nombreOriginal, respaldo };
+}
+
+/**
+ * Poner una timeline como la activa del proyecto, y **comprobarlo releyendo el nombre**.
+ *
+ * Hace falta porque `ImportTimelineFromFile` deja la secuencia activa donde le parece —medido: tras
+ * importar el clon, `DeleteClips` sobre la original devolvía `false` sin tocar nada y
+ * `SetCurrentTimecode` lanzaba «No timeline sequence found»—. Sin volver a la original, la limpieza
+ * de los cues mal colocados **no ocurría**, y cada pasada dejaba otros quince en el montaje.
+ *
+ * El booleano de Resolve no cuenta como prueba, así que se relee el nombre de la timeline activa.
+ */
+async function ponerTimelineActiva(proyecto, objetivo, motivo) {
+  if (!proyecto || !objetivo) return { ok: false, motivo: "no hay proyecto o timeline a la que volver" };
+  const pedida = describeValue((await llamarResolve(objetivo, "GetName")).valor);
+  const puesta = await llamarResolve(proyecto, "SetCurrentTimeline", objetivo);
+  const activa = (await llamarResolve(proyecto, "GetCurrentTimeline")).valor;
+  const quedo = describeValue((await llamarResolve(activa, "GetName")).valor);
+  const ok = quedo === pedida;
+  log.info(`timeline activa · ${motivo}`, {
+    pedida,
+    quedo,
+    ok,
+    devuelto: puesta.ok ? describeValue(puesta.valor) : `lanzó (${errorText(puesta.error)})`
+  });
+  return { ok, pedida, quedo };
+}
+
+/**
+ * **El mapa de coordenadas de la timeline. Sólo lectura.**
+ *
+ * Existe por el desajuste medido el 19 de agosto de 2026 en «Sincro test»: el usuario marcó sobre
+ * el audio, la transcripción salió llena de texto —o sea que el render capturó el audio de verdad—
+ * y sin embargo los cues aparecieron **un minuto antes**, pegados justo delante del clip. Con las
+ * marcas que devuelve la API cuadrando con donde caen los cues, el que sobra es el origen: no hay
+ * ninguna garantía de que `GetMarkInOut`, `GetStart` de un item y el `<Start>` del DRT cuenten los
+ * fotogramas desde el mismo cero.
+ *
+ * Así que se dejan de suponer y se anotan todos juntos: el timecode de inicio, el primer y último
+ * fotograma que declara la timeline, las marcas crudas, y **dónde empieza de verdad el medio** en
+ * cada pista. Si el clip de audio empieza en un fotograma y la marca dice otro, la diferencia es
+ * exactamente el error, y deja de ser una teoría.
+ */
+async function mapaDeCoordenadas(timeline) {
+  const leer = async (metodo, ...argumentos) => describeValue((await llamarResolve(timeline, metodo, ...argumentos)).valor);
+  const medios = [];
+  for (const tipo of ["video", "audio"]) {
+    const cuantas = Number((await llamarResolve(timeline, "GetTrackCount", tipo)).valor);
+    if (!Number.isFinite(cuantas)) continue;
+    for (let indice = 1; indice <= cuantas; indice += 1) {
+      const lista = await llamarResolve(timeline, "GetItemListInTrack", tipo, indice);
+      const items = Array.isArray(lista.valor) ? lista.valor : [];
+      if (items.length === 0) continue;
+      const primero = items[0];
+      const ultimo = items[items.length - 1];
+      medios.push(`${tipo} ${indice}: ${items.length} clip(s), de `
+        + `${describeValue((await llamarResolve(primero, "GetStart")).valor)} a `
+        + `${describeValue((await llamarResolve(ultimo, "GetEnd")).valor)}`);
+    }
+  }
+  return {
+    inicioTimecode: await leer("GetStartTimecode"),
+    inicioFotograma: await leer("GetStartFrame"),
+    finFotograma: await leer("GetEndFrame"),
+    cadencia: await leer("GetSetting", "timelineFrameRate"),
+    cabezal: await leer("GetCurrentTimecode"),
+    marcasCrudas: describeValue((await llamarResolve(timeline, "GetMarkInOut")).valor),
+    dondeEstaElMedio: medios.join(" · ") || "(ninguna pista con clips)",
+    paraQue: "si el medio empieza en un fotograma y la marca dice otro, esa diferencia ES el error"
+  };
+}
+
+/**
  * La separación real entre cues **ya colocados**, en fotogramas.
  *
  * `GetEnd()` de Resolve es exclusivo —el fotograma siguiente al último del cue—, así que la separación
@@ -353,16 +585,394 @@ async function medirSeparaciones(items, frameRate) {
  *
  * **Medido dos veces el 19 de agosto de 2026: `alcanzable: true`.** Los rótulos son construibles.
  */
-async function sondearFusion(timeline) {
-  const lista = await llamarResolve(timeline, "GetItemListInTrack", "video", 1);
-  const primero = Array.isArray(lista.valor) ? lista.valor[0] : null;
-  if (!primero) return { alcanzable: null, nota: "no hay ningún clip en la pista de vídeo 1 al que preguntar" };
-  const comps = await llamarResolve(primero, "GetFusionCompCount");
+/**
+ * **¿Da el plugin acceso a la API de Fusion entera, por `resolve.Fusion()`?** Sólo lectura.
+ *
+ * Es la puerta que se nos había pasado. El README del scripting lo dice en la clase Resolve:
+ * «Fusion() --> Fusion # Returns the Fusion object. Starting point for Fusion scripts», y más
+ * arriba: «a notable scriptable object above is fusion — it allows access to all existing Fusion
+ * scripting functionality». Si ese objeto llega hasta aquí, `SetInput` llega con él, y la vía de los
+ * rótulos no necesita ningún script aparte: se hace desde el propio panel.
+ *
+ * Lo medido hasta ahora es que la herramienta que sale de `GetFusionCompByIndex(1)` **no** expone
+ * `SetInput`. Puede que por ahí llegue recortada y por `Fusion()` llegue entera; puede que no. Esto
+ * lo pregunta sin crear ni modificar nada: pide el objeto y enumera lo que trae.
+ */
+async function sondearFusionCompleta(resolve) {
+  const fusion = (await llamarResolve(resolve, "Fusion")).valor;
+  if (!fusion) return { alcanzable: false, nota: "resolve.Fusion() no devolvió nada desde el plugin" };
+  /**
+   * **Enumerar no es preguntar.** Corregido el 20 de agosto de 2026.
+   *
+   * La primera versión de esta sonda sólo listaba claves, vio `IFusion_CreateComp` y se dio por
+   * satisfecha. Pero los objetos del puente son intermediarios: lo que exponen al enumerar no tiene
+   * por qué ser lo que responden al llamar, ni al revés. La lista que salió —`AskQuit`, `ShowConsole`,
+   * `NewScript`, `__Login`— es la de la **aplicación** Fusion, no la del objeto de scripting que trae
+   * `GetCurrentComp`. Así que aquí se llama de verdad, y sólo a cosas que no crean nada.
+   */
+  const intentos = {};
+  for (const metodo of ["GetCurrentComp", "GetCompList", "GetVersion", "GetAttrs"]) {
+    const salida = await llamarResolve(fusion, metodo);
+    intentos[metodo] = salida.ok
+      ? (salida.valor ? `contesta · ${describeValue(salida.valor).slice(0, 120)}` : "contesta vacío")
+      : `NO CONTESTA (${errorText(salida.error)})`;
+  }
+  /**
+   * **`IResolve_GetAppScriptObject`, con el registro escrito por delante.**
+   *
+   * Es el nombre que más promete de toda la lista: «dame el objeto de scripting de la aplicación».
+   * Si de ahí sale el `fusion` de verdad —el que trae `GetCurrentComp`—, la vía de los rótulos se
+   * hace desde el panel y no hace falta ningún script aparte.
+   *
+   * Va con la línea escrita ANTES de llamar porque es una llamada nativa que nadie ha probado, y ya
+   * hubo dos SIGABRT en este mismo puente (D-056). Si Resolve se cae aquí, el registro dirá dónde.
+   */
+  log.info("SONDA · ahora se llama a IResolve_GetAppScriptObject (nunca probada)");
+  const app = await llamarResolve(fusion, "IResolve_GetAppScriptObject");
+  const delObjeto = {};
+  if (app.ok && app.valor) {
+    delObjeto.metodos = clavesDe(app.valor).join(", ").slice(0, 900);
+    for (const metodo of ["GetCurrentComp", "GetCompList"]) {
+      const salida = await llamarResolve(app.valor, metodo);
+      delObjeto[metodo] = salida.ok
+        ? (salida.valor ? `contesta · ${describeValue(salida.valor).slice(0, 120)}` : "contesta vacío")
+        : `NO CONTESTA (${errorText(salida.error)})`;
+    }
+  } else {
+    delObjeto.nota = app.ok ? "contesta vacío" : `NO CONTESTA (${errorText(app.error)})`;
+  }
+  log.info("SONDA · IResolve_GetAppScriptObject sobrevivió", delObjeto);
+
   return {
-    alcanzable: comps.ok,
-    comps: describeValue(comps.valor),
-    nota: comps.ok ? "el método contestó: la vía de los rótulos es construible desde el plugin" : errorText(comps.error)
+    alcanzable: true,
+    llamadas: intentos,
+    objetoDeScripting: delObjeto,
+    metodos: clavesDe(fusion).join(", ").slice(0, 1_400) || "(no expone nada enumerable)",
+    lectura: "lo que vale es `llamadas` y `objetoDeScripting`: si alguno trae GetCurrentComp, la API"
+      + " de composiciones llega al panel y los rótulos son construibles sin script aparte"
   };
+}
+
+async function sondearFusion(timeline, proyecto) {
+  /**
+   * **Se pregunta clip por clip y se apunta qué contestó cada uno.** Corregido el 20 de agosto de 2026.
+   *
+   * La versión anterior filtraba por `GetFusionCompCount() > 0` y, si nadie pasaba el filtro, decía
+   * «ningún clip con composición de Fusion». Eso mezclaba dos respuestas **opuestas**: que el clip no
+   * tenga composición, y que el puente no traiga el método —`llamarResolve` devuelve entonces un error
+   * y `Number(undefined)` es `NaN`, que tampoco es `> 0`—. El usuario puso un Text+ en la pista de
+   * vídeo 2, el registro lo vio («video 2: 1 clip(s)») y la sonda siguió diciendo que no había a quién
+   * preguntar. Una sonda que confunde «no hay» con «no sé» no es una sonda.
+   *
+   * Ahora se pide la composición **siempre**, sin filtrar por la cuenta, y el inventario dice de cada
+   * clip qué respondió cada método. Sigue siendo sólo lectura: no inserta, no mueve y no borra nada.
+   */
+  const TOPE_DE_CLIPS = 60;
+  const cuantas = Number((await llamarResolve(timeline, "GetTrackCount", "video")).valor);
+  /**
+   * **El inventario se agrupa por respuesta, y las pistas de arriba van enteras.**
+   *
+   * La primera versión listaba los doce primeros clips y los cortaba ahí. En la timeline del usuario
+   * la pista 1 tiene veintisiete trozos del mismo montaje que contestan todos lo mismo, así que los
+   * doce se gastaban en repetir la misma línea y **el único clip interesante —el de la pista 2— se
+   * quedaba fuera del recorte**. Justo el que había que mirar. Ahora las respuestas iguales se juntan
+   * con su cuenta, y todo lo que no está en la pista 1 se lista aparte y sin recortar: los rótulos
+   * caen arriba, nunca en la pista del montaje.
+   */
+  const porRespuesta = new Map();
+  const pistasDeArriba = [];
+  let conFusion = null;
+  let comp = null;
+  let dondeEstaba = 0;
+  let mirados = 0;
+
+  for (let indice = 1; indice <= (Number.isFinite(cuantas) ? cuantas : 0); indice += 1) {
+    const lista = await llamarResolve(timeline, "GetItemListInTrack", "video", indice);
+    for (const item of Array.isArray(lista.valor) ? lista.valor : []) {
+      if (mirados >= TOPE_DE_CLIPS) break;
+      mirados += 1;
+      const nombre = describeValue((await llamarResolve(item, "GetName")).valor).slice(0, 40);
+      const cuenta = await llamarResolve(item, "GetFusionCompCount");
+      const porIndice = await llamarResolve(item, "GetFusionCompByIndex", 1);
+      const respuesta = `cuenta ${leerRespuesta(cuenta)} · comp ${leerRespuesta(porIndice)}`;
+      const grupo = porRespuesta.get(respuesta) ?? { cuantos: 0, pistas: new Set(), ejemplos: [] };
+      grupo.cuantos += 1;
+      grupo.pistas.add(indice);
+      if (grupo.ejemplos.length < 3) grupo.ejemplos.push(nombre);
+      porRespuesta.set(respuesta, grupo);
+      if (indice > 1) pistasDeArriba.push(`pista ${indice} · «${nombre}» · ${respuesta}`);
+      if (!conFusion && porIndice.ok && porIndice.valor) {
+        conFusion = item;
+        comp = porIndice.valor;
+        dondeEstaba = indice;
+      }
+    }
+  }
+
+  const inventario = [...porRespuesta.entries()].map(([respuesta, grupo]) => ({
+    respuesta,
+    cuantos: grupo.cuantos,
+    pistas: [...grupo.pistas].join(","),
+    ejemplos: grupo.ejemplos.join(" · ")
+  }));
+
+  if (!conFusion) {
+    return {
+      alcanzable: null,
+      clipsMirados: mirados,
+      // Distingue tres cosas que la primera versión mezclaba: no hay, no sé, y Resolve dice que no.
+      inventario,
+      // Donde caerían los rótulos. Sin recortar, porque aquí es donde está la respuesta.
+      pistasPorEncimaDeLa1: pistasDeArriba.length > 0 ? pistasDeArriba : "(vacías: no hay nada encima del montaje)",
+      lectura: mirados === 0
+        ? "no hay ni un clip en las pistas de vídeo: la sonda no tenía a quién preguntar"
+        : "MÉTODO AUSENTE significa que el puente no trae Fusion y la vía está cerrada; «Resolve dice"
+          + " que no» o «contesta vacío» significan que el método SÍ está y que ese clip no es un"
+          + " rótulo: falta poner un Text+ en una pista de vídeo"
+    };
+  }
+
+  // La herramienta, por los dos caminos que da Fusion: por identificador y por lista filtrada.
+  const porId = await llamarResolve(comp, "FindToolByID", "TextPlus");
+  const porLista = await llamarResolve(comp, "GetToolList", false, "TextPlus");
+  const herramienta = porId.valor || primeraDe(porLista.valor);
+  const informe = {
+    alcanzable: true,
+    pista: dondeEstaba,
+    clipsMirados: mirados,
+    clip: describeValue((await llamarResolve(conFusion, "GetName")).valor),
+    metodosDeLaComposicion: clavesDeTodo(comp).join(", ").slice(0, 1_200),
+    FindToolByID: porId.ok ? (porId.valor ? "devuelve herramienta" : "contesta vacío") : `NO CONTESTA (${errorText(porId.error)})`,
+    GetToolList: porLista.ok ? (primeraDe(porLista.valor) ? "devuelve herramienta" : "contesta vacío") : `NO CONTESTA (${errorText(porLista.error)})`,
+    herramienta: Boolean(herramienta),
+    // Lo que el objeto expone DE VERDAD, que es la pregunta entera: no se adivinan nombres.
+    // La cadena ENTERA de prototipos: la Text+ sólo enseña `UpdateWordAnimation` en el primer escalón.
+    metodosDeLaHerramienta: herramienta ? clavesDeTodo(herramienta).join(", ").slice(0, 800) : "(no hay herramienta)",
+    tieneSetInput: Boolean(herramienta && typeof herramienta.SetInput === "function")
+  };
+
+  /**
+   * **Y en el proyecto de pruebas, se INTENTA escribir.** Es la única pregunta que queda para que los
+   * rótulos existan, y responderla mirando no basta: `SetInput` puede estar y no pegar. Sólo en
+   * «Sincro test», porque esto cambia el texto de un rótulo que ya existe, y en el proyecto real del
+   * usuario eso sería trabajo suyo.
+   *
+   * Se intenta **aunque `tieneSetInput` sea falso**: enumerar no es preguntar, y un objeto del puente
+   * puede responder a un método que no aparece al enumerarlo. La única prueba es llamar y releer.
+   */
+  /**
+   * **¿Tiene el Text+ un `MediaPoolItem`? Re-medido, y esta vez llamando.**
+   *
+   * D-057 concluyó que no lo tiene. Pero esa conclusión salió del mismo método que dio por muerto a
+   * `SetInput`: mirar si algo existe en vez de pedírselo. Y esta respuesta decide la vía entera — con
+   * `MediaPoolItem` los quinientos cues van en una sola llamada a `AppendToTimeline`, y sin él hay
+   * que insertarlos uno a uno con un método que ripplea el montaje (D-058).
+   *
+   * Sólo lectura: preguntar por el origen de un clip no mueve nada.
+   */
+  const enElMediaPool = await llamarSinMirar(conFusion, "GetMediaPoolItem");
+  informe.plantilla = {
+    GetMediaPoolItem: enElMediaPool.ok
+      ? (enElMediaPool.valor ? "DEVUELVE elemento del Media Pool" : "contesta vacío")
+      : `no contesta (${errorText(enElMediaPool.error)})`,
+    nombre: enElMediaPool.valor
+      ? describeValue((await llamarSinMirar(enElMediaPool.valor, "GetName")).valor)
+      : "(no hay)",
+    metodosDelClip: clavesDeTodo(conFusion).join(", ").slice(0, 600),
+    lectura: enElMediaPool.valor
+      ? "CON plantilla: los cues se colocan en UNA llamada a AppendToTimeline, que no ripplea"
+      : "sin plantilla hay que insertarlos de uno en uno, y ese método mueve el montaje (D-058)"
+  };
+
+  const nombreDelProyecto = describeValue((await llamarResolve(proyecto, "GetName")).valor);
+  if (herramienta && nombreDelProyecto.trim().toLowerCase() === "sincro test") {
+    // Sin tildes ni comillas: el texto viaja dentro de un guion de Fusion en uno de los tres caminos.
+    informe.escribir = await intentarEscribir(comp, herramienta, "Sincro prueba de escritura");
+  }
+  return informe;
+}
+
+/**
+ * La sonda, en una frase para el panel. Se dice **qué falta**, no cómo se midió.
+ */
+function notaDeLaSonda(sonda) {
+  if (!sonda || sonda.alcanzable === true) {
+    return sonda?.escribir?.pego
+      ? "Y buenas noticias: el texto del rótulo SE PUEDE escribir desde el panel."
+      : "Encontré un rótulo con composición de Fusion, pero el texto todavía no se le queda escrito.";
+  }
+  if (sonda.clipsMirados === 0) return "No hay ningún clip en las pistas de vídeo a quien preguntar.";
+  const texto = JSON.stringify(sonda.inventario ?? "");
+  if (texto.includes("MÉTODO AUSENTE")) {
+    return "Y ya lo sé seguro: este puente no trae la API de Fusion, así que los rótulos no se pueden "
+      + "construir desde el panel.";
+  }
+  return `Miré los ${sonda.clipsMirados} clips de tus pistas de vídeo y ninguno es un rótulo. Para que `
+    + "pueda medir lo que falta, arrastra un Text+ (Effects > Titles > Text+) a una pista de vídeo y "
+    + "vuelve a darle.";
+}
+
+/**
+ * **Llama sin comprobar antes que el método se vea.**
+ *
+ * `llamarResolve` rechaza lo que no sea `typeof === "function"`, y eso está bien para el código de
+ * producción: evita reventar contra versiones viejas de Resolve. Pero para medir es justo lo que no
+ * se puede hacer, porque el 20 de agosto de 2026 quedó demostrado que en este puente **enumerar no
+ * es preguntar**: la herramienta Text+ sólo deja ver `UpdateWordAnimation` al enumerarla, y de ahí
+ * no se sigue que `SetInput` no responda. La única prueba es llamar y ver qué pasa.
+ */
+async function llamarSinMirar(objeto, metodo, ...argumentos) {
+  try {
+    return { ok: true, valor: await objeto[metodo](...argumentos), error: null };
+  } catch (error) {
+    return { ok: false, valor: undefined, error };
+  }
+}
+
+/** Las claves de un objeto y de TODA su cadena de prototipos, no sólo el primer escalón. */
+function clavesDeTodo(objeto) {
+  const nombres = new Set();
+  try {
+    for (const clave in objeto) nombres.add(clave);
+    let capa = objeto;
+    while (capa && capa !== Object.prototype) {
+      for (const clave of Object.getOwnPropertyNames(capa)) nombres.add(clave);
+      capa = Object.getPrototypeOf(capa);
+    }
+  } catch {
+    return ["(no se pudo enumerar)"];
+  }
+  nombres.delete("constructor");
+  return [...nombres].sort();
+}
+
+/**
+ * **Las tres maneras de escribirle el texto a un Text+, probadas una a una y releyendo.**
+ *
+ * Medido el 20 de agosto de 2026: la composición de Fusion llega entera al plugin —`AddTool`,
+ * `FindTool`, `FindToolByID`, `Execute`, `GetToolList`…— y `FindToolByID("TextPlus")` devuelve la
+ * herramienta. Lo que no llega es `SetInput` sobre ella: enumerada sólo enseña
+ * `UpdateWordAnimation`. Así que se intenta por los tres caminos que Fusion ofrece, del más suave
+ * al más bruto, y cada uno se comprueba **releyendo**, porque un booleano de Resolve no prueba nada.
+ *
+ * Cada intento deja su línea en el registro **antes** de ejecutarse: `Execute` mete un script dentro
+ * de Fusion y en este puente ya hubo dos SIGABRT (D-056). Si Resolve se cae, se sabrá en cuál.
+ */
+async function intentarEscribir(comp, herramienta, texto) {
+  const leer = async () => {
+    const porGet = await llamarSinMirar(herramienta, "GetInput", "StyledText");
+    if (porGet.ok && porGet.valor !== null && porGet.valor !== undefined) return describeValue(porGet.valor);
+    try {
+      const directo = herramienta.StyledText;
+      return directo === null || directo === undefined ? "(no se pudo leer)" : describeValue(directo);
+    } catch {
+      return "(no se pudo leer)";
+    }
+  };
+
+  const antes = await leer();
+  const intentos = [];
+  const guionDeFusion = "local t = comp:FindToolByID('TextPlus') if t then t.StyledText = '" + texto + "' end";
+  const caminos = [
+    { nombre: "SetInput sobre la herramienta", hacer: () => herramienta.SetInput("StyledText", texto) },
+    { nombre: "la entrada como propiedad", hacer: () => { herramienta.StyledText = texto; return true; } },
+    { nombre: "comp.Execute con un guion de Fusion", hacer: () => comp.Execute(guionDeFusion) }
+  ];
+
+  /**
+   * **`Lock` y `Unlock` alrededor de todo, que es como Fusion pide que se le toque desde fuera.**
+   *
+   * Puesto el 20 de agosto de 2026 con el síntoma del usuario en la mano: después de una pasada, su
+   * timeline **parecía** desplazada y el cabezal caía desfasado del ratón exactamente esa misma
+   * cantidad; al cambiar de timeline y volver, ni una cosa ni la otra. Y el registro lo confirma:
+   * las posiciones del medio son idénticas fotograma a fotograma en las seis pasadas. **No se movió
+   * nada**: lo que se quedó viejo fue la vista.
+   *
+   * Cambiarle una entrada a una composición sin avisar deja a la interfaz repintando sobre un estado
+   * que ya no es. `Lock()` es justo para eso —congela el repintado mientras dura el cambio— y
+   * `Unlock()` lo devuelve; entre medias, `StartUndo`/`EndUndo` dejan el cambio como UN paso de
+   * deshacer en vez de como un salto sin retorno. Es lo que hace AutoSubs y lo que documenta Fusion.
+   *
+   * El `Unlock` va en `finally`: dejar la composición bloqueada sería mucho peor que el desfase que
+   * esto viene a arreglar.
+   */
+  await llamarSinMirar(comp, "Lock");
+  await llamarSinMirar(comp, "StartUndo", "Sincro · sonda de escritura");
+  try {
+    for (const camino of caminos) {
+      log.info(`SONDA · ahora se intenta escribir por «${camino.nombre}»`);
+      let devuelto;
+      try {
+        devuelto = describeValue(await camino.hacer());
+      } catch (error) {
+        devuelto = `lanzó (${errorText(error)})`;
+      }
+      const despues = await leer();
+      const pego = despues === texto;
+      intentos.push({ camino: camino.nombre, devuelto, despues, pego });
+      log.info("SONDA · ese intento sobrevivió", intentos[intentos.length - 1]);
+      if (pego) break;
+    }
+  } finally {
+    await llamarSinMirar(comp, "EndUndo", true);
+    await llamarSinMirar(comp, "Unlock");
+    // Y se le pide a Fusion que repinte, que es la mitad que faltaba del desfase.
+    await llamarSinMirar(comp, "UpdateViews");
+  }
+
+  const acertado = intentos.find((intento) => intento.pego);
+  return {
+    antes,
+    intentos,
+    pego: Boolean(acertado),
+    porDonde: acertado ? acertado.camino : "(ninguno)",
+    lectura: acertado
+      ? `SE PUEDE ESCRIBIR por «${acertado.camino}»: la vía de los rótulos es construible desde el panel`
+      : "ninguno de los tres caminos escribió: sin esto los rótulos saldrían vacíos"
+  };
+}
+
+/**
+ * Cómo se lee lo que devolvió una llamada del puente. **Son tres respuestas, no dos.**
+ *
+ * Medido el 20 de agosto de 2026: `GetFusionCompByIndex` SÍ existe en el Workflow Integration, y
+ * para un clip de vídeo normal contesta `Error response (errorStr:Unable to get Fusion compositions
+ * for item) (errorCode:6)`. Eso no es que falte el método —el método contestó—: es Resolve diciendo
+ * que ese clip no tiene composición. Llamarlo «no contesta» habría cerrado en falso la vía de los
+ * rótulos justo cuando la medición decía que está abierta.
+ */
+function leerRespuesta(salida) {
+  // `0` es una respuesta, no un vacío: `GetFusionCompCount` contesta cero para un clip normal y eso
+  // es información. Sólo `null`/`undefined` son «no vino nada».
+  if (salida.ok) {
+    return salida.valor === null || salida.valor === undefined
+      ? "contesta vacío"
+      : describeValue(salida.valor).slice(0, 40);
+  }
+  const texto = errorText(salida.error);
+  return texto.includes("no existe en esta versión")
+    ? "MÉTODO AUSENTE en el puente"
+    : `Resolve dice que no · ${texto.slice(0, 90)}`;
+}
+
+/** El primer valor de lo que Fusion devuelve como tabla: llega como objeto con claves «1», «2»… */
+function primeraDe(tabla) {
+  if (!tabla || typeof tabla !== "object") return null;
+  for (const clave of Object.keys(tabla)) return tabla[clave];
+  return null;
+}
+
+/** Lo que un objeto del puente expone de verdad, propias y heredadas. */
+function clavesDe(objeto) {
+  const nombres = new Set();
+  try {
+    for (const clave in objeto) nombres.add(clave);
+    for (const clave of Object.getOwnPropertyNames(Object.getPrototypeOf(objeto) ?? {})) nombres.add(clave);
+  } catch {
+    return ["(no se pudo enumerar)"];
+  }
+  nombres.delete("constructor");
+  return [...nombres].sort();
 }
 
 /**
@@ -607,12 +1217,20 @@ async function clonarConCuesEnSuSitio({ timeline, mediaPool, rutaB, aterrizaje, 
     };
   }
   const nombreReal = describeValue((await llamarResolve(clon, "GetName")).valor);
-  return { ok: true, nombre: nombreReal === "undefined" ? nombreDelClon : nombreReal, primerFotograma: objetivos[0] };
+  return { ok: true, nombre: nombreReal === "undefined" ? nombreDelClon : nombreReal, primerFotograma: objetivos[0], timeline: clon };
 }
 
 async function colocarSrt(contexto, peticion) {
-  const { srtAbsoluto, srtRelativo, primerCueMs = 0, placement, pedirSrtDesplazado = null, rutaB = null } = peticion;
-  const { resolve, timeline, mediaPool } = contexto;
+  const {
+    srtAbsoluto,
+    srtRelativo,
+    primerCueMs = 0,
+    placement,
+    pedirSrtDesplazado = null,
+    rutaB = null,
+    placementMode = "subtitles"
+  } = peticion;
+  const { resolve, timeline, mediaPool, project: proyecto = null } = contexto;
   const frameRate = Number(placement?.frameRate) || 24;
 
   const pagina = describeValue((await llamarResolve(resolve, "GetCurrentPage")).valor);
@@ -673,8 +1291,122 @@ async function colocarSrt(contexto, peticion) {
     relativo: Boolean(srtRelativo && srtRelativo !== srtAbsoluto)
   });
 
+  // Las sondas van ANTES de cualquier salida temprana: el modo rótulos es justo el que necesita
+  // saber si Fusion deja escribir, y era el único que no lo medía por salir antes de preguntarlo.
   // Viabilidad de la vía de los rótulos Text+, medida sin insertar nada (ver `sondearFusion`).
-  log.info("¿se alcanza Fusion desde el plugin?", await sondearFusion(timeline));
+  log.info("MAPA · de dónde sale cada fotograma", await mapaDeCoordenadas(timeline));
+  const sondaDeFusion = await sondearFusion(timeline, proyecto);
+  log.info("SONDA · ¿se alcanza Fusion desde el plugin?", sondaDeFusion);
+  log.info("SONDA · ¿y la API de Fusion ENTERA, por resolve.Fusion()?", await sondearFusionCompleta(resolve));
+
+  /**
+   * **Modo rótulos: no se toca la timeline.**
+   *
+   * El usuario eligió rótulos Text+ precisamente para que **no se duplique** su timeline. Colocar
+   * como subtítulos «mientras tanto» hace lo contrario de lo que pidió: le clona la timeline, le
+   * cambia los nombres y le mueve la pestaña. Así que mientras los rótulos no estén, esta vía
+   * entrega el SRT al Media Pool y **deja el montaje exactamente como estaba**.
+   *
+   * Lo que falta para que los rótulos existan está medido y es una sola cosa: escribir el texto de
+   * cada uno. Ver D-061 y la sonda de Fusion.
+   */
+  if (placementMode === "titles") {
+    const item = mediaPool ? await importarAlMediaPool(mediaPool, srtAbsoluto) : null;
+
+    /**
+     * **Los rótulos se colocan de verdad, y la medición va dentro.**
+     *
+     * Hasta el 20 de agosto de 2026 esta rama sólo medía y salía sin tocar nada, porque faltaba
+     * saber si al Text+ se le podía escribir el texto. Ya está medido que sí (D-068), así que
+     * ahora coloca. Lo que NO está medido es que `AppendToTimeline` con `recordFrame` respete el
+     * fotograma **desde este puente** —eso sólo está leído de AutoSubs, que corre en otro
+     * contexto—, y por eso el motor coloca el primero, relee dónde cayó, y si falla lo retira y
+     * para. La sonda no es una pasada aparte: es el primer rótulo de la pasada buena.
+     *
+     * Si no se puede colocar, se cae al comportamiento de antes: el SRT queda en el Media Pool,
+     * la timeline intacta, y el panel dice qué faltó. Nunca se coloca «mientras tanto» en la pista
+     * de subtítulos: eso clonaría su timeline, que es justo lo que eligió evitar.
+     */
+    const cuesDeLosRotulos = leerCuesDeSrt(srtRelativo || srtAbsoluto);
+    const rotulos = await colocadorDeRotulos.colocarRotulos({ timeline, mediaPool }, {
+      cues: cuesDeLosRotulos,
+      frameRate,
+      desdeElFotograma: Number.isFinite(Number(placement?.targetFrame)) ? Number(placement.targetFrame) : null,
+      avisar: typeof peticion.avisar === "function" ? peticion.avisar : null
+    });
+    if (rotulos.ok) {
+      log.info("modo rótulos: colocados en su fotograma, sin clonar y sin mover nada", {
+        colocados: rotulos.colocados,
+        escritos: rotulos.escritos,
+        pista: rotulos.pista,
+        primerFotograma: rotulos.primerFotograma,
+        plantilla: rotulos.origenDeLaPlantilla
+      });
+      return {
+        imported: Boolean(item),
+        subtitleTrackReady: false,
+        placed: true,
+        titlesPlaced: rotulos.colocados,
+        titlesWritten: rotulos.escritos,
+        titlesTrackName: NOMBRE_DE_LA_PISTA,
+        titlesFailures: rotulos.fallos,
+        trackIndex: rotulos.pista,
+        trackCreated: true,
+        targetFrame: rotulos.primerFotograma,
+        requestedMode: "titles",
+        /**
+         * **Sin marcas In/Out, el punto de partida es el cabezal — y eso hay que decirlo.**
+         *
+         * Puesto el 20 de agosto de 2026 con el caso del usuario delante: una pasada suya salió sin
+         * marcas, así que el tramo empezó en el fotograma 8174 —donde tenía el cabezal— y su material
+         * empieza en el 7416. Los rótulos cayeron exactos, pero setecientos cincuenta fotogramas
+         * después del principio, y el trozo de antes no llegó a transcribirse. Él lo describió como
+         * «aparece con un delay al inicio» y «partes del inicio no se generan», y se pasó una pasada
+         * creyendo que el fallo era de los rótulos.
+         *
+         * El plugin no puede adivinar si eso es lo que quería. Lo que sí puede es no callárselo.
+         */
+        sinMarcas: Boolean(markState(marcasIniciales)?.vacio),
+        titlesPending: false,
+        placementIssue: "",
+        marksRestored: true,
+        marksNote: ""
+      };
+    }
+
+    log.info("modo rótulos: no se pudo colocar; la timeline queda intacta", {
+      motivo: rotulos.motivo,
+      cues: cuesDeLosRotulos.length,
+      srtEnElMediaPool: Boolean(item)
+    });
+    return {
+      imported: Boolean(item),
+      subtitleTrackReady: false,
+      placed: false,
+      trackIndex: null,
+      trackCreated: false,
+      requestedMode: "titles",
+      titlesPending: true,
+      /**
+       * **Lo que la sonda averiguó, dicho en el panel.** Puesto el 20 de agosto de 2026.
+       *
+       * El veredicto vivía sólo en el registro, así que cada pasada del usuario terminaba igual —«no
+       * se colocó nada»— tanto si faltaba un Text+ que poner como si la vía estaba cerrada del todo.
+       * Dos situaciones opuestas con la misma pantalla: una se arregla arrastrando un rótulo y la
+       * otra no se arregla. Ahora lo dice el panel y no hace falta abrir ningún archivo.
+       */
+      /**
+       * Lo que dijo el motor manda **si llegó a intentarlo**; si no había ni un cue que colocar, el
+       * motor no midió nada y su motivo —«no hay ningún subtítulo que colocar»— taparía lo que sí
+       * averiguó la sonda. Un mensaje que llega antes no es un mensaje mejor.
+       */
+      titlesProbeNote: (cuesDeLosRotulos.length > 0 && rotulos.motivo) || notaDeLaSonda(sondaDeFusion),
+      placementIssue: "",
+      marksRestored: true,
+      marksNote: ""
+    };
+  }
+
 
   // Elegir pista: la primera, tenga o no trabajo del usuario, porque es la única que Resolve usa
   // para un clip de subtítulo. Ver `chooseSubtitleTrack`.
@@ -741,6 +1473,15 @@ async function colocarSrt(contexto, peticion) {
     /** La Ruta B ganó: hay una timeline clonada con los cues en su fotograma. */
     landedInClone: false,
     cloneName: "",
+    /**
+     * Qué pidió el usuario en «Cómo colocar». Se devuelve para poder decirle, al terminar, que los
+     * rótulos todavía no están —y no dejarle creyendo que los tiene—.
+     */
+    requestedMode: placementMode,
+    /** Cómo quedó la original tras el intercambio de nombres. Vacío si no se intercambiaron. */
+    backupName: "",
+    /** Si el respaldo quedó **exactamente como estaba**: sin cues nuestros y sin pistas nuestras. */
+    backupClean: false,
     placementIssue: "",
     marksRestored: true,
     marksNote: ""
@@ -952,9 +1693,48 @@ async function colocarSrt(contexto, peticion) {
           timeline, mediaPool, rutaB, aterrizaje, delta: plan.delta, cuantos: colocacion.cuantos
         });
         if (clon.ok) {
+          /**
+           * **Volver a la original antes de limpiar.** Importar el clon cambia la secuencia activa,
+           * y con otra activa `DeleteClips` devuelve `false` y no borra nada: así se quedaron quince
+           * cues sueltos en la timeline del usuario en cada pasada del 19 de agosto de 2026.
+           */
+          await ponerTimelineActiva(proyecto, timeline, "para limpiar los cues mal colocados");
           const limpieza = await borrarLoColocado(
             timeline, indicePista, "los cues ya están en su sitio en la timeline clonada", nuestros
           );
+          if (!limpieza.limpio) {
+            log.error("la limpieza del original no quedó completa", {
+              pedidos: nuestros.length,
+              borrados: limpieza.borrados,
+              consecuencia: "quedan cues sueltos en la timeline original; se dice en el panel"
+            });
+            resultado.placementIssue = `Los subtítulos están en «${clon.nombre}». En la original quedaron `
+              + `${nuestros.length - limpieza.borrados} cues sueltos al final que no se pudieron retirar: `
+              + "bórralos tú o deshaz con Ctrl+Z.";
+          }
+          // Y lo último que el plugin metió en la original: la pista que creó al empezar.
+          const pista = await quitarLaPistaQueCreamos(timeline, indicePista, pistaCreada);
+          resultado.backupClean = limpieza.limpio && (pista.quitada || !pistaCreada);
+
+          /**
+           * Y los nombres se intercambian: el clon pasa a llamarse como su timeline y la original
+           * queda como respaldo. Pedido por el usuario el 19 de agosto de 2026 con el clon ya
+           * funcionando: lo único que delataba que era «otra» timeline era el nombre.
+           */
+          const nombres = await intercambiarNombres({
+            proyecto,
+            mediaPool,
+            original: timeline,
+            clon: clon.timeline,
+            nombreOriginal: rutaB?.timelineName,
+            ahora: peticion?.ahora ?? (() => new Date())
+          });
+          if (nombres.ok) {
+            resultado.cloneName = nombres.nombre;
+            resultado.backupName = nombres.respaldo;
+          }
+          // Y se le deja donde están los subtítulos, que es a lo que venía.
+          if (clon.timeline) await ponerTimelineActiva(proyecto, clon.timeline, "el usuario acaba en el clon");
           resultado.removedMisplaced += limpieza.borrados;
           resultado.landedInClone = true;
           resultado.cloneName = clon.nombre;
@@ -1091,8 +1871,12 @@ async function colocarSrt(contexto, peticion) {
  * parámetro, así que `tests/resolve-placement.test.ts` puede ejecutar el algoritmo entero contra un
  * doble que simula cada hipótesis de punto de inserción. `main.js` sólo aporta el contexto.
  */
+/** El motor de rótulos, con el mismo registro. Se instancia en `createSubtitlePlacer`. */
+let colocadorDeRotulos = null;
+
 function createSubtitlePlacer(registro) {
   log = registro;
+  colocadorDeRotulos = createTitlePlacer(registro);
   return { colocarSrt };
 }
 

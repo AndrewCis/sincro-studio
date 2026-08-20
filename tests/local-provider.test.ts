@@ -23,11 +23,31 @@ test("interpreta la memoria disponible reportada por NVIDIA", () => {
   assert.equal(parseNvidiaGpuMemory("salida no compatible"), null);
 });
 
-test("traduce el acceso inválido nativo a una acción comprensible", () => {
+test("traduce el acceso inválido nativo a una acción comprensible, con lo que dijo el motor", () => {
   const message = localWorkerExitMessage(3221225477);
   assert.match(message, /0xC0000005/u);
   assert.match(message, /DaVinci Resolve/u);
   assert.match(message, /permanece en la cola/u);
+
+  /**
+   * **Y lo último que imprimió el motor, que es lo único que permite diagnosticarlo.**
+   *
+   * Esta rama calculaba el detalle y lo tiraba. El usuario tuvo tres caídas seguidas con la
+   * precisión ya en nf4 —VRAM de sobra— y no había ni una pista de la causa: un fallo nativo no se
+   * diagnostica por su código, sino por lo que el proceso dijo antes de morirse.
+   */
+  const conCausa = localWorkerExitMessage(3221225477, [
+    "cargando el modelo",
+    "CUDA error: an illegal memory access was encountered"
+  ].join("\n"));
+  assert.match(conCausa, /CUDA error: an illegal memory access/u, "la causa viaja en el mensaje");
+  assert.match(conCausa, /Lo último que dijo el motor/u, "y se dice qué es ese texto");
+
+  // Se conserva el FINAL, que es donde está la causa, no el principio.
+  const largo = `${"ruido ".repeat(400)}CUDA error al final`;
+  const recortado = localWorkerExitMessage(3221225477, largo);
+  assert.match(recortado, /CUDA error al final/u, "el final sobrevive al recorte");
+  assert.ok(recortado.length < largo.length, "y el mensaje no arrastra toda la salida");
 });
 
 test("consume el protocolo JSONL del worker y conserva métricas", async () => {
@@ -402,4 +422,31 @@ test("antes de rendirse por memoria se ESPERA a que el acelerador la suelte", as
   });
   assert.equal(cabeYa.attempts, 1);
   assert.equal(cabeYa.waitedMs, 0, "el camino feliz no puede costar ni un segundo");
+});
+
+test("morir cargando los pesos NO se confunde con quedarse sin GPU", () => {
+  /**
+   * Diagnosticado el 19 de agosto de 2026 reproduciéndolo fuera de Resolve: tres caídas idénticas
+   * en `torch_cpu.dll`, mismo desplazamiento, y la traza de Python en `storage.__getitem__` dentro
+   * de `_materialize_copy` —leyendo el archivo de pesos mapeado en memoria—. El archivo está entero
+   * y el modelo carga en float16 y en nf4 en cuanto está en caché del sistema.
+   *
+   * O sea que el consejo de «cierra cosas de la GPU» mandaba al usuario al sitio equivocado: lo que
+   * falta es RAM del sistema. Él cerró aplicaciones y bajó la precisión durante tres pasadas por
+   * culpa de ese mensaje.
+   */
+  const cargando = localWorkerExitMessage(3221225477, "Loading weights:   0%|          | 0/2150", 1_200);
+  assert.match(cargando, /LEYENDO los pesos/u, "se dice en qué murió");
+  assert.match(cargando, /No es la tarjeta gráfica/u, "y que la GPU no tiene la culpa");
+  assert.match(cargando, /vuelve a darle/u, "y qué hacer: reintentar");
+  assert.match(cargando, /1200 MiB de RAM libres, y eso es poco/u, "con el número, y su lectura");
+  assert.doesNotMatch(cargando, /usando la GPU —por ejemplo DaVinci/u, "sin el consejo equivocado");
+
+  // Y un fallo nativo en cualquier otro punto conserva el consejo de siempre.
+  const holgada = localWorkerExitMessage(3221225477, "Loading weights: 0%", 9_995);
+  assert.match(holgada, /no fue falta de memoria/u, "con RAM de sobra NO se culpa a la memoria");
+
+  const otro = localWorkerExitMessage(3221225477, "CUDA error: out of memory", 8_000);
+  assert.match(otro, /usando la GPU/u);
+  assert.doesNotMatch(otro, /LEYENDO los pesos/u);
 });

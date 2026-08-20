@@ -57,6 +57,29 @@ Lo que se mide y lo que se retira son **sólo los cues que aparecieron**, identi
 
 Sincro Studio no simula arrastres con el mouse (invariante 12): dependerían del idioma, la resolución, el workspace y el foco de la ventana, y podrían soltar el archivo sobre una pista equivocada.
 
+## La otra vía: rótulos Text+ en una pista de vídeo
+
+El clon existe porque la pista de subtítulos no acepta fotograma de destino. **Un rótulo sí**, porque es un clip de vídeo normal, y para un clip de vídeo `recordFrame` manda. Ésa es toda la diferencia, y es lo que permite cumplir el objetivo literal del usuario: su timeline no se duplica y no se mueve nada suyo.
+
+Se elige en el panel, en «Cómo colocar». El motor es `plugins/shared/nle-rotulos.cjs`, probable sin Resolve, con `tests/resolve-rotulos.test.ts` detrás.
+
+**Cómo funciona una pasada:**
+
+1. **La plantilla.** Un rótulo hay que sacarlo de un `MediaPoolItem`, y un Text+ arrastrado a una pista **no tiene** (medido, D-071). Se busca en el Media Pool por nombre —cualquiera que empiece por «sincro», sin tildes y sin importar mayúsculas— o por tipo, con las traducciones de «Fusion Title», «Generator» y «Fusion Composition». Si no hay ninguna, no se toca la timeline y el panel dice cómo crearla.
+2. **La pista.** Siempre una **nueva**, creada por el plugin y renombrada `Sincro · Rótulos`. Nunca una del usuario: es lo que hace cierta la promesa de que nada suyo se mueve, y lo que permite retirar los rótulos sin adivinar cuáles son. La tanda anterior se retira **antes** de colocar la nueva.
+3. **El primer rótulo es la sonda.** Se coloca uno, se relee dónde cayó y se comprueba que ninguna otra pista creció; si se desvía, se retira y se para. El segundo comprueba que el primero no se movió —la diferencia entre colocar y ripplear—. Sólo después van los demás, en lotes de 25, verificando cada lote **releyendo la timeline**.
+4. **El texto.** Se intenta por la propiedad de Fusion (`herramienta.StyledText = …`), por `SetInput`, y por un guion ejecutado dentro de Fusion (`Execute`, `RunScript`, `ExecuteFile`). Cada intento se comprueba **releyendo sobre una herramienta pedida de nuevo**: releer sobre el mismo objeto al que se escribió coincide siempre y no prueba nada.
+
+**Forma exacta del `clipInfo`:**
+
+```js
+{ mediaPoolItem: plantilla, mediaType: 1, startFrame: 0, endFrame: duración, recordFrame, trackIndex }
+```
+
+`endFrame` va en fotogramas **de la plantilla**, no de la timeline: son coordenadas de la fuente. Y los huecos de menos de un segundo entre cues se cierran estirando el rótulo, para que no parpadee entre uno y otro.
+
+**Estado.** La colocación está **medida en máquina**: desvío cero respecto al fotograma pedido, sin ripple, sin tocar ninguna otra pista. La escritura del texto **todavía no entra** por ninguna de las vías; es lo único que falta para que la vía sea utilizable. Ver D-070 a D-073.
+
 ## Selección de pistas
 
 La recomendación automática favorece nombres como `Diálogo`, `VO`, `Narración`, `Boom`, `Lav` y `Mic`. Excluye nombres de música, `SFX`, efectos, foley y ambiente. Una pista silenciada no se recomienda automáticamente, pero sí se puede elegir manualmente.

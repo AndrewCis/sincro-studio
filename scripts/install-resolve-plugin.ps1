@@ -33,6 +33,20 @@ foreach ($shared in $sharedNames) {
   Copy-Item -LiteralPath (Join-Path $RepositoryRoot "plugins\shared\$shared") -Destination (Join-Path $sharedTarget $shared) -Force
 }
 
+# Y se BORRA lo que ya no existe en el repositorio.
+#
+# Copiar sin podar deja módulos zombis en la instalación: el 19 de agosto de 2026 se retiró
+# `nle-rotulos.cjs` —insertaba rótulos con ripple y movía el montaje del usuario— y el archivo se
+# quedó igualmente en ProgramData después de reinstalar. Nadie lo llamaba ya, pero un `require` de
+# una versión anterior lo habría encontrado ahí, vivo. Lo que se retira del código tiene que
+# desaparecer también de la máquina.
+foreach ($sobrante in Get-ChildItem -LiteralPath $sharedTarget -Filter *.cjs) {
+  if ($sharedNames -notcontains $sobrante.Name) {
+    Remove-Item -LiteralPath $sobrante.FullName -Force
+    Write-Host "Retirado de la instalación: shared\$($sobrante.Name)"
+  }
+}
+
 # Dónde está el motor, para que el plugin pueda arrancarlo solo.
 #
 # El plugin vive en ProgramData y no tiene forma de adivinar dónde quedó Sincro Studio, así que lo

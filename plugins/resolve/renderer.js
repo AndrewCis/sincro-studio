@@ -162,7 +162,20 @@ function renderTracks() {
  *
  * Ahora cada mitad se dibuja con lo que consiguió. Sólo transcribir necesita las dos.
  */
+/**
+ * **Hay un trabajo en marcha.** Mientras valga `true`, el panel no se recarga.
+ *
+ * El panel relee el contexto al recuperar el foco, que es lo correcto —las marcas se ponen en
+ * Resolve, no aquí— pero durante una transcripción eso hacía tres cosas malas a la vez: reactivaba
+ * el botón (parecía terminado con la barra aún corriendo), **borraba el mensaje** —incluido el error
+ * que explicaba por qué había fallado, así que la pasada parecía no haber ocurrido— y podía cambiar
+ * las pistas marcadas bajo los pies del trabajo que las estaba usando.
+ */
+let trabajando = false;
+
 async function loadContext() {
+  // Recargar a mitad de un trabajo pisa el botón, el mensaje y las pistas del propio trabajo.
+  if (trabajando) return;
   let resolveOk = false;
   try {
     if (!window.sincroResolve) throw bridgeMissingError();
@@ -268,9 +281,66 @@ function placementSummary(result) {
     ? ` en la pista de subtítulos ${result.trackIndex}${result.trackCreated ? ", recién creada porque las que había ya tenían cues" : ""}`
     : "";
   const marcas = result.marksNote ? ` ${result.marksNote}` : "";
+  /**
+   * Pidió rótulos Text+ y todavía no los hay: se dice en la misma frase del resultado.
+   *
+   * Callarlo dejaría al usuario creyendo que tiene rótulos en una pista de vídeo cuando lo que tiene
+   * son cues en la pista de subtítulos. Va pegado a cada desenlace y no en un aviso aparte, porque el
+   * mensaje del panel es lo único que se lee al terminar.
+   */
+  const rotulos = result.requestedMode === "titles" && !result.titlesPending
+    ? " Pediste rótulos Text+: todavía no se les puede escribir el texto desde el panel, así que esta "
+      + "pasada fue por la pista de subtítulos."
+    : "";
+
+  /**
+   * Pidió rótulos y todavía no existen: **no se toca la timeline**.
+   *
+   * Colocar como subtítulos «mientras tanto» sería hacer justo lo contrario de lo que pidió —eligió
+   * rótulos para que su timeline no se duplique—, así que se entrega el SRT y se dice qué falta.
+   */
+  if (result.titlesPending) {
+    // Lo que la sonda vio, si lo vio: sin esto las dos situaciones opuestas dan la misma pantalla.
+    const sonda = result.titlesProbeNote ? ` ${result.titlesProbeNote}` : "";
+    return `${result.cueCount} subtítulos listos${result.imported ? " y en el Media Pool" : ""}, pero NADA se `
+      + "colocó en la timeline: elegiste rótulos Text+ y todavía no se les puede escribir el texto desde el "
+      + `panel. Tu montaje queda intacto, sin copias ni cambios de nombre.${sonda} Para subtítulos ahora `
+      + `mismo, cambia «Cómo colocar» a «Subtítulos nativos».${marcas}`;
+  }
+
+  /**
+   * **Rótulos Text+ colocados.** Es un desenlace distinto del de la pista de subtítulos y se cuenta
+   * distinto: aquí no hay copia de la timeline ni cambio de nombres, hay una pista de vídeo nueva.
+   *
+   * Y NO se le promete Ctrl+Z. El deshacer de Fusion agrupa la escritura de UNA composición, no las
+   * N colocaciones; prometer una tecla que no lo deshace todo es peor que no decir nada. Lo que sí
+   * es cierto —y lo hace el propio plugin— es que repetir la pasada retira la tanda anterior.
+   */
+  if (result.requestedMode === "titles" && result.placed) {
+    const sinTexto = Number(result.titlesPlaced || 0) - Number(result.titlesWritten || 0);
+    const aviso = sinTexto > 0
+      ? ` ${sinTexto} se quedaron sin texto y hay que escribirlos a mano.`
+      : "";
+    /**
+     * **Sin marcas In/Out no hay fallo, pero sí una sorpresa que hay que anunciar.**
+     *
+     * El tramo arranca donde esté el cabezal, así que los rótulos aparecen más tarde de lo que el
+     * usuario espera y lo de antes no llega a transcribirse. Él lo vivió como «aparece con un delay
+     * al inicio» y «partes del inicio no se generan», y se pasó una pasada creyendo que fallaban los
+     * rótulos. Cayeron exactos; lo que no dijo nadie es desde dónde se contaba.
+     */
+    const desdeDonde = result.sinMarcas
+      ? " OJO: no tenías marcas In/Out, así que el tramo empezó donde estaba el cabezal y lo anterior "
+        + "no se transcribió. Si querías desde el principio, pon el In ahí y repite."
+      : "";
+    return `${result.titlesPlaced} rótulos Text+ colocados en su fotograma exacto, en una pista de vídeo `
+      + `nueva llamada «${result.titlesTrackName}».${aviso}${desdeDonde} Tu montaje no se tocó: no hay `
+      + "copias de la timeline ni cambios de nombre. Si vuelves a transcribir, esta tanda se retira "
+      + "sola antes de poner la nueva; y si no los quieres, borra esa pista.";
+  }
 
   if (result.placed) {
-    return `${result.cueCount} subtítulos colocados${pista}, en el fotograma ${result.targetFrame}.${marcas}`;
+    return `${result.cueCount} subtítulos colocados${pista}, en el fotograma ${result.targetFrame}.${marcas}${rotulos}`;
   }
   // **Cómo se llama el clip, siempre que haya que buscarlo.**
   //
@@ -296,22 +366,30 @@ function placementSummary(result) {
    * respaldo— y el panel lo cuenta como el éxito que es, diciendo A DÓNDE tiene que ir.
    */
   if (result.landedInClone) {
+    // Con el intercambio hecho, para el usuario la timeline subtitulada ES la suya: la frase tiene que
+    // decir eso y no «te hicimos otra», que es lo contrario de lo que pasó.
+    if (result.backupName) {
+      return `${result.cueCount} subtítulos colocados en su sitio, en «${result.cloneName}», que ya está `
+        + "abierta. Es tu timeline con los subtítulos puestos y el montaje intacto; la de antes sigue ahí, "
+        + `con todo lo tuyo, renombrada «${result.backupName}» y guardada en la carpeta «Respaldos de `
+        + `timelines» del Media Pool${result.backupClean ? ", tal y como estaba" : ""}.${marcas}${rotulos}`;
+    }
     return `${result.cueCount} subtítulos colocados en su sitio, en una timeline nueva: «${result.cloneName}». `
       + "Es una copia exacta de la tuya con los subtítulos ya puestos: ábrela desde el Media Pool y sigue el "
-      + `montaje ahí. Tu timeline original queda intacta como respaldo, sin cues sueltos.${marcas}`;
+      + `montaje ahí. Tu timeline original queda intacta como respaldo, sin cues sueltos.${marcas}${rotulos}`;
   }
   if (result.landedAtEnd) {
-    return `${result.placementIssue}${marcas}`;
+    return `${result.placementIssue}${marcas}${rotulos}`;
   }
   if (result.placementIssue) {
     return `${result.placementIssue} El SRT alineado está listo${result.imported ? " y en el Media Pool" : ""}.`
-      + `${result.imported ? comoSeLlama : ""}${marcas}`;
+      + `${result.imported ? comoSeLlama : ""}${marcas}${rotulos}`;
   }
   if (result.imported) {
     return `${result.cueCount} subtítulos listos en el Media Pool.${comoSeLlama} `
-      + `Arrástralos a la pista de subtítulos${result.subtitleTrackReady ? " que ya está creada" : ""}.${marcas}`;
+      + `Arrástralos a la pista de subtítulos${result.subtitleTrackReady ? " que ya está creada" : ""}.${marcas}${rotulos}`;
   }
-  return `${result.cueCount} subtítulos alineados y listos.${marcas}`;
+  return `${result.cueCount} subtítulos alineados y listos.${marcas}${rotulos}`;
 }
 
 function updateProgress(progress) {
@@ -420,6 +498,40 @@ function preguntar(texto, opciones) {
  * entonces el motor usa el valor de fábrica. Corregirlo por dentro daría subtítulos que el usuario
  * no pidió sin decírselo.
  */
+/**
+ * Qué le va a pasar a su timeline con cada modo, dicho **después de elegir** y antes de transcribir.
+ *
+ * El de subtítulos tiene una consecuencia que nadie espera —su timeline se sustituye por una copia—
+ * y que hasta ahora sólo se contaba al terminar, cuando ya había pasado. Un aviso escrito de antemano
+ * en la documentación no lo lee nadie; éste vive pegado al desplegable que lo decide.
+ */
+const AVISOS_DE_COLOCACION = {
+  subtitles: "Los cues nativos no se pueden colocar en un fotograma elegido: la API de Resolve no lo "
+    + "permite. Así que al terminar tu timeline se sustituye por una copia idéntica con los subtítulos "
+    + "ya puestos, y la de antes se guarda intacta en la carpeta «Respaldos de timelines».",
+  /**
+   * **El aviso decía lo contrario de lo que el modo hace.** Corregido el 20 de agosto de 2026.
+   *
+   * Prometía «esta pasada colocará subtítulos», que era verdad antes de que el modo dejara de tocar
+   * la timeline. Desde entonces transcribe y no coloca nada, así que el usuario leía la promesa, no
+   * veía nada aparecer y lo describió como que **no transcribe** —cuando sí transcribe—. Un aviso que
+   * promete de más convierte un modo en pruebas en un fallo aparente.
+   */
+  titles: "Cada subtítulo cae en su fotograma exacto, en una pista de vídeo NUEVA llamada «Sincro · "
+    + "Rótulos». Tu timeline no se copia y no se mueve nada tuyo. EN PRUEBAS: el primer rótulo se "
+    + "coloca y se comprueba dónde cayó; si no cae donde toca, se retira solo y no se coloca ninguno "
+    + "más. Repetir la transcripción retira la tanda anterior antes de poner la nueva."
+};
+
+function modoDeColocacion() {
+  return $("#placement-mode")?.value === "titles" ? "titles" : "subtitles";
+}
+
+function sincronizarAvisoDeColocacion() {
+  const aviso = $("#placement-mode-note");
+  if (aviso) aviso.textContent = AVISOS_DE_COLOCACION[modoDeColocacion()];
+}
+
 function opcionesDeSubtitulos() {
   const leerEntero = (selector, minimo, maximo) => {
     const numero = Number.parseInt($(selector).value, 10);
@@ -432,6 +544,9 @@ function opcionesDeSubtitulos() {
   if (cpl !== null) opciones.charactersPerLine = cpl;
   if (lineas !== null) opciones.maxLines = lineas;
   if (separacion !== null) opciones.minGapMs = separacion;
+  // El modo viaja siempre, aunque hoy sólo uno de los dos coloque distinto: así el registro dice qué
+  // pidió el usuario, que es lo que hará falta el día que los rótulos funcionen.
+  opciones.placementMode = modoDeColocacion();
   return opciones;
 }
 
@@ -440,6 +555,7 @@ async function transcribe() {
     setMessage("Selecciona al menos una pista de voz.", "error");
     return;
   }
+  trabajando = true;
   $("#transcribe").disabled = true;
   $("#open-output").hidden = true;
   setMessage("Resolve aislará las pistas y alineará el SRT con la posición actual del cabezal.");
@@ -447,6 +563,7 @@ async function transcribe() {
   const precision = $("#precision").value;
   const decidida = await decidirPrecision(precision, provider);
   if (!decidida) {
+    trabajando = false;
     setMessage("Transcripción cancelada. No se ha tocado nada del proyecto.");
     $("#transcribe").disabled = !context;
     return;
@@ -498,8 +615,20 @@ async function transcribe() {
     // Y el botón deja de pedir lo que ya se hizo: si se vuelve a pulsar, es una repetición.
     yaTranscribio = true;
   } catch (error) {
+    /**
+     * **La barra se va cuando el trabajo muere.**
+     *
+     * Se quedaba clavada en el porcentaje donde hubiera fallado —51 %, por ejemplo— y eso se lee
+     * como «sigue trabajando», no como «se murió». El usuario lo describió literalmente así:
+     * «se congela ahí». Un progreso parado es la peor de las tres opciones: peor que llegar al
+     * 100 % y peor que desaparecer, porque invita a esperar algo que ya no va a pasar.
+     */
+    $("#progress-card").hidden = true;
     setMessage(readableError(error), "error");
   } finally {
+    // El botón vuelve a la vida aquí y **sólo** aquí: es el único punto en el que el trabajo ha
+    // terminado de verdad, colocación incluida.
+    trabajando = false;
     // Se reactiva sólo si sigue habiendo con qué: reactivarlo siempre volvía a ofrecer transcribir
     // después de un fallo que dejó el panel sin timeline.
     $("#transcribe").disabled = !context;
@@ -516,6 +645,8 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#transcribe").addEventListener("click", transcribe);
   $("#precision").addEventListener("change", syncPrecisionFallback);
   syncPrecisionFallback();
+  $("#placement-mode").addEventListener("change", sincronizarAvisoDeColocacion);
+  sincronizarAvisoDeColocacion();
   $("#open-output").addEventListener("click", () => window.sincroResolve?.openOutput(resultPath));
   window.sincroResolve?.onProgress(updateProgress);
   void loadContext();

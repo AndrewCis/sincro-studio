@@ -58,6 +58,9 @@ interface PlacementResult {
   landedAtEnd?: boolean;
   landedInClone?: boolean;
   cloneName?: string;
+  backupName?: string;
+  backupClean?: boolean;
+  titlesPending?: boolean;
   deltaFrames?: number | null;
   removedMisplaced?: number;
   placementIssue: string;
@@ -85,12 +88,30 @@ type Hipotesis = "punto-in" | "punto-out" | "final-de-pista" | "fijo" | "cabezal
 
 interface Opciones {
   hipotesis: Hipotesis;
+  /** «Cómo colocar» del panel. Con «titles» no se toca la timeline mientras los rótulos no existan. */
+  modo?: "subtitles" | "titles";
+  /** La timeline no tiene ninguna pista de subtítulos: el plugin tendrá que crear una. */
+  sinPistaDeSubtitulos?: boolean;
+  /** Ya existe una timeline con el nombre de respaldo: hay que buscar el siguiente. */
+  respaldoOcupado?: boolean;
+  /** Resolve no deja que el clon tome el nombre de la original: hay que deshacer el cambio. */
+  clonNoAceptaNombre?: boolean;
+  /** `SetInput` existe pero el texto no se queda: es el caso que no se puede ver sin releer. */
+  textoNoPega?: boolean;
+  /** El proyecto se llama «Sincro test»: ahí la sonda SÍ intenta escribir en un rótulo. */
+  proyectoDePruebas?: boolean;
   /** Distancia entre los cues del SRT, para poder medir separaciones apretadas. */
   espaciadoMs?: number;
   /** Cuántos fotogramas dura cada cue colocado. Con el espaciado decide el hueco resultante. */
   duracionDeCue?: number;
   /** Siembra un clip en la pista de vídeo 1, con o sin la API de Fusion, para la sonda de viabilidad. */
-  clipDeVideo?: "conFusion" | "sinFusion";
+  clipDeVideo?: "conFusion" | "sinFusion" | "sinMetodos" | "resolveDiceQueNo";
+  /** Trozos de montaje en la pista 1, más un rótulo en la 2: la forma real de una timeline. */
+  clipsDeRelleno?: number;
+  /** Si el Text+ del doble trae plantilla en el Media Pool: decide la vía entera de colocación. */
+  conPlantilla?: boolean;
+  /** Por dónde deja escribir el Text+ del doble. En la máquina real, `SetInput` NO está. */
+  comoSeEscribe?: "setInput" | "propiedad" | "execute" | "ninguno";
   /** Cues que ya tiene la pista 1, como los 481 del usuario. */
   cuesExistentes?: number;
   puntoFijo?: number;
@@ -135,18 +156,127 @@ function crearResolveFalso(opciones: Opciones) {
   };
   registrarSrt("relativo.srt", 0);
 
-  const pistas: FakeItem[][] = [[]];
+  const pistas: FakeItem[][] = opciones.sinPistaDeSubtitulos ? [] : [[]];
   for (let indice = 0; indice < (opciones.cuesExistentes ?? 0); indice += 1) {
     pistas[0]!.push(crearItem(indice * 100, indice * 100 + 50, `cue del usuario ${indice}`));
   }
   /** Pistas de vídeo del doble: existen para que la sonda de Fusion tenga a quién preguntar. */
   const pistasDeVideo: FakeItem[][] = [[]];
+  /** Lo que el Text+ del doble tiene escrito. La sonda lo cambia sólo en el proyecto de pruebas. */
+  let textoDelRotulo = "lo que había antes";
+  /** Qué se le pidió a la composición, en orden: sin Lock/Unlock la vista de Resolve se desfasa. */
+  const llamadasDeFusion: string[] = [];
+  /**
+   * **Por dónde deja escribir la herramienta.** Cuatro dobles, porque la máquina del usuario dio el
+   * caso que no estaba cubierto: la Text+ real llega **sin `SetInput`** —enumerada sólo enseña
+   * `UpdateWordAnimation`— y sin embargo la composición trae `Execute`, `AddTool` y `FindToolByID`.
+   * Que un camino esté cerrado no cierra los otros dos, y la sonda tiene que probarlos todos.
+   */
+  const comoSeEscribe = opciones.comoSeEscribe ?? "setInput";
+  const herramientaDeTexto: Record<string, unknown> = {
+    GetInput: async () => textoDelRotulo,
+    UpdateWordAnimation: async () => true
+  };
+  if (comoSeEscribe === "setInput") {
+    herramientaDeTexto.SetInput = async (_clave: string, valor: string) => {
+      if (opciones.textoNoPega) return false;
+      textoDelRotulo = valor;
+      return true;
+    };
+  }
+  if (comoSeEscribe === "propiedad") {
+    // Fusion expone las entradas como propiedades; asignar es una vía distinta de llamar.
+    Object.defineProperty(herramientaDeTexto, "StyledText", {
+      get: () => textoDelRotulo,
+      set: (valor: string) => { textoDelRotulo = valor; },
+      configurable: true
+    });
+  }
   if (opciones.clipDeVideo) {
     const base = crearItem(0, 100, "clip de vídeo del usuario");
-    pistasDeVideo[0]!.push(opciones.clipDeVideo === "conFusion"
-      ? Object.assign(base, { GetFusionCompCount: async () => 0 })
-      : base);
+    /**
+     * Tres dobles, porque son tres respuestas distintas y la sonda las confundía:
+     *
+     * - `conFusion`: el clip tiene composición. Es el caso que buscamos.
+     * - `sinFusion`: los métodos ESTÁN y contestan que no hay composición. Respuesta válida.
+     * - `sinMetodos`: el puente no trae los métodos. Eso NO es «no hay composición», es «no sé»,
+     *   y es lo que pasa de verdad en el Workflow Integration.
+     */
+    if (opciones.clipDeVideo === "conFusion") {
+      pistasDeVideo[0]!.push(Object.assign(base, {
+        GetMediaPoolItem: async () => (opciones.conPlantilla
+          ? { GetName: async () => "Text+ plantilla" }
+          : null),
+        GetFusionCompCount: async () => 1,
+        GetFusionCompByIndex: async () => ({
+          FindToolByID: async (id: string) => (id === "TextPlus" ? herramientaDeTexto : null),
+          AddTool: async () => null,
+          Lock: async () => { llamadasDeFusion.push("Lock"); return true; },
+          Unlock: async () => { llamadasDeFusion.push("Unlock"); return true; },
+          StartUndo: async () => { llamadasDeFusion.push("StartUndo"); return true; },
+          EndUndo: async () => { llamadasDeFusion.push("EndUndo"); return true; },
+          UpdateViews: async () => { llamadasDeFusion.push("UpdateViews"); return true; },
+          // `Execute` mete un guion dentro de Fusion: el tercer camino, y el que la máquina sí trae.
+          Execute: async (guion: string) => {
+            if (comoSeEscribe !== "execute") return false;
+            const entre = /StyledText = '([^']*)'/u.exec(guion);
+            if (entre) textoDelRotulo = entre[1]!;
+            return true;
+          }
+        })
+      }));
+    } else if (opciones.clipDeVideo === "sinFusion") {
+      pistasDeVideo[0]!.push(Object.assign(base, {
+        GetFusionCompCount: async () => 0,
+        GetFusionCompByIndex: async () => null
+      }));
+    } else if (opciones.clipDeVideo === "resolveDiceQueNo") {
+      /**
+       * Lo que hace el puente de verdad, medido el 20 de agosto de 2026 en la timeline del usuario:
+       * el método existe y **lanza** con el error de Resolve `errorCode:6`. No es un método ausente.
+       */
+      pistasDeVideo[0]!.push(Object.assign(base, {
+        GetFusionCompCount: async () => 0,
+        GetFusionCompByIndex: async () => {
+          throw new Error("Error response (errorStr:Unable to get Fusion compositions for item) (errorCode:6)");
+        }
+      }));
+    } else {
+      pistasDeVideo[0]!.push(base);
+    }
   }
+  if (opciones.clipsDeRelleno) {
+    // El montaje del usuario: muchos trozos que contestan todos lo mismo y tapan lo interesante.
+    for (let i = 0; i < opciones.clipsDeRelleno; i += 1) {
+      pistasDeVideo[0]!.push(Object.assign(crearItem(i * 10, i * 10 + 9, `C38${i}.MP4`), {
+        GetFusionCompCount: async () => 0,
+        GetFusionCompByIndex: async () => null
+      }));
+    }
+    pistasDeVideo.push([Object.assign(crearItem(500, 560, "el rótulo de arriba"), {
+      GetFusionCompCount: async () => 0,
+      GetFusionCompByIndex: async () => null
+    })]);
+  }
+  const textoActual = () => textoDelRotulo;
+  /** Qué timeline es la activa del proyecto. Importar el clon la cambia; limpiar exige volver. */
+  let timelineActiva: unknown = null;
+  /**
+   * Los nombres de timeline son ÚNICOS en un proyecto de Resolve, y `SetName` devuelve false si el
+   * nombre está cogido. Sin esta regla, el doble aceptaría un intercambio que en la máquina falla.
+   */
+  let nombreDeLaTimeline = "Timeline 4";
+  const nombresUsados = new Set<string>([nombreDeLaTimeline]);
+  if (opciones.respaldoOcupado) nombresUsados.add("Timeline 4 · respaldo 2026-08-19 02-40");
+  const renombrar = (antes: string, despues: string) => {
+    if (nombresUsados.has(despues)) return false;
+    nombresUsados.delete(antes);
+    nombresUsados.add(despues);
+    return true;
+  };
+  /** El Media Pool del doble: carpetas con nombre y la lista de lo que hay dentro. */
+  const carpetas = new Map<string, string[]>();
+  const itemDeLaTimeline = { GetName: async () => nombreDeLaTimeline };
   let marcas: Record<string, { in: number; out: number }> = {};
   if (opciones.marcasIniciales) marcas = JSON.parse(JSON.stringify(opciones.marcasIniciales));
   const referenciaDeMarcas: Record<string, { in: number; out: number }> = JSON.parse(JSON.stringify(marcas));
@@ -183,6 +313,13 @@ function crearResolveFalso(opciones: Opciones) {
   let cabezal = opciones.cabezalInicial ?? "03:19:50:00";
   const timeline = {
     GetCurrentPage: async () => opciones.pagina ?? "edit",
+    GetName: async () => nombreDeLaTimeline,
+    SetName: async (nuevo: string) => {
+      if (!renombrar(nombreDeLaTimeline, nuevo)) return false;
+      nombreDeLaTimeline = nuevo;
+      return true;
+    },
+    GetMediaPoolItem: async () => itemDeLaTimeline,
     GetCurrentTimecode: async () => cabezal,
     // Existe para poder exigir que NO se llame: mover el cabezal desde la página Deliver le borró
     // las marcas In/Out al usuario, y encima no movía el punto de inserción.
@@ -220,6 +357,14 @@ function crearResolveFalso(opciones: Opciones) {
       pistas.push([]);
       return true;
     },
+    DeleteTrack: async (tipo: string, indice: number) => {
+      llamadas.push(`DeleteTrack(${tipo},${indice})`);
+      if (tipo !== "subtitle") return false;
+      const dentro = pistas[indice - 1];
+      if (!dentro || dentro.length > 0) return false;
+      pistas.splice(indice - 1, 1);
+      return true;
+    },
     // Copia, como hace Resolve: devuelve una lista nueva en cada llamada. Con la lista viva, borrar
     // mientras se recorre se salta la mitad de los elementos, y esa trampa la puso este doble en su
     // primera versión.
@@ -245,6 +390,8 @@ function crearResolveFalso(opciones: Opciones) {
     },
     DeleteClips: async (items: FakeItem[], ripple: boolean) => {
       llamadas.push(`DeleteClips(${items.length},${ripple})`);
+      // Con otra secuencia activa, Resolve devuelve false y no borra nada: ése era el defecto.
+      if (timelineActiva !== timeline) return false;
       // Si esto fuera `true`, Resolve desplazaría la timeline entera del usuario.
       assert.equal(ripple, false, "DeleteClips NUNCA puede pedir ripple delete");
       for (const pista of pistas) {
@@ -260,20 +407,59 @@ function crearResolveFalso(opciones: Opciones) {
   /** El último clon importado, para que la prueba pueda inspeccionarlo. */
   let clonImportado: { nombre: string; inicios: number[] } | null = null;
 
+  const raizDelPool = {
+    GetName: async () => "Master",
+    GetSubFolderList: async () => [...carpetas.keys()].map((nombre) => crearCarpeta(nombre)),
+    GetClipList: async () => []
+  };
+  function crearCarpeta(nombre: string) {
+    return {
+      GetName: async () => nombre,
+      GetClipList: async () => (carpetas.get(nombre) ?? []).map((clip) => ({ GetName: async () => clip }))
+    };
+  }
+
   const mediaPool = {
+    GetRootFolder: async () => raizDelPool,
+    AddSubFolder: async (_padre: unknown, nombre: string) => {
+      llamadas.push(`AddSubFolder(${nombre})`);
+      if (!carpetas.has(nombre)) carpetas.set(nombre, []);
+      return crearCarpeta(nombre);
+    },
+    MoveClips: async (clips: Array<{ GetName(): Promise<string> }>, destino: { GetName(): Promise<string> }) => {
+      const nombreDestino = await destino.GetName();
+      llamadas.push(`MoveClips(${clips.length},${nombreDestino})`);
+      const dentro = carpetas.get(nombreDestino) ?? [];
+      for (const clip of clips) dentro.push(await clip.GetName());
+      carpetas.set(nombreDestino, dentro);
+      return true;
+    },
     ImportMedia: async ([ruta]: string[]) => [{ ruta, GetClipProperty: async () => ({ Start: "0", Frames: "1458" }) }],
     /** Importa el DRT de verdad: lo que enseña el clon sale del archivo, no de la memoria del doble. */
     ImportTimelineFromFile: async (ruta: string, opts: { timelineName?: string } = {}) => {
       llamadas.push("ImportTimelineFromFile");
       const inicios = iniciosDeSubtitulos(readFileSync(ruta));
       clonImportado = { nombre: opts.timelineName ?? "Clon", inicios };
-      return {
+      nombresUsados.add(clonImportado.nombre);
+      const objetoDelClon = {
         GetName: async () => clonImportado!.nombre,
+        SetName: async (nuevo: string) => {
+          if (opciones.clonNoAceptaNombre) return false;
+          if (!renombrar(clonImportado!.nombre, nuevo)) return false;
+          clonImportado!.nombre = nuevo;
+          return true;
+        },
         GetTrackCount: async (tipo: string) => (tipo === "subtitle" ? 1 : 0),
         GetItemListInTrack: async (tipo: string) => (tipo === "subtitle"
           ? clonImportado!.inicios.map((inicio) => crearItem(inicio, inicio + 20, "cue del clon"))
           : [])
       };
+      // **Importar cambia la secuencia activa.** Medido el 19 de agosto de 2026: después de esto,
+      // `DeleteClips` sobre la original devolvía `false` sin borrar nada y `SetCurrentTimecode`
+      // lanzaba «No timeline sequence found». Sin esto en el doble, la prueba afirmaba que el
+      // original quedaba limpio mientras al usuario se le llenaba de cues sueltos en cada pasada.
+      timelineActiva = objetoDelClon;
+      return objetoDelClon;
     },
     AppendToTimeline: async (lista: Array<{ mediaPoolItem?: { ruta: string }; trackIndex?: number }>) => {
       const entrada = lista[0]!;
@@ -298,11 +484,27 @@ function crearResolveFalso(opciones: Opciones) {
     }
   };
 
+  timelineActiva = timeline;
+  const proyecto = {
+    carpetas: () => carpetas,
+    textoDelRotulo: textoActual,
+    GetName: async () => (opciones.proyectoDePruebas ? "Sincro test" : "Doble"),
+    SetCurrentTimeline: async (cual: unknown) => {
+      llamadas.push("SetCurrentTimeline");
+      timelineActiva = cual;
+      return true;
+    },
+    GetCurrentTimeline: async () => timelineActiva
+  };
+
   return {
-    contexto: { resolve: timeline, timeline, mediaPool },
+    contexto: { resolve: timeline, timeline, mediaPool, project: proyecto },
+    timelineActiva: () => timelineActiva,
+    objetoDeLaTimeline: timeline,
     llamadas,
     pistas,
     pistasDeVideo,
+    llamadasDeFusion,
     marcasActuales: () => marcas,
     cabezalActual: () => cabezal,
     clon: () => clonImportado,
@@ -328,6 +530,9 @@ async function colocar(opciones: Opciones) {
   let desplazamientosPedidos: number[] = [];
   const resultado = await placer.colocarSrt(falso.contexto, {
     srtAbsoluto: "absoluto.srt",
+    placementMode: opciones.modo ?? "subtitles",
+    // El reloj entra por la petición: una prueba que dependa de la hora a la que se corra no sirve.
+    ahora: () => new Date(2026, 7, 19, 2, 40),
     srtRelativo: "relativo.srt",
     primerCueMs: PRIMER_CUE_MS,
     placement: {
@@ -795,19 +1000,291 @@ test("con dos fotogramas de hueco, la promesa del compositor sobrevive y se dice
   assert.match(linea!, /sobrevivió al redondeo/u);
 });
 
-test("Fusion se pregunta sin tocar nada, y «no contestó» no es lo mismo que «no hay a quién preguntar»", async () => {
-  const conFusion = await colocar({ hipotesis: "punto-in", clipDeVideo: "conFusion" });
-  assert.match(conFusion.lineas.find((texto) => texto.includes("¿se alcanza Fusion"))!,
-    /"alcanzable":true/u, "el método contestó: los rótulos son construibles desde el plugin");
+test("Fusion: se enumera lo que el objeto expone de verdad, y en el proyecto de pruebas se INTENTA escribir", async () => {
+  // La pregunta que decide los rótulos no es «existe SetInput» sino «se queda escrito». Mirar no
+  // basta, y por eso en el proyecto de pruebas la sonda escribe y RELEE. Fuera de él no toca nada:
+  // el texto de un rótulo del usuario es trabajo suyo.
+  const fuera = await colocar({ hipotesis: "punto-in", clipDeVideo: "conFusion" });
+  const lineaFuera = fuera.lineas.find((texto) => texto.includes("¿se alcanza Fusion"))!;
+  assert.match(lineaFuera, /"tieneSetInput":true/u, "se dice si el método está");
+  assert.match(lineaFuera, /GetInput/u, "y se enumera lo que la herramienta expone de verdad");
+  assert.doesNotMatch(lineaFuera, /"escribir"/u, "pero fuera del proyecto de pruebas NO se escribe");
+  assert.equal((fuera.contexto.project as { textoDelRotulo(): string }).textoDelRotulo(), "lo que había antes");
 
-  const sinFusion = await colocar({ hipotesis: "punto-in", clipDeVideo: "sinFusion" });
-  assert.match(sinFusion.lineas.find((texto) => texto.includes("¿se alcanza Fusion"))!,
-    /"alcanzable":false/u, "si el método no existe al otro lado del puente, se dice");
+  const dentro = await colocar({ hipotesis: "punto-in", clipDeVideo: "conFusion", proyectoDePruebas: true });
+  const lineaDentro = dentro.lineas.find((texto) => texto.includes("¿se alcanza Fusion"))!;
+  assert.match(lineaDentro, /"pego":true/u, "en el de pruebas se escribe y se comprueba releyendo");
+  assert.match(lineaDentro, /SE PUEDE ESCRIBIR/u, "y el veredicto se dice en palabras");
+
+  // El caso que sólo se ve releyendo: SetInput contesta pero el texto no se queda.
+  const miente = await colocar({
+    hipotesis: "punto-in", clipDeVideo: "conFusion", proyectoDePruebas: true, textoNoPega: true
+  });
+  assert.match(miente.lineas.find((texto) => texto.includes("¿se alcanza Fusion"))!, /"pego":false/u);
 
   const sinClips = await colocar({ hipotesis: "punto-in" });
-  assert.match(sinClips.lineas.find((texto) => texto.includes("¿se alcanza Fusion"))!,
-    /no hay ningún clip/u, "y sin clip al que preguntar no se concluye nada: eso no es un no");
+  const lineaSinClips = sinClips.lineas.find((texto) => texto.includes("¿se alcanza Fusion"))!;
+  assert.match(lineaSinClips, /"clipsMirados":0/u, "sin clips se dice que no había a quién preguntar");
+  assert.match(lineaSinClips, /no tenía a quién preguntar/u, "y en palabras, no sólo en un nulo");
+});
 
-  // Sólo lectura: la sonda no puede haber tocado la pista de vídeo de nadie.
-  assert.equal(conFusion.pistasDeVideo[0]!.length, 1, "el clip sigue ahí, ni uno más ni uno menos");
+test("la sonda de Fusion NO confunde «este clip no tiene composición» con «el puente no lo trae»", async () => {
+  /**
+   * El defecto del 20 de agosto de 2026, y la razón de que tres pasadas seguidas no midieran nada.
+   *
+   * La sonda filtraba por `GetFusionCompCount() > 0`. Cuando el método no existe en el puente,
+   * `llamarResolve` devuelve error, `Number(undefined)` es `NaN` y `NaN > 0` es falso: exactamente
+   * el mismo camino que un clip sin composición. El usuario arrastró un Text+ a la pista de vídeo 2,
+   * el registro lo vio —«video 2: 1 clip(s)»— y la sonda contestó «ningún clip con composición».
+   * Las dos respuestas llevan a decisiones opuestas: una dice «pon un Text+», la otra «la vía está
+   * cerrada». Confundirlas es peor que no medir.
+   */
+  const mudo = await colocar({ hipotesis: "punto-in", clipDeVideo: "sinMetodos" });
+  const lineaMuda = mudo.lineas.find((texto) => texto.includes("¿se alcanza Fusion"))!;
+  assert.match(lineaMuda, /"clipsMirados":1/u, "el clip se miró: no es que no hubiera ninguno");
+  assert.match(lineaMuda, /MÉTODO AUSENTE en el puente/u, "y el método ausente se llama por su nombre");
+
+  // Y el clip que SÍ contesta, y contesta que no tiene composición, se apunta distinto.
+  const vacio = await colocar({ hipotesis: "punto-in", clipDeVideo: "sinFusion" });
+  const lineaVacia = vacio.lineas.find((texto) => texto.includes("¿se alcanza Fusion"))!;
+  assert.match(lineaVacia, /contesta vacío/u, "contestó, y contestó que no hay composición");
+  assert.ok(!lineaVacia.includes(`"respuesta":"cuenta MÉTODO AUSENTE`), "no se le llama incomunicado");
+
+  /**
+   * Y la tercera, que es la que da la máquina de verdad: el método existe y **lanza** con el error
+   * de Resolve. Contarlo como método ausente habría enterrado la vía de los rótulos justo cuando la
+   * medición decía lo contrario.
+   */
+  const dijoQueNo = await colocar({ hipotesis: "punto-in", clipDeVideo: "resolveDiceQueNo" });
+  const lineaNo = dijoQueNo.lineas.find((texto) => texto.includes("¿se alcanza Fusion"))!;
+  assert.match(lineaNo, /Resolve dice que no/u, "el error de Resolve se cuenta como respuesta suya");
+  assert.ok(!lineaNo.includes(`"respuesta":"cuenta MÉTODO AUSENTE`), "y NO como método que falta");
+});
+
+test("si SetInput no está, se prueban los otros dos caminos antes de rendirse", async () => {
+  /**
+   * Lo que dio la máquina del usuario el 20 de agosto de 2026: la composición de Fusion llega entera
+   * —`AddTool`, `FindTool`, `FindToolByID`, `Execute`, `GetToolList`—, `FindToolByID("TextPlus")`
+   * devuelve la herramienta… y la herramienta **no trae `SetInput`**. Enumerada sólo enseña
+   * `UpdateWordAnimation`.
+   *
+   * Rendirse ahí habría enterrado la vía por un camino cerrado teniendo otros dos abiertos: las
+   * entradas de Fusion también se escriben como propiedad, y la composición trae `Execute`.
+   */
+  const porPropiedad = await colocar({
+    hipotesis: "punto-in", clipDeVideo: "conFusion", proyectoDePruebas: true, comoSeEscribe: "propiedad"
+  });
+  const lineaPropiedad = porPropiedad.lineas.find((t) => t.includes("¿se alcanza Fusion"))!;
+  assert.match(lineaPropiedad, /"pego":true/u, "escribió, aunque SetInput no estuviera");
+  assert.match(lineaPropiedad, /la entrada como propiedad/u, "y se dice POR DÓNDE, que es lo que hay que construir");
+  assert.equal(porPropiedad.contexto.project.textoDelRotulo(), "Sincro prueba de escritura");
+
+  const porExecute = await colocar({
+    hipotesis: "punto-in", clipDeVideo: "conFusion", proyectoDePruebas: true, comoSeEscribe: "execute"
+  });
+  const lineaExecute = porExecute.lineas.find((t) => t.includes("¿se alcanza Fusion"))!;
+  assert.match(lineaExecute, /"pego":true/u, "y por el guion de Fusion también");
+  assert.match(lineaExecute, /comp\.Execute/u, "con su nombre");
+
+  // Y si ninguno escribe, se dice que ninguno, no que uno.
+  const ninguno = await colocar({
+    hipotesis: "punto-in", clipDeVideo: "conFusion", proyectoDePruebas: true, comoSeEscribe: "ninguno"
+  });
+  const lineaNinguno = ninguno.lineas.find((t) => t.includes("¿se alcanza Fusion"))!;
+  assert.match(lineaNinguno, /"pego":false/u);
+  assert.match(lineaNinguno, /ninguno de los tres caminos escribió/u, "en palabras, y en plural");
+  assert.equal(ninguno.contexto.project.textoDelRotulo(), "lo que había antes", "y no se toca nada");
+});
+
+test("se vuelve a preguntar por el MediaPoolItem del rótulo, y llamando, no mirando", async () => {
+  /**
+   * D-057 concluyó que un Text+ insertado no tiene `MediaPoolItem`, y esa conclusión salió del mismo
+   * método que dio por muerto a `SetInput`: mirar en vez de pedir. La respuesta decide la vía entera
+   * —con plantilla, los cues van en UNA llamada a `AppendToTimeline`, que no ripplea; sin ella hay
+   * que insertarlos de uno en uno con un método que mueve el montaje—, así que se vuelve a medir.
+   */
+  const con = await colocar({
+    hipotesis: "punto-in", clipDeVideo: "conFusion", conPlantilla: true
+  });
+  const lineaCon = con.lineas.find((x) => x.includes("¿se alcanza Fusion"))!;
+  assert.match(lineaCon, /DEVUELVE elemento del Media Pool/u, "si la hay, se dice");
+  // `includes` y no una expresión regular: el `+` de «Text+» hay que escaparlo y ya se comió una vez.
+  assert.ok(lineaCon.includes("Text+ plantilla"), "y con su nombre, para poder buscarla");
+  assert.match(lineaCon, /UNA llamada a AppendToTimeline/u, "con la consecuencia dicha");
+
+  const sin = await colocar({ hipotesis: "punto-in", clipDeVideo: "conFusion" });
+  const lineaSin = sin.lineas.find((x) => x.includes("¿se alcanza Fusion"))!;
+  assert.match(lineaSin, /"GetMediaPoolItem":"contesta vacío"/u, "y si no la hay, también");
+  assert.match(lineaSin, /mueve el montaje/u, "con la consecuencia, que es la cara");
+});
+
+test("escribir en Fusion va entre Lock y Unlock, y el Unlock se hace pase lo que pase", async () => {
+  /**
+   * El síntoma del usuario, 20 de agosto de 2026: después de una pasada su timeline **parecía**
+   * desplazada y el cabezal caía desfasado del ratón esa misma cantidad; al cambiar de timeline y
+   * volver, ni lo uno ni lo otro. El registro lo confirmó: las posiciones del medio son idénticas
+   * fotograma a fotograma en seis pasadas. No se movió nada — se quedó vieja la vista.
+   *
+   * Cambiarle una entrada a una composición sin avisar deja a la interfaz repintando sobre un estado
+   * que ya no existe. `Lock`/`Unlock` es la manera que documenta Fusion de tocarla desde fuera, y
+   * `StartUndo`/`EndUndo` deja el cambio como UN paso de deshacer.
+   */
+  const escrito = await colocar({
+    hipotesis: "punto-in", clipDeVideo: "conFusion", proyectoDePruebas: true, comoSeEscribe: "propiedad"
+  });
+  assert.deepEqual(escrito.llamadasDeFusion, ["Lock", "StartUndo", "EndUndo", "Unlock", "UpdateViews"],
+    "se bloquea antes, se desbloquea después, y se le pide repintar");
+
+  /**
+   * Y si ningún camino escribe, el `Unlock` **también** tiene que ocurrir. Dejarle la composición
+   * bloqueada al usuario sería mucho peor que el desfase que esto viene a arreglar.
+   */
+  const fallido = await colocar({
+    hipotesis: "punto-in", clipDeVideo: "conFusion", proyectoDePruebas: true, comoSeEscribe: "ninguno"
+  });
+  assert.ok(fallido.llamadasDeFusion.includes("Unlock"), "el Unlock ocurre aunque no se escriba nada");
+  assert.equal(fallido.llamadasDeFusion.at(-1), "UpdateViews", "y el repintado es lo último");
+});
+
+test("el modo rótulos dice en el PANEL qué le falta, no sólo en el registro", async () => {
+  /**
+   * Sin esto, dos situaciones opuestas daban la misma pantalla: «falta que pongas un Text+» —que se
+   * arregla arrastrando uno— y «este puente no trae Fusion» —que no se arregla—. El usuario sólo lee
+   * el panel; hacerle abrir un registro para distinguirlas es no habérselo dicho.
+   */
+  const faltaRotulo = await colocar({
+    hipotesis: "punto-in", modo: "titles", clipDeVideo: "resolveDiceQueNo"
+  });
+  const nota = (faltaRotulo.resultado as { titlesProbeNote?: string }).titlesProbeNote ?? "";
+  assert.match(nota, /ninguno es un rótulo/u, "se dice que no hay rótulo que medir");
+  // Sin el `+` escapado, esta expresión pasaba comprobando «Tex» y una o más «t»: no comprobaba nada.
+  assert.ok(nota.includes("Effects > Titles > Text+"), "y dónde está el que hay que poner");
+
+  const puenteCerrado = await colocar({
+    hipotesis: "punto-in", modo: "titles", clipDeVideo: "sinMetodos"
+  });
+  const cerrada = (puenteCerrado.resultado as { titlesProbeNote?: string }).titlesProbeNote ?? "";
+  assert.match(cerrada, /no trae la API de Fusion/u, "y la vía cerrada se dice como cerrada");
+  assert.doesNotMatch(cerrada, /arrastra un Text/u, "sin pedirle un gesto que no arreglaría nada");
+});
+
+test("el inventario agrupa y NUNCA recorta las pistas de encima del montaje", async () => {
+  /**
+   * En la timeline del usuario la pista 1 tenía veintisiete trozos que contestan todos lo mismo, y
+   * el recorte a doce se los gastaba en repetir la misma línea: **el único clip interesante, el de
+   * la pista 2, se quedaba fuera**. Los rótulos caen arriba, así que lo de arriba va entero.
+   */
+  const muchos = await colocar({ hipotesis: "punto-in", clipDeVideo: "sinFusion", clipsDeRelleno: 30 });
+  const linea = muchos.lineas.find((texto) => texto.includes("¿se alcanza Fusion"))!;
+  assert.match(linea, /"clipsMirados":32/u, "se miran todos, no doce");
+  assert.match(linea, /"cuantos":32/u, "las 32 respuestas iguales se juntan en UNA sola línea");
+  assert.match(linea, /pista 2 · «el rótulo de arriba»/u, "y el clip de la pista 2 aparece SIEMPRE");
+});
+
+test("Ruta B · se vuelve a la original para limpiar, y el usuario acaba en el clon", async () => {
+  // El defecto del 19 de agosto de 2026: importar el clon cambia la secuencia activa, y con otra
+  // activa `DeleteClips` devuelve false sin borrar nada. El original se quedaba con los quince cues
+  // sueltos al final —cada pasada añadía otros quince— mientras el panel decía que estaba limpio.
+  const { resultado, pistas, llamadas, timelineActiva, clon, objetoDeLaTimeline } = await colocar({
+    hipotesis: "fijo",
+    puntoFijo: 300_000,
+    conRutaB: true
+  });
+
+  assert.equal(resultado.landedInClone, true, "el clon nace con los cues en su sitio");
+  assert.equal(pistas[0]!.length, 0, "y el ORIGINAL queda limpio de verdad, no en el papel");
+  assert.ok((resultado.removedMisplaced ?? 0) > 0, "los retirados se cuentan");
+
+  const vueltas = llamadas.filter((linea) => linea === "SetCurrentTimeline");
+  assert.equal(vueltas.length, 2, "dos: volver a la original para limpiar, y dejar al usuario en el clon");
+  assert.equal(await (timelineActiva() as { GetName(): Promise<string> }).GetName(), clon()!.nombre,
+    "se acaba EN el clon, que es donde están los subtítulos");
+  assert.notEqual(timelineActiva(), objetoDeLaTimeline, "y no en la original, que es sólo el respaldo");
+});
+
+test("Ruta B · los nombres se intercambian y la vieja se guarda en su carpeta", async () => {
+  // Pedido por el usuario el 19 de agosto de 2026 con el clon ya funcionando: el montaje del clon es
+  // copia exacta y los cues están en su fotograma, así que lo único que delataba que era «otra»
+  // timeline era el nombre de la pestaña. Y las viejas van juntas a una carpeta, no sueltas por ahí.
+  const { resultado, clon, contexto, llamadas } = await colocar({
+    hipotesis: "fijo", puntoFijo: 300_000, conRutaB: true
+  });
+  assert.equal(resultado.landedInClone, true);
+  assert.equal(clon()!.nombre, "Timeline 4", "el clon pasa a llamarse como la timeline del usuario");
+  assert.equal(resultado.backupName, "Timeline 4 · respaldo 2026-08-19 02-40",
+    "y la vieja lleva fecha y hora, para saber cuál es cuál cuando haya varias");
+  assert.equal(await (contexto.timeline as { GetName(): Promise<string> }).GetName(), resultado.backupName);
+
+  const carpetas = (contexto.project as { carpetas(): Map<string, string[]> }).carpetas();
+  assert.deepEqual(carpetas.get("Respaldos de timelines"), [resultado.backupName],
+    "la timeline vieja queda DENTRO de la carpeta de respaldos");
+  assert.ok(llamadas.includes("AddSubFolder(Respaldos de timelines)"), "que se crea la primera vez");
+});
+
+test("si el nombre del respaldo ya está cogido, se busca el siguiente en vez de rendirse", async () => {
+  // Dos pasadas en el mismo minuto: `SetName` exige nombre único y devuelve false si no lo es.
+  const { resultado } = await colocar({
+    hipotesis: "fijo", puntoFijo: 300_000, conRutaB: true, respaldoOcupado: true
+  });
+  assert.equal(resultado.backupName, "Timeline 4 · respaldo 2026-08-19 02-40 (2)");
+});
+
+test("si el clon no puede tomar el nombre, se DESHACE el cambio y nadie queda a medias", async () => {
+  // Dejar la original renombrada y el clon con el nombre viejo sería el peor de los mundos: dos
+  // timelines y ninguna llamándose como debería.
+  const { resultado, contexto, clon } = await colocar({
+    hipotesis: "fijo", puntoFijo: 300_000, conRutaB: true, clonNoAceptaNombre: true
+  });
+  assert.equal(await (contexto.timeline as { GetName(): Promise<string> }).GetName(), "Timeline 4",
+    "la original recupera su nombre");
+  assert.notEqual(clon()!.nombre, "Timeline 4", "y el clon se queda con el suyo");
+  assert.equal(resultado.backupName, "", "no se anuncia un intercambio que no ocurrió");
+  assert.equal(resultado.landedInClone, true, "pero los subtítulos siguen colocados y se dice");
+});
+
+test("el respaldo queda EXACTAMENTE como estaba: sin cues nuestros y sin la pista que creamos", async () => {
+  // Pedido por el usuario: «un respaldo con algo nuevo dentro no es un respaldo». Los cues ya se
+  // retiraban uno a uno por identidad; lo que quedaba era la pista de subtítulos vacía que el plugin
+  // crea al empezar cuando la timeline no tiene ninguna.
+  const { resultado, pistas } = await colocar({
+    hipotesis: "fijo", puntoFijo: 300_000, conRutaB: true, sinPistaDeSubtitulos: true
+  });
+  assert.equal(resultado.landedInClone, true, "los subtítulos están en el clon");
+  assert.equal(pistas.length, 0, "y la pista que creamos desaparece: el respaldo vuelve a como estaba");
+  assert.equal(resultado.backupClean, true, "y se dice, porque es la garantía que se prometió");
+});
+
+test("una pista de subtítulos del usuario NO se borra, aunque quede vacía", async () => {
+  // La pista sólo se retira si la creó el plugin. Una del usuario es suya aunque no tenga nada.
+  const { resultado, pistas, llamadas } = await colocar({
+    hipotesis: "fijo", puntoFijo: 300_000, conRutaB: true
+  });
+  assert.equal(resultado.landedInClone, true);
+  assert.equal(pistas.length, 1, "la pista del usuario sigue ahí");
+  assert.ok(!llamadas.some((linea) => linea.startsWith("DeleteTrack")), "ni se intenta borrarla");
+});
+
+test("modo rótulos: no se coloca, no se clona y NO se toca la timeline", async () => {
+  // El usuario eligió rótulos Text+ **para que su timeline no se duplique**. Colocar como subtítulos
+  // «mientras tanto» hace justo lo contrario de lo que pidió: le clona la timeline, le cambia los
+  // nombres y le mueve la pestaña. Mientras los rótulos no existan, esta vía entrega el SRT y ya.
+  const { resultado, pistas, llamadas, contexto, lineas } = await colocar({
+    hipotesis: "fijo", puntoFijo: 300_000, conRutaB: true, modo: "titles"
+  });
+
+  assert.equal(resultado.titlesPending, true, "se dice que los rótulos quedaron pendientes");
+  assert.equal(resultado.placed, false);
+  assert.ok(!resultado.landedInClone, "NADA de clonar: es lo que pidió al elegir rótulos");
+  assert.equal(resultado.imported, true, "pero el SRT sí queda en el Media Pool, que es lo entregable");
+  assert.equal(pistas[0]!.length, 0, "ni un cue en la timeline");
+  assert.ok(!llamadas.some((linea) => linea.startsWith("AppendToTimeline")), "ni se intenta colocar");
+  assert.ok(!llamadas.includes("Export(1)"), "ni se exporta ningún DRT");
+  assert.ok(!llamadas.includes("SetCurrentTimeline"), "ni se le cambia la timeline abierta");
+
+  // Y las sondas SÍ corren: el modo rótulos es justo el que necesita saber si Fusion deja escribir,
+  // y durante una tanda entera fue el único que no lo medía, porque salía antes de preguntarlo.
+  assert.ok(lineas.some((linea) => linea.includes("MAPA · de dónde sale cada fotograma")), "el mapa se mide");
+  assert.ok(lineas.some((linea) => linea.includes("se alcanza Fusion desde el plugin")), "y Fusion también");
+  assert.equal(await (contexto.timeline as { GetName(): Promise<string> }).GetName(), "Timeline 4",
+    "y su timeline conserva el nombre: no hay respaldo ni intercambio");
 });

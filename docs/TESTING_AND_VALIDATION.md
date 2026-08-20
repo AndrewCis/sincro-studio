@@ -6,7 +6,7 @@
 
 ```text
 pnpm check         PASS
-pnpm test          PASS — 584 TypeScript: 583 pasan, 1 saltada
+pnpm test          PASS — 594 TypeScript: 593 pasan, 1 saltada
 pnpm test:python   PASS — 117/117 Python (20 + 90 + 7 en tres grupos)
 pnpm build         PASS
 ```
@@ -56,6 +56,8 @@ Estas pruebas no equivalen a ejecutar Cohere/Qwen/Hy-MT2 completos ni a consumir
 | `nle-bridge.test.ts` | token loopback, offset y progreso | Integración local |
 | `nle-core.test.ts` | diálogo/música/SFX y timecode/drop-frame | Unitaria |
 | `resolve-placement.test.ts` · sondeo | las tres preguntas de P1-23 sin Resolve: que el clipInfo **completo** se pruebe primero y lleve rango, que sin saber la duración esas formas **no se intenten**, que un SRT enrutado a una pista de vídeo **pare la colocación en seco**, que la separación entre cues se mida en fotogramas y se denuncie un hueco de uno, y que la sonda de Fusion sea de sólo lectura | Doble de Resolve con pistas de vídeo y cues espaciables |
+| `resolve-rotulos.test.ts` (19 pruebas) | el motor de rótulos Text+ contra un Resolve simulado: que el `clipInfo` lleve la duración del cue y cierre los huecos cortos; que **el primer rótulo sea la sonda** y, si cae fuera de sitio o si el segundo mueve al primero, se retire TODO; que un lote a medias no deje media tanda; que repetir la pasada no duplique; que el texto se empareje por fotograma y no por el orden de la lista; que **asignar a un envoltorio nuevo no cuente como escribir**; y que si `Execute` falla empaquetando la vuelta, el texto entre por `RunScript` | Doble con Fusion, Media Pool, pistas de vídeo, bloqueo de pistas y `SetData`/`GetData` |
+| ~~`nle-rotulos.test.ts`~~ (retirada con la PoC, D-058) | la prueba de concepto de los rótulos Text+ contra un Resolve simulado: que **fuera del proyecto «Sincro test» no ejecute ni una llamada**, que caiga al title normal si no hay Fusion title, que un texto que no pega se detecte **releyendo**, que sin `MediaPoolItem` no intente colocar, que un `recordFrame` ignorado se diga con su desfase, y que **pase lo que pase nunca tumbe la colocación** | Doble con Fusion, Media Pool y pistas de vídeo |
 | `nle-drt.test.ts` | el módulo DRT: ZIP propio de ida y vuelta, mover cues todo-o-nada, ambigüedad que no toca nada, y que los `Start` de vídeo/audio no se rozan aunque coincidan en número | Unitaria sobre DRT sintéticos con la estructura real medida |
 | `nle-plugins.test.ts` | estructura, estilo compacto y aislamiento/restauración, y el panel ejecutado de verdad sobre un DOM falso: que **pregunte** antes de bajar la precisión y que las tres respuestas hagan cosas distintas —cancelar no transcribe nada—, que no pregunte cuando no hay nada que decidir, y que al terminar diga que terminó | Estática + el renderer real en un `vm`; no host NLE real |
 | `provider-contracts.test.ts` | puntuación segura y TXT | Unitaria |

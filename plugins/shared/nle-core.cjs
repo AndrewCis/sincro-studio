@@ -35,6 +35,45 @@ function recommendTrackSelection(tracks) {
 const SUFIJO_SUBTITULADA = " · subtitulada";
 
 /**
+ * La carpeta del Media Pool donde se guardan las timelines que quedan de respaldo.
+ *
+ * Una sola para todas, pedido por el usuario: subtitular varias veces no puede llenarle la raíz del
+ * Media Pool de timelines viejas. Se crea la primera vez y después se reutiliza.
+ */
+const CARPETA_DE_RESPALDOS = "Respaldos de timelines";
+
+/**
+ * El sello de fecha y hora del respaldo: `2026-08-19 02-40`.
+ *
+ * Ordena solo —año, mes, día, hora— y no lleva dos puntos, que en un nombre de timeline se leen
+ * como timecode y confunden. Se pasa la fecha por parámetro para que esto sea una función pura y
+ * la prueba no dependa del reloj de quien la corra.
+ */
+function backupStamp(fecha) {
+  const dos = (numero) => String(numero).padStart(2, "0");
+  const cuando = fecha instanceof Date && !Number.isNaN(fecha.getTime()) ? fecha : new Date(0);
+  return `${cuando.getFullYear()}-${dos(cuando.getMonth() + 1)}-${dos(cuando.getDate())}`
+    + ` ${dos(cuando.getHours())}-${dos(cuando.getMinutes())}`;
+}
+
+/**
+ * Cómo se llama la timeline ORIGINAL cuando el clon le quita el nombre.
+ *
+ * El clon nace con los cues en su fotograma y la original queda de respaldo. Intercambiar los
+ * nombres es lo que hace que, para el usuario, sea **su** timeline la que acabó subtitulada: la
+ * pestaña se llama igual que antes. La original no se borra ni se toca por dentro; cambia de nombre
+ * —con la fecha y la hora, para saber cuál es cuál cuando haya varios— y se guarda en su carpeta.
+ *
+ * `SetName` de Resolve **exige que el nombre sea único** y devuelve false si no lo es. Con fecha y
+ * hora el choque es improbable, pero dos pasadas en el mismo minuto lo consiguen, así que queda el
+ * contador: quien decide si un nombre está libre es el llamante, que es quien puede preguntar.
+ */
+function backupTimelineName(nombre, fecha, intento = 1) {
+  const base = `${timelineBaseName(nombre)} · respaldo ${backupStamp(fecha)}`;
+  return intento <= 1 ? base : `${base} (${intento})`;
+}
+
+/**
  * El nombre base de una timeline, sin los sufijos que este plugin le haya puesto antes.
  *
  * Sin esto, subtitular un clon daría «Patio tuerca · subtitulada · subtitulada», y a la tercera
@@ -923,6 +962,9 @@ const api = {
   recommendTrackSelection,
   renderOutputVerdict,
   sanitizeTimelineName,
+  backupStamp,
+  backupTimelineName,
+  CARPETA_DE_RESPALDOS,
   subtitledTimelineName,
   timelineBaseName,
   trackRoleLabel,

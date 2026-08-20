@@ -72,6 +72,19 @@
         opciones son de las que se tocan una vez y no se vuelven a mirar. Un <details> nativo evita
         JavaScript de apertura y conserva el teclado y el lector de pantalla gratis.
       -->
+        <!--
+          Cómo se colocan es la primera decisión, no una preferencia escondida: cambia lo que le pasa
+          a la timeline del usuario. Y el aviso va DEBAJO y cambia con la elección, porque «se creará
+          una copia de tu timeline» es exactamente lo que nadie espera y nadie lee si está de antemano.
+        -->
+      <section class="compact-settings placement-mode">
+        <label><span>Cómo colocar</span><select id="placement-mode">
+          <option value="subtitles">Pista de subtítulos</option>
+          <option value="titles">Rótulos Text+ (en pruebas)</option>
+        </select></label>
+        <p id="placement-mode-note" class="options-note"></p>
+      </section>
+
       <details id="subtitle-options" class="options">
         <summary>Opciones de subtítulos</summary>
         <div class="options-grid">

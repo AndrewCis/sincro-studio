@@ -65,6 +65,18 @@ test("Resolve plugin stays compact, dark, and restores track state", async () =>
   // El experimento de D-049 se enciende colocando desde Edit, y las muestras de la Ruta B salen en
   // la misma pasada para no gastarle otra sesión al usuario.
   assert.match(main, /OpenPage\("edit"\)/u);
+  /**
+   * **Y al terminar NO se le devuelve a Deliver.**
+   *
+   * Pedido por el usuario el 20 de agosto de 2026: «después de crear los subtítulos de fusion en la
+   * línea de tiempo, te manda a la pestaña de export». El render abre Deliver para sacar el audio,
+   * así que cuando la colocación pregunta «¿dónde estabas?» la respuesta ya viene contaminada. Y hay
+   * un lazo: una pasada le deja en Deliver, la siguiente lo lee como suyo y le vuelve a dejar ahí.
+   *
+   * Sus subtítulos acaban de aparecer en la timeline y Deliver no los enseña. Se queda en Edit.
+   */
+  assert.ok(main.includes('const eraNuestra = paginaAntes === "deliver"'), "Deliver se reconoce como página nuestra");
+  assert.ok(main.includes("&& !eraNuestra"), "y no se restaura al terminar");
   assert.match(main, /exportarMuestrasDeTimeline/u);
   assert.match(main, /EXPORT_DRT/u);
   assert.match(main, /EXPORT_FCPXML_1_10/u);
@@ -78,6 +90,17 @@ test("Resolve plugin stays compact, dark, and restores track state", async () =>
    */
   assert.match(main, /replace\(\/\^\\ufeff\/u, ""\)/u, "el BOM se quita antes de parsear");
   assert.match(main, /engine\.json no se pudo interpretar/u, "y un engine.json ilegible se registra");
+  /**
+   * **H · El preset de render del usuario se le devuelve.**
+   *
+   * El plugin carga «Audio Only» para sacar el WAV y le dejaba eso puesto en la página Deliver: la
+   * siguiente vez que el usuario exportara su vídeo, exportaba sólo audio. No hay llamada que lea el
+   * preset actual, así que se congelan sus ajustes en uno temporal y se le recargan al terminar.
+   */
+  assert.ok(main.includes("SaveAsNewRenderPreset(PRESET_DEL_USUARIO)"), "se guardan sus ajustes antes");
+  assert.ok(main.includes("LoadRenderPreset(PRESET_DEL_USUARIO)"), "y se le devuelven al terminar");
+  assert.ok(main.includes("DeleteRenderPreset(PRESET_DEL_USUARIO)"), "sin dejarle el temporal en la lista");
+
   const instalador = await source("scripts/install-resolve-plugin.ps1");
   assert.match(instalador, /UTF8Encoding\(\$false\)/u, "el instalador escribe engine.json sin BOM");
   assert.doesNotMatch(instalador, /engine\.json"\) -Encoding utf8/u, "Set-Content -Encoding utf8 pone BOM");
@@ -142,6 +165,69 @@ test("Resolve plugin stays compact, dark, and restores track state", async () =>
     "la casilla comparte fila con Precisión en vez de cruzar las dos columnas"
   );
 
+  /**
+   * **F · El instalador PODA lo que ya no existe.**
+   *
+   * Copiar sin borrar deja módulos zombis en ProgramData: al retirar el módulo de los rótulos —el que
+   * insertaba rótulos con ripple y movía el montaje del usuario— el archivo siguió instalado después
+   * de reinstalar. Ya no lo llamaba nadie, pero ahí estaba. Lo que se retira del código tiene que
+   * desaparecer también de la máquina.
+   */
+  assert.ok(
+    instalador.includes("Remove-Item -LiteralPath $sobrante.FullName"),
+    "el instalador tiene que borrar los módulos que ya no existen"
+  );
+  assert.ok(
+    instalador.includes("$sharedNames -notcontains $sobrante.Name"),
+    "y sólo los que ya no están en el repositorio, no los buenos"
+  );
+  /**
+   * **G · Cómo colocar se elige en el panel, y el aviso aparece DESPUÉS de elegir.**
+   *
+   * «Tu timeline se sustituye por una copia» es exactamente lo que nadie espera, y hasta ahora sólo
+   * se contaba al terminar, cuando ya había pasado. Un aviso escrito de antemano en la documentación
+   * no lo lee nadie: éste vive pegado al desplegable que lo decide y cambia con la elección.
+   */
+  assert.match(html, /<select id="placement-mode">/u, "el desplegable de modo existe");
+  assert.match(html, /value="subtitles"/u, "con la pista de subtítulos");
+  assert.match(html, /value="titles"/u, "y con los rótulos Text+");
+  assert.match(html, /id="placement-mode-note"/u, "y el sitio donde vive el aviso");
+  assert.ok(panel.includes("AVISOS_DE_COLOCACION"), "el panel tiene un aviso por modo");
+  assert.match(panel, /se sustituye por una copia idéntica/u, "y el de subtítulos dice lo que pasa de verdad");
+  assert.match(panel, /EN PRUEBAS/u, "y el de rótulos no promete lo que todavía no hace");
+  /**
+   * Y **no** promete colocar subtítulos. Lo prometió durante tres pasadas del usuario, después de que
+   * el modo dejara de tocar la timeline: leía «esta pasada colocará subtítulos», no veía aparecer nada
+   * y concluyó que no transcribía. Sí transcribía. El aviso era lo que mentía.
+   */
+  /**
+   * Actualizado el 20 de agosto de 2026: el modo ya coloca, así que el aviso dice lo que va a hacer
+   * —pista de vídeo NUEVA, sin copiar la timeline— y sigue sin prometer de más: dice que el primer
+   * rótulo se comprueba y que si no cae donde toca se retira solo.
+   */
+  assert.ok(panel.includes("pista de vídeo NUEVA"), "el aviso dice dónde van a caer los rótulos");
+  assert.ok(panel.includes("se retira solo"), "y qué pasa si el primero no cae donde toca");
+  assert.ok(!panel.includes("esta pasada colocará subtítulos"), "y no promete lo contrario de lo que hace");
+  /**
+   * **Y el desenlace de los rótulos NO promete Ctrl+Z.** El deshacer de Fusion agrupa la escritura de
+   * UNA composición, no las N colocaciones: prometer una tecla que no lo deshace todo es peor que no
+   * decir nada. Lo que sí es cierto, y lo hace el propio motor, es retirar la tanda anterior.
+   */
+  const desenlaceDeRotulos = panel.slice(panel.indexOf("rótulos Text+ colocados"), panel.indexOf("rótulos Text+ colocados") + 700);
+  assert.ok(desenlaceDeRotulos.length > 0, "el panel cuenta el desenlace de los rótulos");
+  assert.ok(!desenlaceDeRotulos.includes("Ctrl+Z"), "sin prometer un deshacer que no deshace todo");
+  /**
+   * Y avisa cuando no había marcas In/Out. Sin ellas el tramo arranca en el cabezal, los rótulos
+   * aparecen más tarde de lo esperado y lo anterior no se transcribe: el usuario lo vivió como un
+   * fallo de los rótulos —«aparece con un delay al inicio»— cuando habían caído exactos.
+   */
+  assert.ok(panel.includes("no tenías marcas In/Out"), "el panel avisa de que no había marcas");
+  assert.ok(panel.includes("result.sinMarcas"), "y lo decide con el dato del motor, no adivinando");
+  // Trozo corto: el texto vive partido entre concatenaciones y una frase larga se rompe al reformatear.
+  assert.ok(desenlaceDeRotulos.includes("esta tanda se retira"), "y con lo que sí es cierto");
+  assert.ok(panel.includes("opciones.placementMode = modoDeColocacion()"), "la elección viaja con la petición");
+  assert.match(main, /placementMode: request\.placementMode === "titles" \? "titles" : "subtitles"/u,
+    "y llega al motor saneada, no tal cual venga");
   /** **E · Opciones de subtítulos en el panel**, plegadas para no engordarlo (invariante 11). */
   assert.match(html, /<details id="subtitle-options"/u);
   assert.match(html, /id="chars-per-line"/u);
@@ -394,6 +480,14 @@ interface PanelRun {
   message: string;
   state: string;
   fallbackDisabled: boolean;
+  /** Si la barra de progreso quedó escondida al terminar. */
+  barraOculta: boolean;
+  /** Simula que el usuario vuelve al panel a mitad del trabajo. */
+  volverAlPanel(): void;
+  /** El estado del botón AHORA, no cuando terminó. */
+  botonDesactivado(): boolean;
+  /** El mensaje AHORA, para comprobar que nadie lo pisa. */
+  mensajeAhora(): string;
   /** El texto de la pregunta que salió antes de empezar, si salió alguna. */
   pregunta: string;
   /** Los botones que ofreció esa pregunta, en orden. */
@@ -413,6 +507,10 @@ interface PanelRun {
  */
 async function runResolvePanel(options: {
   precision: string;
+  /** La transcripción no termina nunca: deja el panel con un trabajo en marcha, a propósito. */
+  enCurso?: boolean;
+  /** La transcripción revienta, como reventó de verdad por falta de memoria. */
+  falla?: string;
   fallbackChecked?: boolean;
   provider?: string;
   result?: Record<string, unknown>;
@@ -464,8 +562,9 @@ async function runResolvePanel(options: {
       return elements.get(selector.replace("#", "")) ?? fakeElement();
     }
   };
+  const escuchasDeVentana = new Map<string, Listener>();
   const window = {
-    addEventListener: () => {},
+    addEventListener: (name: string, fn: Listener) => { escuchasDeVentana.set(name, fn); },
     // El panel monta un ResizeObserver sobre el contenido; aquí se guarda su callback para poder
     // simular que el contenido cambió de alto.
     ResizeObserver: class {
@@ -488,6 +587,10 @@ async function runResolvePanel(options: {
       ...(options.preflight ? { preflight: () => Promise.resolve(options.preflight) } : {}),
       transcribe: (request: Record<string, unknown>) => {
         sent.push(request);
+        // Con `enCurso`, la transcripción se queda colgada a propósito: es el único momento en el
+        // que el foco puede hacer daño, y por tanto el único en el que se puede probar.
+        if (options.enCurso) return new Promise(() => {});
+        if (options.falla) return Promise.reject(new Error(options.falla));
         return Promise.resolve({
           srtPath: "C:/salida/timeline.srt",
           cueCount: 12,
@@ -521,13 +624,20 @@ async function runResolvePanel(options: {
     assert.ok(elegido, `ninguna opción coincide con ${String(options.responde)}: ${opciones.join(" | ")}`);
     elegido.fire("click");
   }
-  await enMarcha;
+  // Con el trabajo a medias no se espera: la gracia de esa prueba es mirar el panel MIENTRAS
+  // corre, y esperar una transcripción que no termina nunca colgaría la suite.
+  if (!options.enCurso) await enMarcha;
 
   return {
     sent: sent[0] ?? {},
     message: elements.get("message")!.textContent,
     state: elements.get("message")!.dataset.state ?? "",
     fallbackDisabled: elements.get("precision-fallback")!.disabled,
+    barraOculta: elements.get("progress-card")!.hidden === true,
+    /** Para poder simular que el usuario vuelve al panel a mitad del trabajo. */
+    volverAlPanel: () => escuchasDeVentana.get("focus")?.({}),
+    botonDesactivado: () => elements.get("transcribe")!.disabled,
+    mensajeAhora: () => elements.get("message")!.textContent,
     pregunta,
     opciones,
     transcripciones: sent.length,
@@ -853,4 +963,35 @@ test("el panel distingue colocado, mal colocado y no colocado, y nunca anuncia l
   });
   assert.equal(sinMarcas.state, "error");
   assert.match(sinMarcas.message, /Alt\+I y Alt\+O/u);
+});
+
+test("volver al panel a mitad del trabajo no lo reactiva ni le borra el mensaje", async () => {
+  // Reportado por el usuario, y son dos síntomas del mismo defecto: el panel relee el contexto al
+  // recuperar el foco —correcto, porque las marcas se ponen en Resolve, no aquí— y eso, con un
+  // trabajo en marcha, reactivaba el botón (parecía terminado, con la barra aún corriendo) y
+  // **borraba el mensaje**, incluido el error que explicaba el fallo: la pasada parecía no haber
+  // ocurrido nunca.
+  const panel = await runResolvePanel({ precision: "float16", enCurso: true });
+
+  assert.equal(panel.botonDesactivado(), true, "durante el trabajo el botón está gris");
+  const antes = panel.mensajeAhora();
+
+  panel.volverAlPanel();
+  await new Promise((done) => { setTimeout(done, 0); });
+
+  assert.equal(panel.botonDesactivado(), true, "y sigue gris después de volver al panel");
+  assert.equal(panel.mensajeAhora(), antes, "y el mensaje sigue siendo el del trabajo, no se pisa");
+});
+
+test("si el trabajo muere, la barra se va y el error se queda", async () => {
+  // La barra se quedaba clavada en el porcentaje donde hubiera fallado y eso se lee como «sigue
+  // trabajando». El usuario lo describió literalmente: «se congela ahí». Pasó de verdad tres veces
+  // seguidas con el motor local muriéndose por memoria.
+  const panel = await runResolvePanel({
+    precision: "float16",
+    falla: "El proceso se quedó sin memoria del sistema, no del acelerador."
+  });
+  assert.equal(panel.state, "error");
+  assert.match(panel.message, /sin memoria del sistema/u, "el porqué se queda escrito");
+  assert.equal(panel.barraOculta, true, "y la barra desaparece: un progreso parado invita a esperar");
 });
