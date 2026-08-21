@@ -24,12 +24,20 @@ import {
   configureRuntimeLayout,
   detectComputeCapabilities,
   huggingFaceCacheDirectory,
+  probeNvidiaDriverVersion,
   pythonRuntimeCandidates,
   resolvePluginInstallArguments,
   resolvePluginInstallPlan,
+  resolvePythonExecutable,
+  runtimeLayout,
+  selectTorchVariants,
   sidecarDirectory
 } from "../../../packages/platform-core/src/index.js";
-import { inspectPythonRuntime } from "../../../packages/python-runtime/src/index.js";
+import {
+  inspectPythonRuntime,
+  installPythonRuntime,
+  installWorkerDependencies
+} from "../../../packages/python-runtime/src/index.js";
 import {
   DEFAULT_TRANSCRIPTION_PRECISION,
   isTranscriptionPrecision
@@ -70,6 +78,9 @@ import type {
   DesktopStudioRecomposeRequest,
   DesktopStudioSaveRequest,
   DesktopDiagnosticRequest,
+  DesktopLocalEngineProgress,
+  DesktopLocalEngineResult,
+  DesktopLocalEngineStatus,
   DesktopNlePluginResult
 } from "./contracts.js";
 import { conformStudioSession } from "./conform-job.js";
@@ -1332,6 +1343,86 @@ function registerIpc(): void {
         });
       });
     });
+  });
+  /**
+   * **Instalar el motor local: descargar Python, sus componentes y la variante de GPU de PyTorch.**
+   *
+   * Puesto el 20 de agosto de 2026, y cierra un callejón sin salida que llevaba abierto desde el 2:
+   * `installPythonRuntime` e `installWorkerDependencies` estaban escritas y probadas, **y no las
+   * llamaba nadie**. El mensaje que ve el usuario cuando falta el motor —«Instálalo desde
+   * Configuración → Modelos»— apuntaba a un sitio donde no había nada que lo instalara.
+   *
+   * Son unos 2,7 GB y entre diez y treinta minutos, así que hay tres cosas que no son opcionales:
+   * progreso real, poder cancelar, y **no dejar que se instale dos veces a la vez**.
+   */
+  let instalacionDelMotor: AbortController | null = null;
+
+  ipcMain.handle("engine:status", async (): Promise<DesktopLocalEngineStatus> => {
+    const directory = pythonRuntimeCandidates().at(-1)!;
+    const runtime = await inspectPythonRuntime(directory);
+    const driverVersion = await probeNvidiaDriverVersion();
+    return {
+      status: runtime.status,
+      detail: runtime.detail,
+      directory,
+      // Cuál se usaría, dicho ANTES de descargar nada: son 2,7 GB y el usuario decide sabiendo.
+      gpuVariant: selectTorchVariants(driverVersion)[0]?.label ?? null,
+      driverVersion
+    };
+  });
+
+  ipcMain.handle("engine:cancel", (): boolean => {
+    if (!instalacionDelMotor) return false;
+    instalacionDelMotor.abort();
+    return true;
+  });
+
+  ipcMain.handle("engine:install", async (event): Promise<DesktopLocalEngineResult> => {
+    if (instalacionDelMotor) {
+      return { ok: false, message: "Ya hay una instalación del motor en marcha.", gpuVariant: null };
+    }
+    const controller = new AbortController();
+    instalacionDelMotor = controller;
+    const avisar = (progress: DesktopLocalEngineProgress) => event.sender.send("engine:progress", progress);
+    try {
+      const directory = pythonRuntimeCandidates().at(-1)!;
+      const driverVersion = await probeNvidiaDriverVersion();
+      const variantes = selectTorchVariants(driverVersion);
+
+      await installPythonRuntime({
+        targetDirectory: directory,
+        signal: controller.signal,
+        onProgress: avisar
+      });
+
+      const resultado = await installWorkerDependencies({
+        pythonPath: resolvePythonExecutable(directory),
+        requirementsPath: join(runtimeLayout().resources, "workers", "local-asr", "requirements.txt"),
+        torchVariants: variantes,
+        signal: controller.signal,
+        onProgress: avisar
+      });
+
+      return {
+        ok: true,
+        message: resultado.torchVariant
+          ? `Motor local instalado con PyTorch para ${resultado.torchVariant.label}.`
+          : "Motor local instalado en modo CPU: no se encontró una tarjeta NVIDIA compatible.",
+        gpuVariant: resultado.torchVariant?.label ?? null
+      };
+    } catch (error) {
+      /**
+       * Cancelar no es fallar, y decirlo como fallo es mentirle al usuario sobre lo que acaba de
+       * hacer él mismo. Lo que queda a medias se completa al reintentar: pip y el descomprimido son
+       * idempotentes, así que no hay que limpiar nada.
+       */
+      if (controller.signal.aborted) {
+        return { ok: false, message: "Instalación cancelada. Lo descargado se conserva y se retoma al reintentar.", gpuVariant: null };
+      }
+      return { ok: false, message: error instanceof Error ? error.message : String(error), gpuVariant: null };
+    } finally {
+      instalacionDelMotor = null;
+    }
   });
   ipcMain.handle("external:open", async (_event, value: unknown) => {
     await shell.openExternal(allowedExternalUrl(value));

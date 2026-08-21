@@ -391,6 +391,69 @@ export function huggingFaceCacheDirectory(root?: string): string {
     : join(layout.resources, "workers", "local-asr", ".cache", "huggingface");
 }
 
+/* ------------------------------------------------------------------------------------------------
+ * Qué variante de PyTorch instalar.
+ *
+ * **El problema que esto resuelve, y no es pequeño.** El `torch` de PyPI trae la variante de CPU.
+ * Instalarlo sin más deja un «motor local» que no toca la tarjeta: funciona, tarda horas y no
+ * avisa de por qué. Para la de GPU hay que pedir el índice propio de PyTorch, y **hay uno por
+ * versión de CUDA** — así que hay que elegir, y elegir mal es un fallo de instalación de 2,7 GB.
+ *
+ * **Cómo se elige, y por qué así.** Cada variante de CUDA exige una versión mínima del controlador
+ * de NVIDIA; los números de abajo son los de la tabla de compatibilidad de NVIDIA para Windows. Se
+ * ordenan de más nueva a más vieja y se prueban en ese orden.
+ *
+ * **Y hay una red, a propósito.** Esos mínimos son conocimiento que puede envejecer, y el índice de
+ * PyTorch puede no publicar una variante para una versión concreta de `torch`. Por eso no se
+ * devuelve *una* variante sino la **lista de candidatas**: si la primera falla, se prueba la
+ * siguiente. Un dato de la tabla que quede desfasado cuesta un intento, no la instalación.
+ * ---------------------------------------------------------------------------------------------- */
+
+export interface TorchVariant {
+  /** Cómo lo llama PyTorch en la ruta de su índice: `cu129`, `cu126`… */
+  id: string;
+  indexUrl: string;
+  /** Versión mínima del controlador de NVIDIA en Windows. */
+  minimumDriver: number;
+  label: string;
+}
+
+export const TORCH_CUDA_VARIANTS: readonly TorchVariant[] = [
+  { id: "cu129", indexUrl: "https://download.pytorch.org/whl/cu129", minimumDriver: 580, label: "CUDA 12.9" },
+  { id: "cu126", indexUrl: "https://download.pytorch.org/whl/cu126", minimumDriver: 528, label: "CUDA 12.6" },
+  { id: "cu118", indexUrl: "https://download.pytorch.org/whl/cu118", minimumDriver: 452, label: "CUDA 11.8" }
+];
+
+/** `561.09` → `561.09`. `null` cuando nvidia-smi no contestó o contestó algo que no es un número. */
+export function parseNvidiaDriverVersion(raw: string | null | undefined): number | null {
+  const match = /(\d+)(?:\.(\d+))?/u.exec(String(raw ?? "").trim());
+  if (!match) return null;
+  const version = Number(`${match[1]}.${match[2] ?? "0"}`);
+  return Number.isFinite(version) ? version : null;
+}
+
+/**
+ * Las variantes que este controlador admite, de más nueva a más vieja.
+ *
+ * Sin controlador —sin tarjeta NVIDIA, o `nvidia-smi` ausente— se devuelve la lista **vacía**, que
+ * no es lo mismo que «prueba con la más vieja»: sin GPU no hay que descargar 2,7 GB de una variante
+ * de CUDA que no se va a poder usar. Ese caso es el de CPU, y el llamante tiene que decirlo.
+ */
+export function selectTorchVariants(driverVersion: number | null): TorchVariant[] {
+  if (driverVersion === null) return [];
+  return TORCH_CUDA_VARIANTS.filter((variante) => driverVersion >= variante.minimumDriver);
+}
+
+/** La versión del controlador de NVIDIA instalado, o `null` si no hay tarjeta o no contesta. */
+export async function probeNvidiaDriverVersion(): Promise<number | null> {
+  const result = await runCommand("nvidia-smi", [
+    "--query-gpu=driver_version",
+    "--format=csv,noheader,nounits"
+  ]).catch(() => null);
+  if (!result || result.exitCode !== 0) return null;
+  return parseNvidiaDriverVersion(result.stdout.split(/\r?\n/u)[0]);
+}
+
 async function probeNvidiaDevice(): Promise<NvidiaDevice | null> {
   const result = await runCommand("nvidia-smi", [
     "--query-gpu=name,memory.total,memory.used,memory.free",

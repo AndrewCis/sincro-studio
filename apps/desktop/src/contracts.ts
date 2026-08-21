@@ -320,6 +320,38 @@ export interface DesktopDiagnosticRequest {
   };
 }
 
+/**
+ * Estado del motor local: si está, qué le falta, y con qué variante de GPU se instalaría.
+ *
+ * Existe porque hasta el 20 de agosto de 2026 **la aplicación no podía instalarlo**. Las funciones
+ * estaban escritas y probadas, y no las llamaba nadie; el mensaje de error mandaba al usuario a
+ * «Configuración → Modelos», donde no había nada que lo instalara. Un callejón sin salida.
+ */
+export interface DesktopLocalEngineStatus {
+  status: "ready" | "incomplete" | "missing";
+  detail: string;
+  /** Dónde vive, o vivirá. Se enseña porque son varios gigas y el usuario tiene derecho a saber dónde. */
+  directory: string;
+  /** La variante de CUDA que se usaría, o `null` si no hay tarjeta NVIDIA y quedaría en CPU. */
+  gpuVariant: string | null;
+  driverVersion: number | null;
+}
+
+/** Cómo va la instalación del motor. Llega por `engine:progress` mientras dura. */
+export interface DesktopLocalEngineProgress {
+  stage: "download" | "extract" | "dependencies";
+  /** `null` cuando no se puede medir: una barra inventada miente peor que no tenerla. */
+  fraction: number | null;
+  detail: string;
+}
+
+export interface DesktopLocalEngineResult {
+  ok: boolean;
+  message: string;
+  /** Con qué variante quedó, o `null` si en CPU. */
+  gpuVariant: string | null;
+}
+
 /** Cómo fue el intento de instalar el plugin de un NLE. */
 export interface DesktopNlePluginResult {
   ok: boolean;
@@ -708,6 +740,17 @@ export interface SincroDesktopApi {
    * cuál de las tres le pasó, y son tres arreglos distintos.
    */
   installResolvePlugin(): Promise<DesktopNlePluginResult>;
+  localEngineStatus(): Promise<DesktopLocalEngineStatus>;
+  /**
+   * Descarga e instala el motor local. Son unos 2,7 GB y entre diez y treinta minutos.
+   *
+   * **Nunca lanza**: quedarse sin disco, sin red o con un índice de PyTorch que no publica la
+   * variante son situaciones normales con arreglos distintos, y una excepción no distingue entre
+   * ellas. El progreso llega por `onLocalEngineProgress`.
+   */
+  installLocalEngine(): Promise<DesktopLocalEngineResult>;
+  cancelLocalEngineInstall(): Promise<boolean>;
+  onLocalEngineProgress(listener: (progress: DesktopLocalEngineProgress) => void): () => void;
   openExternal(url: string): Promise<void>;
   cancelJob(jobId: string): Promise<boolean>;
   openOutput(path: string): Promise<void>;

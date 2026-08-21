@@ -13,6 +13,7 @@
  * gigabytes.
  */
 
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { access, mkdir, readdir, rename, rm } from "node:fs/promises";
@@ -301,64 +302,228 @@ export async function installPythonRuntime(
   return inspectPythonRuntime(options.targetDirectory);
 }
 
-export interface InstallDependenciesOptions {
-  pythonPath: string;
-  requirementsPath: string;
-  /** Índice de PyTorch con la variante de CUDA correspondiente. */
-  torchIndexUrl?: string;
-  signal?: AbortSignal;
-  onProgress?: (progress: PythonInstallProgress) => void;
+/* ------------------------------------------------------------------------------------------------
+ * Progreso de pip.
+ *
+ * **Sin esto, instalar el motor local son entre diez y treinta minutos de pantalla congelada.** Son
+ * unos 2,7 GB entre `torch` y sus compañeros, y `runCommand` no devuelve nada hasta que el proceso
+ * termina: el usuario vería «Instalando la variante de GPU de PyTorch» inmóvil y sin porcentaje.
+ * Este proyecto ya sabe cómo acaba eso —lo dijo con estas palabras: «se congela ahí»— y un progreso
+ * parado es la peor de las tres opciones, peor que llegar al 100 % y peor que desaparecer, porque
+ * invita a esperar algo que ya no va a pasar.
+ *
+ * `pip --progress-bar raw` existe justo para esto: en vez de dibujar una barra con caracteres de
+ * control —que además desaparece cuando la salida es una tubería y no una consola— emite líneas
+ * sueltas y legibles.
+ * ---------------------------------------------------------------------------------------------- */
+
+/** Bytes descargados y totales de una línea de `pip --progress-bar raw`. `null` si no es una. */
+export function readPipProgress(line: string): { downloaded: number; total: number } | null {
+  const match = /^Progress\s+(\d+)\s+of\s+(\d+)\s*$/u.exec(line.trim());
+  if (!match) return null;
+  const downloaded = Number(match[1]);
+  const total = Number(match[2]);
+  // Un total de cero llegaría como `Infinity` al dividir, y una fracción infinita pinta una barra
+  // llena mintiendo justo al principio, que es cuando el usuario más necesita creerse lo que ve.
+  if (!Number.isFinite(downloaded) || !Number.isFinite(total) || total <= 0) return null;
+  return { downloaded, total };
 }
 
 /**
- * Instala las dependencias del worker.
+ * Qué está haciendo pip, en una frase para el usuario. `null` para el ruido.
  *
- * `torch` se reinstala desde el índice de PyTorch porque el paquete de PyPI trae la variante de CPU:
- * instalar sólo desde PyPI dejaría un motor «local» que no usa la GPU y tardaría horas sin avisar.
+ * Se traduce a propósito: el usuario no tiene por qué leer inglés para saber si su descarga avanza.
+ * Y se dice **qué** se está bajando, porque «Instalando…» durante media hora no distingue un trabajo
+ * que avanza de uno atascado.
+ */
+export function describePipLine(line: string): string | null {
+  const limpia = line.trim();
+  const bajando = /^(?:Downloading|Obtaining)\s+(\S+?)(?:-[\d.]+.*)?\.(?:whl|tar\.gz)/u.exec(limpia);
+  if (bajando) return `Descargando ${bajando[1]}`;
+  const instalando = /^Installing collected packages:\s*(.+)$/u.exec(limpia);
+  if (instalando) {
+    const paquetes = instalando[1]!.split(",").map((nombre) => nombre.trim()).filter(Boolean);
+    return `Instalando ${paquetes.length} componente${paquetes.length === 1 ? "" : "s"}`;
+  }
+  if (/^Successfully installed/u.test(limpia)) return "Componentes instalados";
+  if (/^Collecting\s+(\S+)/u.test(limpia)) return `Resolviendo ${/^Collecting\s+(\S+)/u.exec(limpia)![1]}`;
+  return null;
+}
+
+/**
+ * Ejecuta un proceso informando de cada línea según sale, en vez de al terminar.
+ *
+ * `runCommand` acumula y devuelve al final, que es lo correcto para una llamada de medio segundo y
+ * lo peor posible para una de media hora. Aquí se emite según llega, y se conserva sólo la cola de
+ * `stderr` para el mensaje de error: guardar 2,7 GB de salida en memoria para poder enseñar las
+ * últimas veinte líneas sería absurdo.
+ */
+const COLA_DE_ERROR = 4_000;
+
+export async function runCommandStreaming(
+  executable: string,
+  args: string[],
+  onLine: (line: string) => void,
+  signal?: AbortSignal
+): Promise<{ exitCode: number; stderrTail: string }> {
+  return new Promise((entregar, rechazar) => {
+    const child = spawn(executable, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], signal });
+    let stderrTail = "";
+    let pendiente = "";
+    const repartir = (chunk: string) => {
+      pendiente += chunk;
+      const lineas = pendiente.split(/\r?\n/u);
+      // La última puede estar a medias: se guarda para el trozo siguiente.
+      pendiente = lineas.pop() ?? "";
+      for (const linea of lineas) onLine(linea);
+    };
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", repartir);
+    child.stderr.on("data", (chunk: string) => {
+      stderrTail = (stderrTail + chunk).slice(-COLA_DE_ERROR);
+      repartir(chunk);
+    });
+    child.once("error", rechazar);
+    child.once("close", (code: number | null) => {
+      if (pendiente.trim()) onLine(pendiente);
+      entregar({ exitCode: code ?? -1, stderrTail });
+    });
+  });
+}
+
+export interface TorchVariantChoice {
+  id: string;
+  indexUrl: string;
+  label: string;
+}
+
+export interface InstallDependenciesOptions {
+  pythonPath: string;
+  requirementsPath: string;
+  /**
+   * Variantes de CUDA a probar, de la más nueva a la más vieja. **Vacío significa CPU**, y es una
+   * respuesta legítima —una máquina sin tarjeta NVIDIA— no un olvido del llamante.
+   */
+  torchVariants?: readonly TorchVariantChoice[];
+  signal?: AbortSignal;
+  onProgress?: (progress: PythonInstallProgress) => void;
+  /**
+   * Cómo se ejecuta cada llamada a pip. Inyectable **para poder probar el reintento entre variantes
+   * sin descargar 2,7 GB por la red**: esa es justo la parte que no se puede verificar leyendo, y
+   * dejarla sin prueba era dejar sin red la única rama que existe para cuando algo va mal.
+   */
+  run?: typeof runCommandStreaming;
+}
+
+export interface InstallDependenciesResult {
+  /** Qué variante quedó instalada, o `null` si se quedó en la de CPU. */
+  torchVariant: TorchVariantChoice | null;
+  /** Las que se intentaron y fallaron, con su motivo. Vacío en el caso normal. */
+  discarded: Array<{ id: string; reason: string }>;
+}
+
+/**
+ * Instala las dependencias del worker, informando por el camino.
+ *
+ * **Tres decisiones, y las tres salen de fallos concretos:**
+ *
+ * 1. **Se informa línea a línea.** Son unos 2,7 GB y entre diez y treinta minutos; con la versión
+ *    anterior —que esperaba a que el proceso terminara— el usuario habría visto un texto inmóvil
+ *    todo ese rato. En este proyecto eso ya pasó y se describió como «se congela ahí».
+ * 2. **`torch` se reinstala desde el índice de PyTorch.** El paquete de PyPI trae la variante de
+ *    CPU: instalar sólo desde PyPI deja un «motor local» que no usa la tarjeta, tarda horas y no
+ *    dice por qué.
+ * 3. **Se prueban varias variantes de CUDA, en orden.** Los mínimos de controlador envejecen y el
+ *    índice puede no publicar una variante para una versión concreta de `torch`. Si la primera
+ *    falla se prueba la siguiente, y sólo se da por perdida cuando fallan todas — con los motivos
+ *    de cada una, no con el de la última.
  */
 export async function installWorkerDependencies(
   options: InstallDependenciesOptions
-): Promise<void> {
-  const report = (detail: string) =>
-    options.onProgress?.({ stage: "dependencies", fraction: null, detail });
+): Promise<InstallDependenciesResult> {
+  const ejecutar = options.run ?? runCommandStreaming;
+  const report = (detail: string, fraction: number | null = null) =>
+    options.onProgress?.({ stage: "dependencies", fraction, detail });
+
+  /** Traduce cada línea de pip a progreso, y se calla el ruido. */
+  const seguir = (linea: string) => {
+    const avance = readPipProgress(linea);
+    if (avance) {
+      report(ultimoDetalle, avance.downloaded / avance.total);
+      return;
+    }
+    const frase = describePipLine(linea);
+    if (frase) {
+      ultimoDetalle = frase;
+      report(frase, null);
+    }
+  };
+  let ultimoDetalle = "Preparando el motor local";
 
   report("Actualizando pip");
-  const upgrade = await runCommand(options.pythonPath, ["-m", "pip", "install", "--upgrade", "pip"], options.signal);
+  const upgrade = await ejecutar(
+    options.pythonPath,
+    ["-m", "pip", "install", "--upgrade", "pip", "--progress-bar", "raw"],
+    seguir,
+    options.signal
+  );
   if (upgrade.exitCode !== 0) {
-    throw new PythonRuntimeError(`No se pudo preparar pip: ${upgrade.stderr.trim().slice(-500)}`, "dependencies_failed");
+    throw new PythonRuntimeError(`No se pudo preparar pip: ${upgrade.stderrTail.trim().slice(-500)}`, "dependencies_failed");
   }
 
-  report("Instalando componentes del motor local");
-  const requirements = await runCommand(
+  ultimoDetalle = "Instalando componentes del motor local";
+  report(ultimoDetalle);
+  const requirements = await ejecutar(
     options.pythonPath,
-    ["-m", "pip", "install", "--requirement", options.requirementsPath],
+    ["-m", "pip", "install", "--requirement", options.requirementsPath, "--progress-bar", "raw"],
+    seguir,
     options.signal
   );
   if (requirements.exitCode !== 0) {
     throw new PythonRuntimeError(
-      `No se pudieron instalar los componentes: ${requirements.stderr.trim().slice(-500)}`,
+      `No se pudieron instalar los componentes: ${requirements.stderrTail.trim().slice(-500)}`,
       "dependencies_failed"
     );
   }
 
-  if (options.torchIndexUrl) {
-    report("Instalando la variante de GPU de PyTorch");
-    const torch = await runCommand(
+  const variantes = options.torchVariants ?? [];
+  const discarded: Array<{ id: string; reason: string }> = [];
+  for (const variante of variantes) {
+    ultimoDetalle = `Instalando PyTorch para ${variante.label}`;
+    report(ultimoDetalle);
+    const torch = await ejecutar(
       options.pythonPath,
       [
         "-m", "pip", "install", "--force-reinstall", "--no-deps",
         "torch==2.10.0", "torchaudio==2.10.0",
-        "--index-url", options.torchIndexUrl
+        "--index-url", variante.indexUrl,
+        "--progress-bar", "raw"
       ],
+      seguir,
       options.signal
     );
-    if (torch.exitCode !== 0) {
-      throw new PythonRuntimeError(
-        `No se pudo instalar PyTorch con soporte de GPU: ${torch.stderr.trim().slice(-500)}`,
-        "dependencies_failed"
-      );
-    }
+    if (torch.exitCode === 0) return { torchVariant: variante, discarded };
+    discarded.push({ id: variante.id, reason: torch.stderrTail.trim().slice(-300) });
+    report(`${variante.label} no sirvió; se prueba la siguiente`);
   }
+
+  if (variantes.length > 0) {
+    /**
+     * Todas fallaron. **No se deja pasar en silencio con la de CPU puesta**: un motor local que no
+     * usa la tarjeta tarda horas y el usuario no tendría forma de saber por qué, que es justo el
+     * fallo que esta función existe para evitar.
+     */
+    throw new PythonRuntimeError(
+      `Ninguna variante de PyTorch para GPU se pudo instalar (${discarded.map((x) => x.id).join(", ")}). `
+      + `Último motivo: ${discarded.at(-1)?.reason ?? "desconocido"}`,
+      "dependencies_failed"
+    );
+  }
+
+  // Sin variantes que probar: es una máquina sin tarjeta NVIDIA y queda la de CPU, dicho y no supuesto.
+  report("Motor local instalado en modo CPU: no se encontró una tarjeta NVIDIA");
+  return { torchVariant: null, discarded };
 }
 
 /** Calcula el `sha256` de un archivo. Se usa para fijar el checksum del catálogo. */

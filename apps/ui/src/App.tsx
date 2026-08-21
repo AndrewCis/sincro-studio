@@ -24,6 +24,9 @@ import type {
   DesktopStoragePlan,
   DesktopStorageUsage,
   DesktopStudioCue,
+  DesktopLocalEngineProgress,
+  DesktopLocalEngineResult,
+  DesktopLocalEngineStatus,
   DesktopNlePluginResult,
   DesktopStudioDocument,
   DesktopStudioSaveFormat,
@@ -36,6 +39,7 @@ import { AZURE_UI_COPY } from "./azure-i18n.js";
 import { AUDIO_CHANNEL_UI_COPY } from "./audio-channel-i18n.js";
 import { EXPORT_UI_COPY } from "./export-i18n.js";
 import { MODELS_UI_COPY } from "./models-i18n.js";
+import { ENGINE_COPY } from "./engine-i18n.js";
 import { NLE_COPY } from "./nle-i18n.js";
 import { STORAGE_UI_COPY } from "./storage-i18n.js";
 import {
@@ -330,6 +334,18 @@ export function App() {
    * en pantalla a propósito: el plugin no aparece hasta reiniciar Resolve, así que si el mensaje se
    * borrase solo, el usuario no tendría ninguna forma de saber si llegó a instalarse.
    */
+  /**
+   * El motor local: su estado, su progreso y el desenlace.
+   *
+   * Las tres piezas viven separadas porque significan cosas distintas y se borran en momentos
+   * distintos: el estado se relee, el progreso sólo existe mientras dura, y el desenlace se queda en
+   * pantalla hasta la siguiente vez —son entre diez y treinta minutos y el usuario puede no estar
+   * mirando cuando termine—.
+   */
+  const [engineStatus, setEngineStatus] = useState<DesktopLocalEngineStatus | null>(null);
+  const [engineProgress, setEngineProgress] = useState<DesktopLocalEngineProgress | null>(null);
+  const [engineResult, setEngineResult] = useState<DesktopLocalEngineResult | null>(null);
+  const [engineInstalling, setEngineInstalling] = useState(false);
   const [nlePluginState, setNlePluginState] = useState<"idle" | "working">("idle");
   const [nlePluginResult, setNlePluginResult] = useState<DesktopNlePluginResult | null>(null);
   const [models, setModels] = useState<DesktopModelsSnapshot | null>(null);
@@ -408,6 +424,7 @@ export function App() {
   const exportCopy = EXPORT_UI_COPY[uiLanguage];
   const modelsCopy = MODELS_UI_COPY[uiLanguage];
   const nleCopy = NLE_COPY[uiLanguage];
+  const engineCopy = ENGINE_COPY[uiLanguage];
   const qcCopy = QC_UI_COPY[uiLanguage];
   const precisionCopy = PRECISION_UI_COPY[uiLanguage];
   // Las cifras que se enseñan salen del catálogo medido, nunca del texto traducido, y se escriben
@@ -656,6 +673,29 @@ export function App() {
    * guardar, borrar y elegir sustituyen la instantánea completa. Es lo que evita que la lista siga
    * enseñando un perfil que ya se borró.
    */
+  const refreshEngine = useCallback(async () => {
+    if (window.sincro) setEngineStatus(await window.sincro.localEngineStatus());
+  }, []);
+
+  const installLocalEngine = useCallback(async () => {
+    if (!window.sincro) return;
+    setEngineInstalling(true);
+    setEngineResult(null);
+    setEngineProgress(null);
+    try {
+      setEngineResult(await window.sincro.installLocalEngine());
+    } finally {
+      /**
+       * En `finally` y borrando el progreso: si el botón se quedara en «Instalando…» tras un fallo
+       * del puente, el usuario no podría ni reintentar. Y un progreso que sobrevive al final se lee
+       * como que sigue trabajando.
+       */
+      setEngineInstalling(false);
+      setEngineProgress(null);
+      void refreshEngine();
+    }
+  }, [refreshEngine]);
+
   const installResolvePlugin = useCallback(async () => {
     setNlePluginState("working");
     try {
@@ -716,7 +756,17 @@ export function App() {
     // Se leen una vez al arrancar y no al abrir la pestaña: el estudio también los necesita, y llegar
     // allí con la lista vacía dejaría el reporte sin perfil hasta la primera medición.
     void refreshQcProfiles();
-  }, [refreshQcProfiles]);
+    void refreshEngine();
+  }, [refreshQcProfiles, refreshEngine]);
+
+  /**
+   * El progreso del motor local, mientras dura la instalación.
+   *
+   * Se suscribe al montar y no al pulsar: son entre diez y treinta minutos, el usuario puede irse a
+   * otra pestaña y volver, y perderse los avisos por el camino dejaría la barra clavada donde
+   * estuviera — que es exactamente lo que este proyecto ya sabe que se lee como «se colgó».
+   */
+  useEffect(() => window.sincro?.onLocalEngineProgress(setEngineProgress), []);
 
   useEffect(() => {
     // Capabilities are read once: a machine does not grow a GPU while the window is open.
@@ -2197,6 +2247,45 @@ export function App() {
             <div className="settings-info export-safe"><Icon name="lock"/><span><strong>{exportCopy.originalSafe}</strong><small>{copy.noRecompress}</small></span></div>
           </div>}
           {settingsTab === "models" && <div className="models-settings">
+            {/*
+              El motor va ARRIBA de los modelos, y no es cosmético: sin intérprete los modelos no
+              sirven para nada, y el mensaje que ve el usuario cuando falta —«Instálalo desde
+              Configuración → Modelos»— apunta aquí. Hasta hoy apuntaba a un sitio vacío.
+            */}
+            <fieldset className="engine-setting">
+              <legend>{engineCopy.title}</legend>
+              <p>{engineCopy.intro}</p>
+              <p className="engine-state">
+                <strong>
+                  {engineStatus?.status === "ready" ? engineCopy.statusReady
+                    : engineStatus?.status === "incomplete" ? engineCopy.statusIncomplete
+                    : engineCopy.statusMissing}
+                </strong>
+                {engineStatus?.detail && <small>{engineStatus.detail}</small>}
+              </p>
+              {/*
+                Con qué variante se instalaría, ANTES de descargar 2,7 GB. Y si no hay tarjeta se
+                dice que quedaría en CPU y qué significa: descubrirlo después de media hora de
+                descarga y de una transcripción de horas es la peor forma de enterarse.
+              */}
+              {engineStatus && (engineStatus.gpuVariant
+                ? <small className="engine-note">{engineCopy.willUse}: {engineStatus.gpuVariant}</small>
+                : <small className="engine-note engine-warning">{engineCopy.cpuOnly}</small>)}
+              {engineStatus?.directory && <small className="engine-note">{engineCopy.location}: {engineStatus.directory}</small>}
+              {engineInstalling && engineProgress && <div className="engine-progress">
+                <div className="progress-track"><i style={{ width: `${Math.round((engineProgress.fraction ?? 0) * 100)}%` }}/></div>
+                <small>{engineProgress.detail}{engineProgress.fraction !== null && ` · ${Math.round(engineProgress.fraction * 100)} %`}</small>
+              </div>}
+              <div className="engine-buttons">
+                <button type="button" onClick={() => { void installLocalEngine(); }} disabled={engineInstalling || !desktopAvailable}>
+                  {engineInstalling ? engineCopy.installing : engineCopy.install}
+                </button>
+                {engineInstalling && <button type="button" className="secondary-button" onClick={() => { void window.sincro?.cancelLocalEngineInstall(); }}>
+                  {engineCopy.cancel}
+                </button>}
+              </div>
+              {engineResult && <p className={engineResult.ok ? "engine-ok" : "engine-error"}>{engineResult.message}</p>}
+            </fieldset>
             <p className="models-intro">{modelsCopy.intro}</p>
             <div className="models-summary">
               <span>{modelsCopy.cacheLocation}: <code>{models?.cacheRoot ?? "—"}</code></span>

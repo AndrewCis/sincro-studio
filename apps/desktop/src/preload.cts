@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { AzureDeviceCodePrompt, AzureSettingsInput, DesktopConformProgress, DesktopJobProgress, DesktopModelProgress, DesktopRetentionPolicy, DesktopStorageCategory, RemoteMediaProgress, SincroDesktopApi, StartLocalJobRequest } from "./contracts.js";
+import type { AzureDeviceCodePrompt, AzureSettingsInput, DesktopConformProgress, DesktopJobProgress, DesktopLocalEngineProgress, DesktopModelProgress, DesktopRetentionPolicy, DesktopStorageCategory, RemoteMediaProgress, SincroDesktopApi, StartLocalJobRequest } from "./contracts.js";
 
 const api: SincroDesktopApi = {
   getComputeCapabilities: () => ipcRenderer.invoke("compute:capabilities"),
@@ -62,6 +62,14 @@ const api: SincroDesktopApi = {
   connectAzureAccount: () => ipcRenderer.invoke("azure:account:connect"),
   disconnectAzure: () => ipcRenderer.invoke("azure:disconnect"),
   installResolvePlugin: () => ipcRenderer.invoke("nle:install-resolve-plugin"),
+  localEngineStatus: () => ipcRenderer.invoke("engine:status"),
+  installLocalEngine: () => ipcRenderer.invoke("engine:install"),
+  cancelLocalEngineInstall: () => ipcRenderer.invoke("engine:cancel"),
+  onLocalEngineProgress: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: DesktopLocalEngineProgress) => listener(progress);
+    ipcRenderer.on("engine:progress", handler);
+    return () => ipcRenderer.removeListener("engine:progress", handler);
+  },
   openExternal: (url: string) => ipcRenderer.invoke("external:open", url) as Promise<void>,
   cancelJob: (jobId) => ipcRenderer.invoke("job:cancel", jobId) as Promise<boolean>,
   openOutput: (path) => ipcRenderer.invoke("artifact:open", path) as Promise<void>,

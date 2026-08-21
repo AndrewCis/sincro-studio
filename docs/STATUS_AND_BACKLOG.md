@@ -301,7 +301,9 @@ Dos fallos reales que sólo aparecieron al ejecutarlo:
 
 **Hecho el 20 de agosto de 2026** (D-075): el **plugin de DaVinci Resolve viaja dentro del paquete** —no estaba, y con él toda la integración era inalcanzable sin el repositorio— y se instala desde Configuración › General, no durante la instalación, porque el script exige el SDK de Resolve. Corregida la trampa del `engine.json`, que apuntaba al ejecutable suponiendo que está junto a los archivos: instalado no lo está. Y dos fallos en la propia comprobación de equipo limpio: `--user-data-dir` se ignoraba —así que llevaba desde el 2 de agosto ejecutando el paquete contra los datos reales del usuario— y no se leía lo que la aplicación decía al morir. `clean-machine-check` da 20/20 con la aplicación del repositorio abierta.
 
-**Falta:** ejecutar la instalación completa de `torch` con CUDA (unos 2,7 GB), que no se ha probado end-to-end, y la firma de código, que necesita certificado.
+**Hecho el 20 de agosto de 2026** (D-076): **el motor local ya se puede instalar desde la aplicación**, en Configuración › Modelos, que es donde el mensaje de error llevaba mandando desde agosto sin que hubiera nada allí. Antes las funciones existían y no las llamaba nadie. Ahora: progreso real por línea de pip, elección de la variante de CUDA según el controlador —con reintento a la siguiente si falla—, cancelación, y fallo explícito si ninguna variante de GPU entra en vez de dejar la de CPU en silencio.
+
+**Falta:** ejecutar la instalación completa de `torch` con CUDA (unos 2,7 GB) **con la red de verdad**, y la firma de código, que necesita certificado.
 
 **Nota de entorno:** empaquetar exige `pnpm` en el `PATH`. electron-builder lo detecta por el lockfile y lo invoca para leer el árbol de dependencias; si no está, falla con `No JSON content found in output`, que no da ninguna pista del motivo real.
 

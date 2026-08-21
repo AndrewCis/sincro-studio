@@ -12,8 +12,10 @@ import {
   pythonExecutableCandidates,
   pythonExecutableIn,
   pythonRuntimeCandidates,
+  parseNvidiaDriverVersion,
   resolvePluginInstallArguments,
   resolvePluginInstallPlan,
+  selectTorchVariants,
   resolveRuntimeLayout,
   sidecarDirectory,
   virtualEnvironmentPython,
@@ -238,4 +240,49 @@ test("el plugin de Resolve se instala desde donde esté la aplicación, y con el
   assert.equal(conLanzador[conLanzador.indexOf("-Launcher") + 1], "C:\\App\\Sincro Studio.exe");
   assert.ok(conLanzador.includes("-NonInteractive"), "nada de esto puede abrir una pregunta en consola");
   assert.ok(!resolvePluginInstallArguments(enDesarrollo).includes("-Launcher"));
+});
+
+test("la variante de PyTorch se elige por el controlador, y se devuelven todas las que valen", () => {
+  /**
+   * El `torch` de PyPI trae la variante de **CPU**. Instalarlo sin más deja un «motor local» que no
+   * toca la tarjeta: funciona, tarda horas y no avisa de por qué. Para la de GPU hay que pedir el
+   * índice propio de PyTorch, y hay uno por versión de CUDA — así que hay que elegir, y elegir mal
+   * es un fallo de instalación de 2,7 GB.
+   *
+   * **Se devuelve la LISTA y no una sola**, y eso es la red: los mínimos de controlador son
+   * conocimiento que puede envejecer, y el índice de PyTorch puede no publicar una variante para
+   * una versión concreta de `torch`. Si la primera falla se prueba la siguiente, así que un dato
+   * desfasado cuesta un intento y no la instalación.
+   */
+  const modernas = selectTorchVariants(610.74);
+  assert.deepEqual(modernas.map((v) => v.id), ["cu129", "cu126", "cu118"], "de más nueva a más vieja");
+
+  const intermedio = selectTorchVariants(530);
+  assert.deepEqual(intermedio.map((v) => v.id), ["cu126", "cu118"], "un controlador viejo no ve las nuevas");
+
+  const antiguo = selectTorchVariants(460);
+  assert.deepEqual(antiguo.map((v) => v.id), ["cu118"]);
+
+  /**
+   * Sin controlador la lista va **vacía**, que no es lo mismo que «prueba con la más vieja»: sin
+   * tarjeta no hay que descargar 2,7 GB de una variante de CUDA que no se va a poder usar.
+   */
+  assert.deepEqual(selectTorchVariants(null), [], "sin tarjeta no se descarga una variante de CUDA");
+  assert.deepEqual(selectTorchVariants(400), [], "y un controlador por debajo de todo, tampoco");
+
+  // Y todas apuntan al índice de PyTorch, no a PyPI, que es el error que esto existe para evitar.
+  for (const variante of modernas) {
+    assert.ok(variante.indexUrl.startsWith("https://download.pytorch.org/whl/"), variante.indexUrl);
+    assert.ok(variante.indexUrl.endsWith(variante.id), "la ruta del índice y el identificador van juntos");
+  }
+});
+
+test("la versión del controlador se lee aunque nvidia-smi conteste con adornos", () => {
+  assert.equal(parseNvidiaDriverVersion("561.09"), 561.09);
+  assert.equal(parseNvidiaDriverVersion("  610.74  "), 610.74);
+  assert.equal(parseNvidiaDriverVersion("572"), 572, "sin decimales también es una versión");
+  // Sin tarjeta, `nvidia-smi` no existe y el llamante recibe null: no puede confundirse con un cero.
+  assert.equal(parseNvidiaDriverVersion(null), null);
+  assert.equal(parseNvidiaDriverVersion(""), null);
+  assert.equal(parseNvidiaDriverVersion("N/A"), null, "nvidia-smi contesta esto en máquinas virtuales");
 });

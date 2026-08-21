@@ -80,3 +80,50 @@ test("la carpeta de datos se puede pedir por línea de órdenes, y sin pedirla e
     "sin pedirla, la carpeta sigue siendo la de siempre"
   );
 });
+
+test("el motor local se puede instalar desde donde el mensaje de error dice que se instala", () => {
+  /**
+   * El callejón sin salida que esto cierra, abierto desde el 2 de agosto de 2026 hasta el 20:
+   * `installPythonRuntime` e `installWorkerDependencies` estaban escritas y probadas, **y no las
+   * llamaba nadie**. Cuando faltaba el motor, la aplicación decía «Instálalo desde Configuración →
+   * Modelos», y en Configuración › Modelos no había nada que lo instalara.
+   *
+   * La guarda tiene tres partes porque son tres agujeros distintos, y cerrar uno solo no vale:
+   * que exista el manejador, que la interfaz lo llame, y que el bloque viva en la pestaña a la que
+   * el mensaje apunta. Un botón perfecto en la pestaña equivocada deja el callejón igual de cerrado
+   * para quien siga la instrucción.
+   */
+  const main = readFileSync(path.join(ROOT, "apps/desktop/src/main.ts"), "utf8");
+  const app = readFileSync(path.join(ROOT, "apps/ui/src/App.tsx"), "utf8");
+
+  assert.ok(main.includes('ipcMain.handle("engine:install"'), "hay quien instale");
+  assert.ok(main.includes('ipcMain.handle("engine:cancel"'), "y se puede cancelar: son 2,7 GB");
+  assert.ok(main.includes("installWorkerDependencies({"), "y llama de verdad al instalador");
+  assert.ok(main.includes("selectTorchVariants(driverVersion)"), "con la variante que admita el equipo");
+
+  assert.ok(app.includes("window.sincro.installLocalEngine()"), "la interfaz lo llama");
+  assert.ok(app.includes('className="engine-setting"'), "y tiene su bloque");
+
+  /**
+   * Y el bloque está en la pestaña de modelos, que es a la que el mensaje manda. Se comprueba por
+   * posición: el bloque tiene que aparecer DESPUÉS de la apertura de esa pestaña y ANTES de la
+   * siguiente, porque si estuviera en otra el usuario seguiría sin encontrarlo.
+   */
+  /**
+   * Se ancla en la APERTURA DEL RENDER de la pestaña, no en la cadena `settingsTab === "models"` a
+   * secas: esa aparece antes en la fila de botones, y con ella la comprobación pasaba igual con el
+   * bloque mudado a otra pestaña. Lo comprobó una mutación, que es para lo que sirven.
+   *
+   * Y se exige **proximidad**, no sólo orden: el bloque es lo primero de la pestaña porque sin
+   * intérprete los modelos no sirven de nada, y «está en algún punto más abajo» no es eso.
+   */
+  const aperturaModelos = app.indexOf('{settingsTab === "models" && <div className="models-settings">');
+  const bloqueMotor = app.indexOf('className="engine-setting"');
+  assert.ok(aperturaModelos >= 0, "la pestaña de modelos se dibuja en algún sitio");
+  assert.ok(bloqueMotor > aperturaModelos, "el bloque va DENTRO de Modelos, no antes");
+  assert.ok(
+    bloqueMotor - aperturaModelos < 600,
+    `el bloque tiene que abrir la pestaña, y está ${bloqueMotor - aperturaModelos} caracteres más abajo`
+  );
+  assert.ok(main.includes("Instálalo desde Configuración → Modelos"), "el mensaje sigue apuntando ahí");
+});

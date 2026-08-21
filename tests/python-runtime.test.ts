@@ -9,7 +9,11 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 import {
   derivePythonRuntimeState,
+  describePipLine,
   installPythonRuntime,
+  installWorkerDependencies,
+  readPipProgress,
+  runCommandStreaming,
   PythonRuntimeError,
   PYTHON_RUNTIME_CATALOG,
   REQUIRED_WORKER_MODULES,
@@ -177,4 +181,148 @@ test("un archivo con checksum distinto no llega a extraerse", async (context) =>
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
+});
+
+test("el progreso de pip se lee, y una descarga de 2,7 GB deja de ser una pantalla congelada", () => {
+  /**
+   * Instalar el motor local son entre diez y treinta minutos y unos 2,7 GB, y hasta ahora la única
+   * señal era un texto inmóvil: `runCommand` no devuelve nada hasta que el proceso termina. Este
+   * proyecto ya sabe cómo acaba eso —el usuario lo describió como «se congela ahí»—, y un progreso
+   * parado es peor que ninguno, porque invita a esperar algo que ya no va a pasar.
+   */
+  assert.deepEqual(readPipProgress("Progress 1024 of 2048"), { downloaded: 1024, total: 2048 });
+  assert.deepEqual(readPipProgress("  Progress 0 of 2700000000  "), { downloaded: 0, total: 2700000000 });
+
+  /**
+   * Un total de cero llegaría como `Infinity` al dividir, y una fracción infinita pinta una barra
+   * llena mintiendo justo al principio, que es cuando el usuario más necesita creerse lo que ve.
+   */
+  assert.equal(readPipProgress("Progress 5 of 0"), null, "un total de cero no es progreso");
+  assert.equal(readPipProgress("Downloading torch-2.10.0-cp312-win_amd64.whl (2.7 GB)"), null);
+  assert.equal(readPipProgress(""), null);
+});
+
+test("lo que pip dice se traduce a una frase, y el ruido se calla", () => {
+  /**
+   * Se dice **qué** se está bajando: «Instalando…» durante media hora no distingue un trabajo que
+   * avanza de uno atascado. Y se traduce, porque no hay que saber inglés para saber si tu descarga
+   * sigue viva.
+   */
+  assert.equal(describePipLine("Downloading torch-2.10.0-cp312-cp312-win_amd64.whl (2.7 GB)"), "Descargando torch");
+  assert.equal(describePipLine("Collecting torchaudio==2.10.0"), "Resolviendo torchaudio==2.10.0");
+  assert.equal(describePipLine("Installing collected packages: numpy, torch, torchaudio"), "Instalando 3 componentes");
+  assert.equal(describePipLine("Installing collected packages: torch"), "Instalando 1 componente");
+  assert.equal(describePipLine("Successfully installed torch-2.10.0"), "Componentes instalados");
+  // El ruido no llega a la interfaz: cada línea que sí llega tiene que significar algo.
+  assert.equal(describePipLine("  WARNING: You are using pip version 24.0"), null);
+  assert.equal(describePipLine("Progress 12 of 34"), null);
+});
+
+test("la ejecución en streaming reparte por líneas, aunque lleguen partidas", async () => {
+  /**
+   * Los trozos de una tubería no respetan los saltos de línea: una línea puede llegar en dos pedazos
+   * y dos líneas en uno. Sin juntar los restos, el progreso saldría troceado y `readPipProgress` no
+   * reconocería casi nada — y el usuario vería una barra que salta.
+   */
+  const lineas: string[] = [];
+  const salida = await runCommandStreaming(
+    process.execPath,
+    ["-e", "process.stdout.write('Progress 1 of 10\\nProgr'); process.stdout.write('ess 5 of 10\\nProgress 10 of 10')"],
+    (linea) => lineas.push(linea)
+  );
+  assert.equal(salida.exitCode, 0);
+  assert.deepEqual(
+    lineas.map(readPipProgress).filter(Boolean),
+    [{ downloaded: 1, total: 10 }, { downloaded: 5, total: 10 }, { downloaded: 10, total: 10 }],
+    "la línea partida en dos trozos se recompone, y la última sin salto también llega"
+  );
+});
+
+/** Un pip de mentira: contesta lo que se le diga según los argumentos que reciba. */
+function pipDeMentira(falla: (args: string[]) => string | null) {
+  const llamadas: string[][] = [];
+  const run = async (_exe: string, args: string[], onLine: (line: string) => void) => {
+    llamadas.push(args);
+    onLine("Progress 512 of 1024");
+    const motivo = falla(args);
+    if (motivo) {
+      onLine(motivo);
+      return { exitCode: 1, stderrTail: motivo };
+    }
+    onLine("Successfully installed torch-2.10.0");
+    return { exitCode: 0, stderrTail: "" };
+  };
+  return { run, llamadas };
+}
+
+const VARIANTES = [
+  { id: "cu129", indexUrl: "https://download.pytorch.org/whl/cu129", label: "CUDA 12.9" },
+  { id: "cu126", indexUrl: "https://download.pytorch.org/whl/cu126", label: "CUDA 12.6" }
+];
+
+test("si la variante más nueva de PyTorch no existe, se prueba la siguiente", async () => {
+  /**
+   * Los mínimos de controlador son conocimiento que envejece, y el índice de PyTorch puede no
+   * publicar una variante para una versión concreta de `torch`. Sin reintento, un dato desfasado en
+   * una tabla se convierte en una instalación de 2,7 GB que falla y deja al usuario sin motor.
+   */
+  const pip = pipDeMentira((args) => args.includes("https://download.pytorch.org/whl/cu129")
+    ? "ERROR: No matching distribution found for torch==2.10.0"
+    : null);
+  const salida = await installWorkerDependencies({
+    pythonPath: "python",
+    requirementsPath: "requirements.txt",
+    torchVariants: VARIANTES,
+    run: pip.run as never
+  });
+  assert.equal(salida.torchVariant?.id, "cu126", "queda instalada la que sí existe");
+  assert.deepEqual(salida.discarded.map((x) => x.id), ["cu129"], "y se dice cuál se descartó");
+});
+
+test("si NINGUNA variante de GPU entra, se falla en vez de dejar la de CPU en silencio", async () => {
+  /**
+   * Éste es el fallo que la función existe para evitar: un «motor local» con la variante de CPU
+   * funciona, tarda horas y no dice por qué. Callarlo sería peor que no instalar nada, porque el
+   * usuario creería que ya está listo.
+   */
+  const pip = pipDeMentira((args) => args.includes("--index-url") ? "ERROR: 404" : null);
+  await assert.rejects(
+    installWorkerDependencies({
+      pythonPath: "python",
+      requirementsPath: "requirements.txt",
+      torchVariants: VARIANTES,
+      run: pip.run as never
+    }),
+    /Ninguna variante de PyTorch para GPU/u
+  );
+});
+
+test("sin tarjeta NVIDIA se queda en CPU, y se DICE, no se supone", async () => {
+  const pip = pipDeMentira(() => null);
+  const avisos: string[] = [];
+  const salida = await installWorkerDependencies({
+    pythonPath: "python",
+    requirementsPath: "requirements.txt",
+    torchVariants: [],
+    run: pip.run as never,
+    onProgress: (progreso) => avisos.push(progreso.detail)
+  });
+  assert.equal(salida.torchVariant, null);
+  assert.ok(avisos.some((aviso) => aviso.includes("modo CPU")), "se dice en qué modo quedó");
+  // Y no se pierde el tiempo pidiendo un índice de CUDA que no se va a poder usar.
+  assert.ok(!pip.llamadas.some((args) => args.includes("--index-url")));
+});
+
+test("el progreso llega con fracción, que es lo que separa una barra de un texto inmóvil", async () => {
+  const pip = pipDeMentira(() => null);
+  const conFraccion: number[] = [];
+  await installWorkerDependencies({
+    pythonPath: "python",
+    requirementsPath: "requirements.txt",
+    torchVariants: VARIANTES,
+    run: pip.run as never,
+    onProgress: (progreso) => { if (progreso.fraction !== null) conFraccion.push(progreso.fraction); }
+  });
+  assert.ok(conFraccion.length > 0, "alguna medida con fracción tiene que llegar");
+  assert.ok(conFraccion.every((f) => f >= 0 && f <= 1), `fracciones fuera de rango: ${conFraccion}`);
 });

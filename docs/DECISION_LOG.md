@@ -710,6 +710,30 @@ AutoSubs —el plugin más usado del nicho, MIT— coloca al fotograma exacto, y
 - **La separación real entre cues, medida en fotogramas.** La duda la puso él: si el compositor promete 80 ms y la timeline trabaja en fotogramas, ¿sobrevive la promesa? A 25 y 50 fps la cuenta es exacta; a 24, 23,976, 29,97, 30 y 60 un fotograma no cae en un número entero de milisegundos y el redondeo puede costar uno. El sondeo mide once separaciones seguidas y dice el mínimo. Si aparece un hueco de un fotograma, la solución es cuantizar nosotros antes de escribir el SRT.
 - **¿Se alcanza Fusion desde el Workflow Integration?** Es lo que decide si los rótulos Text+ son construibles desde el plugin, porque AutoSubs corre como script de Resolve y ése no es nuestro entorno. Se pregunta **sin insertar nada**: se le cuenta los comps al primer clip que ya exista en la pista de vídeo 1. Un 0 es respuesta válida; lo que se mide es si el método existe al otro lado del puente.
 
+## D-076 — El motor local no se podía instalar desde la aplicación, y nadie lo había notado
+
+**Fecha:** 20 de agosto de 2026. **Estado:** implementado y probado automáticamente. **Falta la instalación real de 2,7 GB**, que es donde saldrán los fallos que ningún doble anticipa.
+
+**El agujero, y llevaba abierto desde el 2 de agosto:** `installPythonRuntime` e `installWorkerDependencies` estaban escritas, probadas y verificadas contra la URL real… **y no las llamaba nadie**. El grep no miente: sus únicos llamantes vivían en `tests/`. Lo que se verificó aquel día fue la biblioteca, no el recorrido del usuario.
+
+Con dos consecuencias que lo dejaban en evidencia y que nadie había mirado:
+
+1. **El mensaje de error apuntaba a un sitio vacío.** Cuando falta el motor, la aplicación dice «Instálalo desde Configuración → Modelos», y en esa pestaña no había nada que lo instalara. Un callejón sin salida.
+2. **El índice de PyTorch nunca se pasaba.** `torchIndexUrl` era opcional y nadie lo rellenaba, así que aunque hubiera estado conectado habría instalado la variante de **CPU**: un «motor local» que no toca la tarjeta, tarda horas y no dice por qué. El comentario del propio código advertía exactamente de eso.
+
+**Lo hecho, en cuatro piezas:**
+
+- **Progreso real.** Son unos 2,7 GB y entre diez y treinta minutos, y `runCommand` no devuelve nada hasta que el proceso termina: el usuario habría visto un texto inmóvil todo ese rato. Este proyecto ya sabe cómo acaba eso —lo describió como «se congela ahí»—. Ahora pip informa con `--progress-bar raw` y `runCommandStreaming` reparte por líneas, recomponiendo las que llegan partidas entre trozos de la tubería. Un total de cero se descarta: dividir entre cero pinta una barra llena mintiendo justo al principio.
+- **La variante de CUDA se elige.** Se lee la versión del controlador con `nvidia-smi` y se filtran las variantes que admite, de más nueva a más vieja. En el equipo del usuario: controlador 610.74 → `cu129 > cu126 > cu118`.
+- **Y se devuelve la LISTA, no una sola.** Ésa es la red: los mínimos de controlador son conocimiento que envejece y el índice puede no publicar una variante para una versión concreta de `torch`. Si la primera falla se prueba la siguiente, así que un dato desfasado cuesta un intento y no la instalación.
+- **Si fallan TODAS las de GPU, se falla.** No se deja pasar la de CPU en silencio: sería peor que no instalar nada, porque el usuario creería que ya está listo.
+
+**Decisiones de interfaz que no son cosméticas:** se dice qué variante se usará **antes** de descargar —enterarse después de media hora y de una transcripción de horas es la peor forma—; se puede cancelar, porque un botón que no se para durante media hora no es un botón; cancelar **no se reporta como fallo** y lo descargado se conserva —pip y el descomprimido son idempotentes—; y el progreso se suscribe al montar y no al pulsar, para que irse a otra pestaña y volver no deje la barra clavada.
+
+**El ejecutor de pip es inyectable**, y eso es lo que permite probar el reintento entre variantes **sin descargar 2,7 GB por la red**: justo la rama que no se puede verificar leyendo, y que sin prueba habría sido la única sin red para cuando algo va mal.
+
+**Y una prueba floja que cazó una mutación:** la guarda que comprueba que el bloque está en la pestaña correcta pasaba igual con el bloque mudado a otra, porque se anclaba en una cadena que también aparece en la fila de botones. Un botón perfecto en la pestaña equivocada deja el callejón igual de cerrado para quien siga la instrucción.
+
 ## D-075 — El plugin de Resolve viaja en el instalador, y por el camino aparecieron dos fallos en las propias comprobaciones
 
 **Fecha:** 20 de agosto de 2026. **Estado:** hecho y verificado sobre el paquete construido.
