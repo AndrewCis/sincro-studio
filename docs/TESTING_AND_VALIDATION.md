@@ -29,6 +29,7 @@ Estas pruebas no equivalen a ejecutar Cohere/Qwen/Hy-MT2 completos ni a consumir
 | `qc-report-ui.test.ts` | que los nueve idiomas tengan todas las claves, que la insignia del cue y el reporte publiquen el mismo límite y la misma severidad, y que exportar no reviente en ningún idioma | Unitaria pura |
 | `ipc-wiring.test.ts` | que cada método declarado en `SincroDesktopApi` esté implementado en el puente y registrado en el proceso principal: un método declarado y no registrado es un botón que revienta al pulsarlo | Unitaria sobre las cuatro esquinas |
 | `job-log.test.ts` | redacción al escribir, rotación con techo, y que un log truncado a mitad siga siendo legible | Unitaria sobre archivos temporales |
+| `app-version.test.ts` | que se pueda saber con qué compilación pasó lo que pasó: la versión en la cabecera del registro exportado y arriba, obligatoria en la firma de `formatJobLogForExport`, salida de `app.getVersion()` y no escrita a mano, pintada al pie de Configuración junto a los dos botones de soporte, presente en el diagnóstico y con marcador `{v}` en los nueve idiomas | Archivo temporal real + lectura de las cuatro esquinas |
 | `job-store-migrations.test.ts` | versión de esquema, copia previa, orden bloqueo→copia→migración, rechazo de una base más nueva e idempotencia | Bases SQLite temporales reales, no dobles |
 | `translation-core.test.ts` | que la traducción abra la separación recortando el OUT y avise cuando no puede | Unitaria pura |
 | `conform-job.test.ts` | el recorrido de escritorio: traslado de cues y palabras, limpieza de los PCM intermedios y coherencia al recomponer después de reconformar | Audio real cortado con FFmpeg |
@@ -357,6 +358,42 @@ Los dos defectos: el lanzador de C# no recibía `string[] args` —el flag se pe
 `pnpm verify:package` se ejecuta sobre el instalador construido y cubre lo que una VM limpia tampoco enseñaría con claridad: qué viaja dentro del paquete y dónde resuelve sus rutas una instalación sin entorno de desarrollo. Veinte comprobaciones, todas sobre el paquete real.
 
 Deliberadamente **no** afirma haber probado una instalación limpia. Lo que queda fuera está enumerado en su propia salida y en la sección siguiente.
+
+## Instalación real del motor local
+
+`pnpm verify:engine` instala el motor de verdad —CPython autónomo, dependencias del worker y la variante de PyTorch que admita la tarjeta— **en una carpeta temporal**, nunca en el repositorio: se niega a apuntar a cualquier ruta dentro del proyecto, porque la instalación borra su carpeta destino.
+
+Son unos 3,8 GB y varios minutos, así que no puede vivir en `pnpm test`. Cubre justo lo que ningún doble puede decir: si el checksum fijado sigue siendo el del archivo publicado, si el `tar` del sistema extrae esa compilación concreta, si el intérprete aparece donde el código lo busca, si el índice de PyTorch publica la variante que se elige por versión de controlador, y —lo único que demuestra que la tarjeta se usa— si `torch.cuda.is_available()` contesta `True`.
+
+```powershell
+pnpm verify:engine                          # completo
+pnpm verify:engine -- --solo-runtime        # sólo los 46 MB del intérprete
+pnpm verify:engine -- --target "D:\ruta"    # otra carpeta, siempre fuera del repositorio
+```
+
+Ejecutado el 21 de agosto de 2026 (D-078): 3 min 33 s, 3,80 GB, controlador 610.74 → `cu130` a la primera, `torch: 2.10.0+cu130 13.0 True`. **Lo que sigue sin medirse:** conexión lenta o cortada a la mitad, equipo sin tarjeta NVIDIA y controlador viejo que obligue a bajar a `cu118`.
+
+## ¿Puede transcribir una instalación?
+
+Las dos comprobaciones anteriores miran qué viaja en el paquete y si el motor se instala. Ninguna responde la pregunta de verdad, y esa pregunta tuvo respuesta **negativa** hasta el 23 de agosto de 2026 sin que nadie lo supiera (D-079): el intérprete y el `worker.py` se resolvían contra `process.cwd()`, que en desarrollo es el repositorio —así que aquí funcionaba siempre— y en una instalación no apunta a ninguna parte útil.
+
+```powershell
+pnpm verify:installed
+pnpm verify:installed -- --media "G:\ruta\clip.wav" --seconds 60
+```
+
+Arma la disposición de una instalación y ejecuta un trabajo completo: `resources` es el paquete construido, el intérprete es el **descargado** —se rechaza si sale del repositorio— y el `worker.py` es el que viaja dentro del paquete. Los pesos se toman prestados por `HF_HOME`, que es la vía que la propia aplicación respeta: bajarlos otra vez son 6 GB y no es lo que se prueba aquí.
+
+Primera ejecución, 23 de agosto de 2026, sobre 30 s de audio en español:
+
+```text
+Intérprete: ...\sincro-instalada-nubPMj\python\python.exe
+worker.py:  ...\win-unpacked\resources\workers\local-asr\worker.py
+[24 s] vad → [48 s] transcribing → [60 s] aligning → [61 s] composing
+local.srt: 9 cues
+```
+
+**Lo que NO cubre:** la descarga de los modelos con token real, el recorrido visual pulsado a mano, y la instalación con NSIS. Sigue haciendo falta un Windows limpio.
 
 ## Matriz que aún falta ejecutar
 

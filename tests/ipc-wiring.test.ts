@@ -23,6 +23,11 @@ function channelNames(file: string, pattern: RegExp): Set<string> {
   return names;
 }
 
+/** Igual que en `desktop-flow.test.ts`: un comentario que nombre algo no es usarlo. */
+function codigoSinComentarios(fuente: string): string {
+  return fuente.replace(/\/\*[\s\S]*?\*\//gu, " ").replace(/\/\/[^\n]*/gu, " ");
+}
+
 const INVOKED = /ipcRenderer\.invoke\(\s*"([^"]+)"/gu;
 const HANDLED = /ipcMain\.handle\(\s*"([^"]+)"/gu;
 
@@ -126,4 +131,84 @@ test("el motor local se puede instalar desde donde el mensaje de error dice que 
     `el bloque tiene que abrir la pestaña, y está ${bloqueMotor - aperturaModelos} caracteres más abajo`
   );
   assert.ok(main.includes("Instálalo desde Configuración → Modelos"), "el mensaje sigue apuntando ahí");
+
+  /**
+   * **Y en desarrollo no se instala.** El destino sería el `.venv` del repositorio, y esta misma
+   * función lo borra antes de poner el entorno nuevo: un clic habría destruido el entorno de trabajo
+   * de quien desarrolla. La guarda del paquete lo impide, pero aquí se sabe cuál es el caso y se
+   * puede decir lo correcto en vez de proponer un borrado.
+   */
+  assert.ok(main.includes("if (!runtimeLayout().packaged) {"), "en desarrollo no se instala");
+  assert.ok(main.includes("setup-local-worker.ps1"), "y se dice cómo se prepara ahí");
+});
+
+test("pip se ejecuta con el intérprete recién instalado, no con una ruta adivinada", () => {
+  /**
+   * Medido el 21 de agosto de 2026 instalando de verdad en una carpeta temporal
+   * (`pnpm verify:engine`), que es la única forma de saberlo:
+   *
+   * ```text
+   * El intérprete está en:                ...\sincro-motor-comprobacion\python.exe
+   * resolvePythonExecutable() apuntaba a: ...\sincro-motor-comprobacion\.venv\Scripts\python.exe (NO EXISTE)
+   * ```
+   *
+   * `resolvePythonExecutable(dir)` describe un **entorno virtual**, y lo que se descarga es una
+   * compilación autónoma de CPython, que pone el ejecutable en la raíz. Con esa ruta el botón
+   * descargaba y extraía bien para morir en la primera llamada a pip con un «No se pudo preparar
+   * pip» sin motivo visible: el fallo aparecía a dos pasos de su causa.
+   *
+   * Y hay un segundo filo: esa función devuelve `SINCRO_PYTHON` antes que nada si está puesta, así
+   * que en un equipo con la variable definida los 2,7 GB habrían ido a parar al intérprete de otro.
+   *
+   * La guarda pide las dos mitades —usar la respuesta del instalador y comprobar que la hay— porque
+   * `pythonPath` es `null` cuando el intérprete no aparece, y `null` a pip es otra vez un error a
+   * dos pasos de su causa.
+   */
+  /**
+   * Sobre el código **sin comentarios**: el arreglo lleva encima un comentario que nombra la llamada
+   * vieja para explicar qué se rompía, y buscando en el texto crudo esa explicación se acusaría a sí
+   * misma. La regla del proyecto pide comentar el porqué; la prueba no puede castigarlo.
+   */
+  const main = codigoSinComentarios(readFileSync(path.join(ROOT, "apps/desktop/src/main.ts"), "utf8"));
+
+  assert.ok(
+    !main.includes("resolvePythonExecutable(directory)"),
+    "la ruta del intérprete no se adivina por convención de nombres"
+  );
+  assert.ok(main.includes("const entorno = await installPythonRuntime({"), "se guarda lo que devuelve");
+  assert.ok(main.includes("pythonPath: entorno.pythonPath"), "y pip usa esa ruta");
+  assert.ok(main.includes("if (!entorno.pythonPath) {"), "y si no hay intérprete se dice, no se sigue");
+});
+
+test("el token de Hugging Face se usa al descargar y nunca vuelve al renderer", () => {
+  /**
+   * El bloqueo que esto cierra, encontrado el 23 de agosto de 2026: el modelo de transcripcion del
+   * catalogo es un repositorio restringido de Hugging Face, y `models:download` llamaba a
+   * `fetchModel` **sin `source`**, es decir siempre de forma anonima y sin ningun sitio donde poner
+   * una credencial. Cualquiera que instalara la aplicacion se quedaba sin poder transcribir.
+   *
+   * La guarda pide las dos mitades, y la segunda es de seguridad: que la descarga reciba el token
+   * (si no, el campo de la interfaz seria decorativo) y que **el token no cruce el puente de vuelta**
+   * (invariante 8). Para dibujar la interfaz basta un booleano, asi que devolver el valor seria
+   * exponer una credencial al renderer a cambio de nada.
+   */
+  const main = codigoSinComentarios(readFileSync(path.join(ROOT, "apps/desktop/src/main.ts"), "utf8"));
+  const contracts = readFileSync(path.join(ROOT, "apps/desktop/src/contracts.ts"), "utf8");
+
+  assert.ok(main.includes("huggingFaceToken.read()"), "la descarga lee el token guardado");
+  assert.ok(main.includes("...(token ? { token } : {})"), "y se lo pasa al descargador");
+  assert.ok(main.includes("looksLikeHuggingFaceToken(token)"), "y no se guarda cualquier cosa");
+
+  /**
+   * El contrato del estado del token tiene UN campo, y es booleano. Se comprueba sobre el bloque de
+   * la interfaz —no sobre el archivo entero— porque lo que importa es que ahi no aparezca `token:
+   * string`: es el sitio por donde se escaparia.
+   */
+  const bloque = /export interface DesktopHuggingFaceTokenStatus \{([\s\S]*?)\}/u.exec(contracts);
+  assert.ok(bloque, "existe el contrato del estado del token");
+  assert.deepEqual(
+    (bloque[1] ?? "").split(/\r?\n/u).map((linea) => linea.trim()).filter((linea) => linea.length > 0),
+    ["present: boolean;"],
+    "el estado del token es un booleano y nada mas: el valor no cruza el puente"
+  );
 });

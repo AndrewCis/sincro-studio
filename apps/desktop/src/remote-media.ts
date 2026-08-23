@@ -6,7 +6,7 @@ import { access, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { isIP } from "node:net";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import {
-  resolvePythonExecutable,
+  findPythonExecutable,
   ytDlpFallbackExecutable
 } from "../../../packages/platform-core/src/index.js";
 import type { DesktopMediaInspection, RemoteMediaProgress } from "./contracts.js";
@@ -115,12 +115,18 @@ interface ResolvedCommand {
   prefix: string[];
 }
 
-async function resolveYtDlpCommand(repositoryRoot: string): Promise<ResolvedCommand> {
+async function resolveYtDlpCommand(): Promise<ResolvedCommand> {
   const explicit = process.env.SINCRO_YTDLP;
   if (explicit) return { executable: explicit, prefix: [] };
 
-  const python = resolvePythonExecutable(repositoryRoot);
-  if (await commandExists(python)) return { executable: python, prefix: ["-m", "yt_dlp"] };
+  /**
+   * `yt-dlp` viaja dentro del motor local, así que se pregunta por el intérprete que existe de
+   * verdad. Antes se deducía del directorio de trabajo (`resolvePythonExecutable(repositoryRoot)`),
+   * que instalada la aplicación no apunta al proyecto: la pestaña de enlaces caía siempre al
+   * `yt-dlp.exe` suelto del `PATH`, que en un equipo normal no está.
+   */
+  const python = await findPythonExecutable();
+  if (python && await commandExists(python)) return { executable: python, prefix: ["-m", "yt_dlp"] };
   return { executable: ytDlpFallbackExecutable(), prefix: [] };
 }
 
@@ -146,12 +152,10 @@ function ownedChild(root: string, candidate: string): boolean {
 
 export class RemoteMediaService {
   readonly #cacheRoot: string;
-  readonly #repositoryRoot: string;
   readonly #ownedDirectories = new Set<string>();
 
-  constructor(cacheRoot: string, repositoryRoot: string) {
+  constructor(cacheRoot: string) {
     this.#cacheRoot = resolve(cacheRoot);
-    this.#repositoryRoot = resolve(repositoryRoot);
   }
 
   async downloadAndInspect(
@@ -167,7 +171,7 @@ export class RemoteMediaService {
     this.#ownedDirectories.add(jobDirectory);
 
     try {
-      const command = await resolveYtDlpCommand(this.#repositoryRoot);
+      const command = await resolveYtDlpCommand();
       const outputTemplate = join(jobDirectory, "%(title).120B [%(id)s].%(ext)s");
       const args = [...command.prefix, ...buildYtDlpArgs(url.toString(), outputTemplate)];
       onProgress({ stage: "downloading", fraction: 0, detail: "Descargando solamente el audio necesario" });

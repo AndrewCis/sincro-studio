@@ -346,6 +346,15 @@ export function App() {
   const [engineProgress, setEngineProgress] = useState<DesktopLocalEngineProgress | null>(null);
   const [engineResult, setEngineResult] = useState<DesktopLocalEngineResult | null>(null);
   const [engineInstalling, setEngineInstalling] = useState(false);
+  /**
+   * El token de Hugging Face nunca se lee de vuelta: sólo se sabe si hay uno guardado. Por eso el
+   * estado son dos cosas y no una —lo que hay guardado y lo que se está escribiendo—, y el campo
+   * queda vacío al recargar aunque el token exista.
+   */
+  const [tokenPresent, setTokenPresent] = useState(false);
+  const [tokenDraft, setTokenDraft] = useState("");
+  const [tokenBusy, setTokenBusy] = useState(false);
+  const [tokenError, setTokenError] = useState<string | null>(null);
   const [nlePluginState, setNlePluginState] = useState<"idle" | "working">("idle");
   const [nlePluginResult, setNlePluginResult] = useState<DesktopNlePluginResult | null>(null);
   const [models, setModels] = useState<DesktopModelsSnapshot | null>(null);
@@ -376,6 +385,7 @@ export function App() {
   const [azureMessage, setAzureMessage] = useState("");
   const [diagnosticBusy, setDiagnosticBusy] = useState(false);
   const [diagnosticMessage, setDiagnosticMessage] = useState("");
+  const [appVersion, setAppVersion] = useState("");
   const [jobLogs, setJobLogs] = useState<DesktopJobLogSummary[] | null>(null);
   const [jobLogOpen, setJobLogOpen] = useState(false);
   const [jobLogDocument, setJobLogDocument] = useState<DesktopJobLogDocument | null>(null);
@@ -677,6 +687,42 @@ export function App() {
     if (window.sincro) setEngineStatus(await window.sincro.localEngineStatus());
   }, []);
 
+  const refreshToken = useCallback(async () => {
+    if (!window.sincro) return;
+    const status = await window.sincro.getHuggingFaceTokenStatus().catch(() => null);
+    if (status) setTokenPresent(status.present);
+  }, []);
+
+  const saveToken = useCallback(async () => {
+    if (!window.sincro) return;
+    setTokenBusy(true);
+    setTokenError(null);
+    try {
+      const status = await window.sincro.setHuggingFaceToken(tokenDraft);
+      setTokenPresent(status.present);
+      // Se limpia el campo al guardar: dejar el token a la vista no aporta nada y lo expone a
+      // cualquiera que mire la pantalla.
+      setTokenDraft("");
+    } catch (error) {
+      setTokenError(friendlyErrorMessage(error));
+    } finally {
+      setTokenBusy(false);
+    }
+  }, [tokenDraft]);
+
+  const clearToken = useCallback(async () => {
+    if (!window.sincro) return;
+    setTokenBusy(true);
+    setTokenError(null);
+    try {
+      setTokenPresent((await window.sincro.clearHuggingFaceToken()).present);
+    } catch (error) {
+      setTokenError(friendlyErrorMessage(error));
+    } finally {
+      setTokenBusy(false);
+    }
+  }, []);
+
   const installLocalEngine = useCallback(async () => {
     if (!window.sincro) return;
     setEngineInstalling(true);
@@ -757,7 +803,8 @@ export function App() {
     // allí con la lista vacía dejaría el reporte sin perfil hasta la primera medición.
     void refreshQcProfiles();
     void refreshEngine();
-  }, [refreshQcProfiles, refreshEngine]);
+    void refreshToken();
+  }, [refreshQcProfiles, refreshEngine, refreshToken]);
 
   /**
    * El progreso del motor local, mientras dura la instalación.
@@ -767,6 +814,19 @@ export function App() {
    * estuviera — que es exactamente lo que este proyecto ya sabe que se lee como «se colgó».
    */
   useEffect(() => window.sincro?.onLocalEngineProgress(setEngineProgress), []);
+
+  /**
+   * La versión, una vez al arrancar. Un ejecutable no cambia de versión mientras está abierto.
+   *
+   * Si falla se queda vacía y la línea no se dibuja, en vez de enseñar un hueco o un «desconocida»
+   * que no ayuda a nadie: en la vista previa del navegador no hay proceso principal al que
+   * preguntar, y ahí no hay ninguna compilación que reportar.
+   */
+  useEffect(() => {
+    void window.sincro?.getAppVersion()
+      .then(setAppVersion)
+      .catch(() => setAppVersion(""));
+  }, []);
 
   useEffect(() => {
     // Capabilities are read once: a machine does not grow a GPU while the window is open.
@@ -2197,6 +2257,10 @@ export function App() {
               <span><strong>{jobLogCopy.title}</strong><small>{jobLogCopy.description}</small></span>
               <button className="secondary-button" type="button" onClick={() => { void openJobLogs(); }} disabled={!desktopAvailable}>{jobLogCopy.openButton}</button>
             </div>
+            {/* La versión, pegada a los dos botones de soporte y no en un «Acerca de» aparte: éste es
+                el sitio al que se llega cuando algo falla, y lo primero que hay que poder copiar en
+                el informe es con qué compilación pasó. */}
+            {appVersion && <small className="app-version">{diagnosticsCopy.appVersion.replace("{v}", appVersion)}</small>}
           <fieldset className="nle-setting">
             <legend>{nleCopy.title}</legend>
             <p>{nleCopy.intro}</p>
@@ -2285,6 +2349,44 @@ export function App() {
                 </button>}
               </div>
               {engineResult && <p className={engineResult.ok ? "engine-ok" : "engine-error"}>{engineResult.message}</p>}
+            </fieldset>
+            {/**
+              * El acceso a Hugging Face, encima de la lista y no al final: sin token, el modelo de
+              * transcripción —el obligatorio— no se puede descargar, así que el botón «Descargar»
+              * de más abajo falla. Ponerlo después sería enseñar la puerta cerrada antes que la llave.
+              */}
+            <fieldset className="token-setting">
+              <legend>{modelsCopy.tokenTitle}</legend>
+              <p>{modelsCopy.tokenExplain}</p>
+              <p className={tokenPresent ? "models-ok" : "models-alert"}>
+                {tokenPresent ? modelsCopy.tokenPresent : modelsCopy.tokenMissing}
+              </p>
+              <div className="token-row">
+                <input
+                  type="password"
+                  className="token-input"
+                  placeholder="hf_..."
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={tokenDraft}
+                  disabled={!desktopAvailable || tokenBusy}
+                  onChange={(event) => setTokenDraft(event.target.value)}
+                />
+                <button
+                  className="primary-button"
+                  type="button"
+                  disabled={!desktopAvailable || tokenBusy || tokenDraft.trim().length === 0}
+                  onClick={() => void saveToken()}
+                >{modelsCopy.tokenSave}</button>
+                {tokenPresent && <button
+                  className="secondary-button"
+                  type="button"
+                  disabled={!desktopAvailable || tokenBusy}
+                  onClick={() => void clearToken()}
+                >{modelsCopy.tokenClear}</button>}
+              </div>
+              <small className="token-link">{modelsCopy.tokenLink}</small>
+              {tokenError && <p className="models-alert">{tokenError}</p>}
             </fieldset>
             <p className="models-intro">{modelsCopy.intro}</p>
             <div className="models-summary">

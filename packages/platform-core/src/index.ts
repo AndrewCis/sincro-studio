@@ -391,6 +391,25 @@ export function huggingFaceCacheDirectory(root?: string): string {
     : join(layout.resources, "workers", "local-asr", ".cache", "huggingface");
 }
 
+/**
+ * El script de un worker de Python, en ruta absoluta.
+ *
+ * **Existe porque la alternativa era una ruta relativa, y una ruta relativa se resuelve contra
+ * `process.cwd()`.** En desarrollo el directorio de trabajo es el repositorio y todo cuadra por
+ * casualidad; instalada, la aplicación arranca desde donde la lance el acceso directo y
+ * `workers/local-asr/worker.py` no existe ahí. El resultado era un motor local que nunca podía
+ * ejecutarse en una instalación real, y que en la máquina de quien lo escribió funcionaba siempre.
+ *
+ * Vive aquí, junto al resto de la disposición, por la misma razón que `pythonRuntimeCandidates`:
+ * es una decisión de rutas, se puede probar sin Electron, y equivocarse es silencioso.
+ */
+export function workerScriptPath(
+  worker: "local-asr" | "translator",
+  layout: RuntimeLayout = runtimeLayout()
+): string {
+  return join(layout.resources, "workers", worker, "worker.py");
+}
+
 /* ------------------------------------------------------------------------------------------------
  * Qué variante de PyTorch instalar.
  *
@@ -418,8 +437,35 @@ export interface TorchVariant {
   label: string;
 }
 
+/**
+ * **Comprobadas contra el índice real el 20 de agosto de 2026, antes de descargar nada.**
+ *
+ * La primera versión de esta lista ponía `cu129` la primera, y **`cu129` no publica el `torch
+ * 2.10.0` que pide `requirements.txt`**: su última para cp312/Windows es 2.9.0. La instalación
+ * habría fallado con esa variante y habría caído a la siguiente, gastando el primer intento —una
+ * descarga— en algo que se podía saber leyendo seis kilobytes del índice.
+ *
+ * También faltaba `cu130`, que es justo la que tiene instalada la máquina donde esto funciona hoy
+ * (`torch 2.10.0+cu130`). Adivinar la tabla en vez de consultarla habría dejado fuera la buena.
+ *
+ * Lo medido, pidiendo `https://download.pytorch.org/whl/<variante>/torch/` y buscando la rueda de
+ * `cp312-cp312-win_amd64`:
+ *
+ * ```text
+ * cu131  HTTP 403 — no existe
+ * cu130  publica 2.10.0   ← la que usa la instalación que funciona
+ * cu129  NO publica 2.10.0 (se queda en 2.9.0)
+ * cu128  publica 2.10.0
+ * cu126  publica 2.10.0
+ * ```
+ *
+ * **Esta lista caduca en cuanto suba la versión de `torch` en `requirements.txt`.** Quien la suba
+ * tiene que volver a consultar el índice; la cadena de reintentos amortigua el error, pero no lo
+ * sustituye.
+ */
 export const TORCH_CUDA_VARIANTS: readonly TorchVariant[] = [
-  { id: "cu129", indexUrl: "https://download.pytorch.org/whl/cu129", minimumDriver: 580, label: "CUDA 12.9" },
+  { id: "cu130", indexUrl: "https://download.pytorch.org/whl/cu130", minimumDriver: 580, label: "CUDA 13.0" },
+  { id: "cu128", indexUrl: "https://download.pytorch.org/whl/cu128", minimumDriver: 528, label: "CUDA 12.8" },
   { id: "cu126", indexUrl: "https://download.pytorch.org/whl/cu126", minimumDriver: 528, label: "CUDA 12.6" },
   { id: "cu118", indexUrl: "https://download.pytorch.org/whl/cu118", minimumDriver: 452, label: "CUDA 11.8" }
 ];

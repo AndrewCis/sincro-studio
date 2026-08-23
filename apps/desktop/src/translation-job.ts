@@ -1,9 +1,9 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
+  findPythonExecutable,
   huggingFaceCacheDirectory,
-  repositoryRoot,
-  resolvePythonExecutable
+  workerScriptPath
 } from "../../../packages/platform-core/src/index.js";
 import { LocalTranslationProvider, type TranslationProgress } from "../../../packages/providers/src/index.js";
 import type { CompositionResult, SubtitleConfig } from "../../../packages/subtitle-core/src/index.js";
@@ -53,10 +53,19 @@ export async function runDesktopTranslation(
   const srtPath = options.outputFormat === "text" && !options.forceSrt ? null : join(options.outputDirectory, `${baseName}.srt`);
   const textPath = options.outputFormat === "srt" ? null : join(options.outputDirectory, `${baseName}.txt`);
 
-  const repoRoot = repositoryRoot();
-  const pythonPath = resolvePythonExecutable(repoRoot);
+  // El mismo arreglo que en `local-job.ts`: el intérprete y el script se buscan donde están de
+  // verdad, no relativos al directorio de trabajo, que instalada la aplicación no apunta al proyecto.
+  const pythonPath = await findPythonExecutable();
+  if (!pythonPath) {
+    throw new Error(
+      "No se encontró el motor local en este equipo. Instálalo desde Configuración → Modelos."
+    );
+  }
   process.env.HF_HOME ??= huggingFaceCacheDirectory();
-  const provider = new LocalTranslationProvider({ pythonPath });
+  const provider = new LocalTranslationProvider({
+    pythonPath,
+    workerPath: workerScriptPath("translator")
+  });
   const artifactDirectory = join(options.workDirectory, "translation", baseName);
   await Promise.all([
     mkdir(artifactDirectory, { recursive: true }),

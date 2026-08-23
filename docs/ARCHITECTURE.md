@@ -467,6 +467,8 @@ Para que un reintento se pueda reconocer sin analizar texto en español, `Provid
 
 Canales IPC: `job-log:list`, `job-log:read` y `job-log:export`. El visor vive en Configuración → General y enseña el nombre del evento **sin traducir**: es el vocabulario del archivo, y quien busque `checkpoint_written` en un registro exportado tiene que encontrar lo que vio en pantalla.
 
+**La cabecera del registro exportado dice con qué versión se produjo** (D-081), y por eso `formatJobLogForExport(document, appVersion)` pide la versión como **parámetro obligatorio**: el archivo viaja solo en un correo y se lee sin la pantalla delante. La versión sale de `app.getVersion()` en el proceso principal, que es la única fuente; el renderer la pide por el canal `app:version` —el `package.json` no viaja al paquete de la interfaz— y la pinta al pie de Configuración › General, junto a los dos botones de soporte.
+
 ### 10.2 Uso de disco, limpieza y retención
 
 `apps/desktop/src/retention.ts` mide lo acumulado bajo `%APPDATA%\Sincro Studio` y prepara la limpieza; `main.ts` sólo expone los cuatro canales (`storage:usage`, `storage:plan`, `storage:apply`, `storage:policy:*`) y ejecuta.

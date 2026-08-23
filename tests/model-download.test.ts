@@ -11,6 +11,7 @@ import {
   fetchModel,
   fileUrl,
   listingUrl,
+  looksLikeHuggingFaceToken,
   ModelDownloadError,
   parseRemoteListing,
   resumeDecision,
@@ -40,6 +41,13 @@ interface ServerOptions {
   truncateAfter?: number;
   /** Sirve contenido distinto del anunciado, para probar la verificación. */
   corrupt?: boolean;
+  /**
+   * Imita un repositorio restringido de Hugging Face **tal como se comporta de verdad**: medido el
+   * 23 de agosto de 2026 contra `CohereLabs/cohere-transcribe-03-2026` (`gated: "auto"`), la
+   * revisión y el listado contestan 200 sin credencial, y el 401 sólo llega al pedir los pesos.
+   * Imitarlo al revés —cerrando el listado— habría dejado sin probar justo el camino que se recorre.
+   */
+  gated?: boolean;
 }
 
 async function startServer(options: ServerOptions = {}): Promise<{ server: Server; baseUrl: string }> {
@@ -62,6 +70,12 @@ async function startServer(options: ServerOptions = {}): Promise<{ server: Serve
           lfs: { oid: `sha256:${WEIGHTS_SHA}`, size: WEIGHTS.byteLength }
         }
       ]));
+      return;
+    }
+
+    if (options.gated && request.headers.authorization !== "Bearer hf_tokendepruebaparalaslistas") {
+      response.writeHead(401, { "content-type": "application/json" });
+      response.end('{"error":"Access to model org/modelo is restricted."}');
       return;
     }
 
@@ -289,4 +303,71 @@ test("resuelve el commit real y deja la cache con la disposicion de Hugging Face
     server.close();
     await rm(cacheRoot, { recursive: true, force: true });
   }
+});
+
+test("un modelo restringido lo dice y explica que hacer, en vez de soltar un HTTP 401", async () => {
+  /**
+   * El bloqueo que habria recibido cualquiera que instalara Sincro Studio, encontrado el 23 de
+   * agosto de 2026 auditando el primer arranque: el modelo de transcripcion del catalogo es un
+   * repositorio `gated` de Hugging Face, y la aplicacion descargaba siempre de forma anonima.
+   *
+   * Lo que se veia era `HTTP 401 al descargar model.safetensors`, que se lee como un fallo de red y
+   * manda a reintentar para siempre. La descarga arranca y anuncia el tamano, ademas, porque la
+   * revision y el listado si contestan sin credencial: el 401 no llega hasta los pesos.
+   */
+  const { server, baseUrl } = await startServer({ gated: true });
+  const cacheRoot = await mkdtemp(join(tmpdir(), "sincro-restringido-"));
+  try {
+    const error = await fetchModel(DESCRIPTOR, { cacheRoot, source: { baseUrl } })
+      .then(() => null, (reason: unknown) => reason);
+    assert.ok(error instanceof ModelDownloadError, `se esperaba un ModelDownloadError y llego ${error}`);
+    assert.equal(error.code, "access_denied", "no es un error de red y no puede llamarse igual");
+    // Las tres cosas que la persona necesita para desatascarse: cual es el modelo, que hay que
+    // aceptar sus condiciones, y donde se pega lo que le den.
+    assert.match(error.message, /org\/modelo/u);
+    assert.match(error.message, /condiciones/u);
+    assert.match(error.message, /token/u);
+  } finally {
+    server.close();
+    await rm(cacheRoot, { recursive: true, force: true });
+  }
+});
+
+test("con el token guardado, el mismo modelo restringido se descarga entero", async () => {
+  /**
+   * La otra mitad, y la que de verdad importa: que el token **llegue** a la peticion. Sin esta
+   * prueba, un campo de token en la interfaz podria guardarlo perfectamente y no usarlo nunca, que
+   * es exactamente el fallo que se acaba de arreglar en `models:download`.
+   */
+  const { server, baseUrl } = await startServer({ gated: true });
+  const cacheRoot = await mkdtemp(join(tmpdir(), "sincro-restringido-"));
+  try {
+    const result = await fetchModel(DESCRIPTOR, {
+      cacheRoot,
+      source: { baseUrl, token: "hf_tokendepruebaparalaslistas" }
+    });
+    assert.equal(result.revision, REVISION);
+    assert.deepEqual(await readFile(snapshotPath(cacheRoot, "model.safetensors")), WEIGHTS);
+  } finally {
+    server.close();
+    await rm(cacheRoot, { recursive: true, force: true });
+  }
+});
+
+test("un token a medias se rechaza al escribirlo, no con un 401 media hora despues", () => {
+  /**
+   * Un token cortado al copiar y pegar produce **exactamente el mismo 401** que no tener ninguno,
+   * y con ese sintoma la persona se pone a revisar su cuenta, las condiciones del modelo y su
+   * conexion, que es donde el problema no esta. Comprobarlo al escribir cuesta una expresion
+   * regular; no comprobarlo cuesta una tarde de otra persona.
+   */
+  assert.equal(looksLikeHuggingFaceToken("hf_abcdefghijklmnopqrstuvwx"), true);
+
+  assert.equal(looksLikeHuggingFaceToken(""), false, "vacio");
+  assert.equal(looksLikeHuggingFaceToken("hf_corto"), false, "demasiado corto para ser uno");
+  assert.equal(looksLikeHuggingFaceToken("abcdefghijklmnopqrstuvwx"), false, "sin el prefijo hf_");
+  // Pegar desde un correo arrastra saltos de linea y espacios: se recortan los de los extremos...
+  assert.equal(looksLikeHuggingFaceToken("  hf_abcdefghijklmnopqrstuvwx\n"), true);
+  // ...pero uno en MEDIO significa que se copiaron dos cosas, o media linea de texto.
+  assert.equal(looksLikeHuggingFaceToken("hf_abcdefghij klmnopqrstuvwx"), false);
 });

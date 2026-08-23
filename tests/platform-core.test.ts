@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 import {
   huggingFaceCacheDirectory,
   meetsFreeMemoryRequirement,
@@ -19,6 +20,7 @@ import {
   resolveRuntimeLayout,
   sidecarDirectory,
   virtualEnvironmentPython,
+  workerScriptPath,
   ytDlpFallbackExecutable,
   type ComputeProbe
 } from "../packages/platform-core/src/index.js";
@@ -151,6 +153,63 @@ test("la caché de modelos nunca cae en la carpeta de instalación", () => {
   }
 });
 
+test("el script del worker sale de los recursos del paquete, no del directorio de trabajo", () => {
+  /**
+   * El fallo que esto cierra, encontrado el 23 de agosto de 2026 auditando qué le pasaría a alguien
+   * que sólo tiene el instalador: `LocalAsrProvider` resolvía `workers/local-asr/worker.py` **contra
+   * `process.cwd()`**. En desarrollo el directorio de trabajo es el repositorio y la ruta cuadra por
+   * casualidad; instalada, la aplicación arranca desde donde la lance el acceso directo y ese
+   * archivo no existe ahí. El motor local no podía ejecutarse en ninguna instalación real, y en la
+   * máquina de quien lo escribió funcionaba siempre.
+   *
+   * La prueba fija las dos mitades: que la ruta cuelgue de los recursos del paquete, y que sea
+   * absoluta —una relativa vuelve a depender de dónde se lanzó el programa—.
+   */
+  const instalada = resolveRuntimeLayout({
+    packaged: true,
+    resourcesPath: "/Program Files/Sincro Studio/resources",
+    userDataPath: "/Users/juan/AppData/Roaming/Sincro Studio"
+  });
+  for (const worker of ["local-asr", "translator"] as const) {
+    const ruta = workerScriptPath(worker, instalada);
+    assert.ok(isAbsolute(ruta), `${ruta} tiene que ser absoluta`);
+    assert.ok(ruta.startsWith(instalada.resources), `${ruta} tiene que colgar de los recursos`);
+    assert.match(ruta, new RegExp(`${worker}[\\\\/]worker\\.py$`, "u"));
+  }
+
+  // Y en desarrollo sigue apuntando al repositorio, que es donde está de verdad.
+  const enDesarrollo = resolveRuntimeLayout({ packaged: false, developmentRoot: "/repo" });
+  assert.match(workerScriptPath("local-asr", enDesarrollo), /repo[\\/]workers[\\/]local-asr[\\/]worker\.py$/u);
+});
+
+test("nadie busca el intérprete de Python a partir del directorio de trabajo", () => {
+  /**
+   * La otra mitad del mismo fallo, y la más grave: `local-job.ts` pedía el intérprete con
+   * `resolvePythonExecutable(repositoryRoot())`, y `repositoryRoot()` es `process.cwd()`. Instalada,
+   * eso apunta a `<donde se lanzó>\.venv\Scripts\python.exe`, que no existe en ninguna instalación
+   * —la comprobación del paquete verifica precisamente que el `.venv` NO viaje—. El propio
+   * comentario de `repositoryRoot` ya avisaba de que `process.cwd()` no sirve para localizar nada.
+   *
+   * Se comprueba leyendo el código porque el punto que falla no se puede ejercitar de otra forma:
+   * haría falta una instalación real y un trabajo de transcripción entero. Y es justo la clase de
+   * línea que un refactor reintroduce sin que ninguna otra prueba se entere.
+   */
+  const sinComentarios = (fuente: string) =>
+    fuente.replace(/\/\*[\s\S]*?\*\//gu, " ").replace(/\/\/[^\n]*/gu, " ");
+  const raiz = resolve(import.meta.dirname, "..");
+  for (const archivo of ["local-job.ts", "translation-job.ts", "remote-media.ts"]) {
+    const codigo = sinComentarios(readFileSync(join(raiz, "apps/desktop/src", archivo), "utf8"));
+    assert.ok(
+      !/resolvePythonExecutable\s*\(/u.test(codigo),
+      `${archivo} vuelve a deducir el intérprete en vez de buscarlo en el disco`
+    );
+    assert.ok(
+      /findPythonExecutable\s*\(/u.test(codigo),
+      `${archivo} tiene que preguntar por el intérprete que existe de verdad`
+    );
+  }
+});
+
 test("admite un Python incluido o descargado después de instalar", () => {
   try {
     configureRuntimeLayout({
@@ -255,10 +314,10 @@ test("la variante de PyTorch se elige por el controlador, y se devuelven todas l
    * desfasado cuesta un intento y no la instalación.
    */
   const modernas = selectTorchVariants(610.74);
-  assert.deepEqual(modernas.map((v) => v.id), ["cu129", "cu126", "cu118"], "de más nueva a más vieja");
+  assert.deepEqual(modernas.map((v) => v.id), ["cu130", "cu128", "cu126", "cu118"], "de más nueva a más vieja");
 
   const intermedio = selectTorchVariants(530);
-  assert.deepEqual(intermedio.map((v) => v.id), ["cu126", "cu118"], "un controlador viejo no ve las nuevas");
+  assert.deepEqual(intermedio.map((v) => v.id), ["cu128", "cu126", "cu118"], "un controlador viejo no ve las nuevas");
 
   const antiguo = selectTorchVariants(460);
   assert.deepEqual(antiguo.map((v) => v.id), ["cu118"]);

@@ -16,7 +16,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { access, mkdir, readdir, rename, rm } from "node:fs/promises";
+import { access, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { runCommand } from "../../media-core/src/index.js";
 import { downloadResumableFile } from "../../model-core/src/index.js";
@@ -60,11 +60,23 @@ export function selectPythonRuntime(
   ) ?? null;
 }
 
-/** Paquetes sin los que el worker no arranca. Se comprueban por nombre de importación. */
+/**
+ * Paquetes sin los que el worker no arranca. Se comprueban por nombre de importación.
+ *
+ * `accelerate` no estaba, y hacía falta: los dos modelos se cargan con `device_map`
+ * (`workers/local-asr/worker.py:461` y `:540`, `workers/translator/worker.py:130`) y transformers
+ * exige `accelerate` para eso. Sin él, el motor se declaraba **listo** y reventaba al cargar el
+ * primer modelo, que es media hora más tarde y con toda la instalación hecha.
+ *
+ * `bitsandbytes` **no** entra aquí a propósito: es opcional por diseño y el worker ya pregunta por
+ * él aparte para decidir si puede cuantizar. Meterlo convertiría un modo de trabajo opcional en un
+ * requisito de arranque.
+ */
 export const REQUIRED_WORKER_MODULES = [
   "torch",
   "torchaudio",
   "transformers",
+  "accelerate",
   "silero_vad",
   "soundfile",
   "numpy"
@@ -240,6 +252,41 @@ export async function resolveTarExecutable(platform: string = process.platform):
  * Unix. Escribir un extractor propio para un archivo que ya viene verificado por checksum añadiría
  * superficie de error sin ganar nada.
  */
+/**
+ * El archivo que marca un entorno como **nuestro**, y por tanto reemplazable.
+ *
+ * Existe por un incidente del 20 de agosto de 2026 que no llegó a pasar de milagro: al conectar
+ * el botón «Instalar el motor local», el destino en desarrollo resultó ser el `.venv` del
+ * repositorio —el entorno de trabajo del usuario, con su PyTorch y sus dependencias— y esta
+ * función **borra el destino** antes de mover el entorno nuevo. Un clic habría destruido horas de
+ * instalación y varios gigas.
+ *
+ * La marca convierte «borro lo que haya» en «sólo reemplazo lo que yo puse». Es una propiedad
+ * general y no un parche para desarrollo: también protege al usuario que apunte sin querer a una
+ * carpeta suya.
+ */
+export const MARCA_DEL_ENTORNO = "sincro-runtime.json";
+
+/**
+ * ¿Se puede reemplazar esta carpeta sin destruir nada ajeno?
+ *
+ * Sí si no existe —no hay nada que perder— o si lleva nuestra marca. Cualquier otra cosa es de
+ * alguien más, y `rm -rf` sobre algo de alguien más no se hace por si acaso.
+ */
+export async function esEntornoReemplazable(directory: string): Promise<boolean> {
+  try {
+    await access(directory, constants.F_OK);
+  } catch {
+    return true;
+  }
+  try {
+    await access(join(directory, MARCA_DEL_ENTORNO), constants.F_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function installPythonRuntime(
   options: InstallPythonRuntimeOptions
 ): Promise<PythonRuntimeState> {
@@ -247,6 +294,19 @@ export async function installPythonRuntime(
   if (!descriptor) {
     throw new PythonRuntimeError(
       `No hay un runtime de Python preparado para ${process.platform}/${process.arch}.`,
+      "unsupported_platform"
+    );
+  }
+
+  /**
+   * **Antes de descargar nada.** Si el destino no es reemplazable, da igual lo bien que fuera todo
+   * lo demás: al final habría que borrar algo que no es nuestro. Se para aquí y no después de
+   * cuarenta y seis megas.
+   */
+  if (!await esEntornoReemplazable(options.targetDirectory)) {
+    throw new PythonRuntimeError(
+      `En ${options.targetDirectory} ya hay un entorno que no instaló Sincro Studio, y reemplazarlo `
+      + "borraría lo que haya dentro. Bórralo tú si de verdad quieres reinstalar, o instala en otra carpeta.",
       "unsupported_platform"
     );
   }
@@ -299,6 +359,13 @@ export async function installPythonRuntime(
   await rename(join(extracted, root.name), options.targetDirectory);
   await rm(staging, { recursive: true, force: true });
 
+  // La marca, para que la próxima reinstalación sepa que esta carpeta es nuestra y puede irse.
+  await writeFile(
+    join(options.targetDirectory, MARCA_DEL_ENTORNO),
+    JSON.stringify({ instaladoPor: "Sincro Studio", runtime: descriptor.url }, null, 2),
+    "utf8"
+  );
+
   return inspectPythonRuntime(options.targetDirectory);
 }
 
@@ -343,7 +410,17 @@ export function describePipLine(line: string): string | null {
   const instalando = /^Installing collected packages:\s*(.+)$/u.exec(limpia);
   if (instalando) {
     const paquetes = instalando[1]!.split(",").map((nombre) => nombre.trim()).filter(Boolean);
-    return `Instalando ${paquetes.length} componente${paquetes.length === 1 ? "" : "s"}`;
+    /**
+     * **Se avisa de que tarda, porque es el único tramo mudo de toda la instalación.**
+     *
+     * Medido el 21 de agosto de 2026 en una instalación real: entre esta línea y la siguiente que
+     * pip imprime pasaron **2 min 6 s sin una sola línea**, descomprimiendo PyTorch. No hay nada que
+     * informar ahí —pip no publica progreso de descompresión— así que lo único honesto es decir de
+     * antemano que va a parecer parado. Un texto quieto sin aviso es justo lo que este proyecto ya
+     * describió como «se congela ahí».
+     */
+    const cuantos = `${paquetes.length} componente${paquetes.length === 1 ? "" : "s"}`;
+    return `Instalando ${cuantos}: descomprimiendo, tarda varios minutos sin dar señales`;
   }
   if (/^Successfully installed/u.test(limpia)) return "Componentes instalados";
   if (/^Collecting\s+(\S+)/u.test(limpia)) return `Resolviendo ${/^Collecting\s+(\S+)/u.exec(limpia)![1]}`;
@@ -524,6 +601,92 @@ export async function installWorkerDependencies(
   // Sin variantes que probar: es una máquina sin tarjeta NVIDIA y queda la de CPU, dicho y no supuesto.
   report("Motor local instalado en modo CPU: no se encontró una tarjeta NVIDIA");
   return { torchVariant: null, discarded };
+}
+
+export interface TorchCheck {
+  /** Si `import torch` funciona de verdad, no si la carpeta existe. */
+  imports: boolean;
+  version: string | null;
+  /** Si PyTorch ve la tarjeta. `false` con una variante de GPU instalada es un fallo, no un detalle. */
+  cudaAvailable: boolean;
+  detail: string;
+}
+
+/**
+ * Ejecuta lo que se acaba de instalar, en vez de mirar si los archivos están.
+ *
+ * **Es la diferencia entre «listo» y «funciona».** El estado del motor se calcula con `find_spec`,
+ * que localiza carpetas sin cargar una sola DLL: por ahí pasan intactos tres fallos que en Windows
+ * son frecuentes y que, sin esto, sólo aparecen al final del primer trabajo —después de haber
+ * invertido casi 10 GB y un par de horas— con un traceback de Python:
+ *
+ * 1. **Falta el redistribuible de Visual C++.** Las DLL de PyTorch importan `MSVCP140.dll` y
+ *    `VCRUNTIME140*.dll`, que **no vienen con Windows**. En un equipo de desarrollo están puestas
+ *    desde hace años por cualquier otra herramienta, así que este fallo es invisible para quien
+ *    construye el programa y seguro para quien lo estrena.
+ * 2. **pip terminó a medias** y dejó un paquete descomprimido pero inservible.
+ * 3. **La variante de CUDA no habla con el controlador**, y PyTorch cae a CPU en silencio.
+ *
+ * Los tres se preguntan de una vez: importar y preguntar por la tarjeta cuesta unos segundos al
+ * final de una instalación de media hora.
+ */
+export async function verifyTorchInstallation(
+  pythonPath: string,
+  run: (exe: string, args: string[]) => Promise<{ exitCode: number; stdout: string; stderr: string }> = runCommand
+): Promise<TorchCheck> {
+  const probe = [
+    "import json",
+    "try:",
+    "    import torch",
+    "    print(json.dumps({'ok': True, 'version': torch.__version__, 'cuda': torch.cuda.is_available()}))",
+    "except Exception as error:",
+    "    print(json.dumps({'ok': False, 'error': str(error)[:400]}))"
+  ].join("\n");
+
+  const result = await run(pythonPath, ["-c", probe]).catch(() => null);
+  if (!result || result.exitCode !== 0) {
+    return {
+      imports: false,
+      version: null,
+      cudaAvailable: false,
+      detail: `El motor no pudo ejecutarse: ${result?.stderr.trim().slice(-300) || "el intérprete no respondió"}`
+    };
+  }
+
+  const parsed = JSON.parse(result.stdout.trim().split(/\r?\n/u).at(-1) ?? "{}") as {
+    ok?: unknown; version?: unknown; cuda?: unknown; error?: unknown;
+  };
+
+  if (parsed.ok !== true) {
+    const motivo = typeof parsed.error === "string" ? parsed.error : "motivo desconocido";
+    /**
+     * El caso de Windows que más se repite y que nadie adivina por su mensaje: «DLL load failed
+     * while importing _C». Suena a PyTorch roto y es una pieza que falta en el sistema operativo.
+     */
+    const faltaElRedistribuible = /DLL load failed/iu.test(motivo);
+    return {
+      imports: false,
+      version: null,
+      cudaAvailable: false,
+      detail: faltaElRedistribuible
+        ? `PyTorch no puede cargarse porque a este Windows le falta el redistribuible de Microsoft `
+          + `Visual C++ 2015-2022 (x64). Instálalo desde aka.ms/vs/17/release/vc_redist.x64.exe y `
+          + `vuelve a intentarlo. Detalle: ${motivo}`
+        : `PyTorch quedó instalado pero no se puede importar: ${motivo}`
+    };
+  }
+
+  const version = typeof parsed.version === "string" ? parsed.version : null;
+  const cudaAvailable = parsed.cuda === true;
+  return {
+    imports: true,
+    version,
+    cudaAvailable,
+    detail: cudaAvailable
+      ? `PyTorch ${version ?? "?"} funcionando con la tarjeta.`
+      : `PyTorch ${version ?? "?"} se importa, pero no ve ninguna tarjeta compatible: los trabajos `
+        + "irían por CPU y tardarían horas."
+  };
 }
 
 /** Calcula el `sha256` de un archivo. Se usa para fijar el checksum del catálogo. */

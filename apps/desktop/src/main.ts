@@ -11,7 +11,9 @@ import {
   executeCleanupPlan,
   fetchModel,
   freeDiskBytes,
+  HUGGING_FACE_SOURCE,
   inspectModelCatalog,
+  looksLikeHuggingFaceToken,
   missingRequiredModels,
   planModelDownloads,
   planModelRemoval,
@@ -28,7 +30,6 @@ import {
   pythonRuntimeCandidates,
   resolvePluginInstallArguments,
   resolvePluginInstallPlan,
-  resolvePythonExecutable,
   runtimeLayout,
   selectTorchVariants,
   sidecarDirectory
@@ -36,7 +37,8 @@ import {
 import {
   inspectPythonRuntime,
   installPythonRuntime,
-  installWorkerDependencies
+  installWorkerDependencies,
+  verifyTorchInstallation
 } from "../../../packages/python-runtime/src/index.js";
 import {
   DEFAULT_TRANSCRIPTION_PRECISION,
@@ -61,6 +63,7 @@ import type {
   DesktopComputeCapabilities,
   DesktopConformRequest,
   DesktopConformResult,
+  DesktopHuggingFaceTokenStatus,
   DesktopJobLogDocument,
   DesktopJobLogSummary,
   DesktopModelProgress,
@@ -95,6 +98,7 @@ import {
 } from "./job-log.js";
 import { inspectForDesktop, runLocalDesktopJob } from "./local-job.js";
 import { createPreviewMediaResponse } from "./media-preview.js";
+import { SecretStore } from "./secret-store.js";
 import { DesktopJobStore } from "./job-store.js";
 import { NleBridge, type NleBridgeJobRequest } from "./nle-bridge.js";
 import { renderQcReportPdf } from "./qc-pdf.js";
@@ -226,10 +230,19 @@ const azureRuntime = new AzureRuntime(
   join(app.getPath("userData"), "azure-settings.bin"),
   join(scriptsRoot, "windows-credential-store.ps1")
 );
-const remoteMedia = new RemoteMediaService(
-  join(app.getPath("userData"), "link-cache"),
-  repositoryRoot
-);
+/**
+ * El token de Hugging Face, que es lo que abre el modelo de transcripción.
+ *
+ * Va al mismo sitio que la clave de Azure —Credential Manager en Windows— y por la misma razón: es
+ * una credencial de la persona, no una configuración del programa. El archivo de respaldo sólo se
+ * usa fuera de Windows.
+ */
+const huggingFaceToken = new SecretStore({
+  path: join(app.getPath("userData"), "hf-token.bin"),
+  credentialScriptPath: join(scriptsRoot, "windows-credential-store.ps1"),
+  windowsTarget: "SincroStudio.HuggingFace"
+});
+const remoteMedia = new RemoteMediaService(join(app.getPath("userData"), "link-cache"));
 const recordingStore = new AudioRecordingStore(join(app.getPath("userData"), "recordings"));
 /**
  * Perfiles de control de calidad del usuario (P1-14).
@@ -1126,9 +1139,18 @@ function registerIpc(): void {
     const controller = new AbortController();
     modelDownloads.set(descriptor.id, controller);
     const sender = event.sender;
+    /**
+     * **El token viaja aquí y no antes.** Se lee del almacén del sistema en el momento de descargar,
+     * para que no viva en memoria ni pase nunca por el renderer (invariante 8). Sin token guardado
+     * se descarga como siempre —la mayoría de modelos del catálogo son abiertos— y el que esté
+     * restringido dirá que lo está con un mensaje que explica qué hacer.
+     */
+    const token = await huggingFaceToken.read().catch(() => "");
+
     try {
       await fetchModel(descriptor, {
         cacheRoot: modelCacheRoot(),
+        source: { baseUrl: HUGGING_FACE_SOURCE.baseUrl, ...(token ? { token } : {}) },
         signal: controller.signal,
         onProgress: (progress) => {
           if (sender.isDestroyed()) return;
@@ -1145,6 +1167,33 @@ function registerIpc(): void {
       modelDownloads.delete(descriptor.id);
     }
     return modelsSnapshot();
+  });
+
+  /**
+   * Los tres canales del token. **Ninguno devuelve el token**: la interfaz sólo necesita saber si
+   * hay uno guardado para dibujar «Conectado» o el campo vacío, y devolverlo al renderer rompería la
+   * invariante 8 sin ganar nada.
+   */
+  ipcMain.handle("models:token-status", async (): Promise<DesktopHuggingFaceTokenStatus> => {
+    const token = await huggingFaceToken.read().catch(() => "");
+    return { present: token.length > 0 };
+  });
+
+  ipcMain.handle("models:set-token", async (_event, value: unknown): Promise<DesktopHuggingFaceTokenStatus> => {
+    const token = typeof value === "string" ? value.trim() : "";
+    if (!looksLikeHuggingFaceToken(token)) {
+      throw new Error(
+        "Eso no parece un token de Hugging Face. Los tokens de lectura empiezan por «hf_» y se crean "
+        + "en huggingface.co/settings/tokens."
+      );
+    }
+    await huggingFaceToken.write(token);
+    return { present: true };
+  });
+
+  ipcMain.handle("models:clear-token", async (): Promise<DesktopHuggingFaceTokenStatus> => {
+    await huggingFaceToken.clear();
+    return { present: false };
   });
 
   ipcMain.handle("models:cancel", async (_event, value: unknown): Promise<boolean> => {
@@ -1224,6 +1273,17 @@ function registerIpc(): void {
       localEngineSupported: capabilities.backend !== "cpu"
     };
   });
+  /**
+   * La versión de la aplicación.
+   *
+   * `app.getVersion()` sólo existe en el proceso principal, así que sin este canal el renderer no
+   * tiene de dónde sacarla: el `package.json` no viaja al paquete de la interfaz y el número
+   * quedaría escrito a mano en dos sitios, condenado a divergir en la primera publicación.
+   *
+   * No recibe nada y no toca nada. Es el único dato que sale por aquí sin validar la entrada,
+   * porque no hay entrada.
+   */
+  ipcMain.handle("app:version", () => app.getVersion());
   ipcMain.handle("diagnostics:export", async (event, value: unknown) => {
     const request = validateDiagnosticRequest(value);
     const target = BrowserWindow.fromWebContents(event.sender);
@@ -1268,7 +1328,13 @@ function registerIpc(): void {
       ? await dialog.showSaveDialog(target, options)
       : await dialog.showSaveDialog(options);
     if (selection.canceled || !selection.filePath) return null;
-    await writeFile(selection.filePath, formatJobLogForExport(document), { encoding: "utf8", flag: "w" });
+    await writeFile(
+      selection.filePath,
+      // La versión va en la cabecera del archivo, no sólo en la pantalla: el `.jsonl` viaja solo
+      // en un correo, y quien lo lea al otro lado no tiene la pantalla delante.
+      formatJobLogForExport(document, app.getVersion()),
+      { encoding: "utf8", flag: "w" }
+    );
     approvedOutputs.add(resolve(selection.filePath));
     return { path: selection.filePath };
   });
@@ -1381,6 +1447,27 @@ function registerIpc(): void {
     if (instalacionDelMotor) {
       return { ok: false, message: "Ya hay una instalación del motor en marcha.", gpuVariant: null };
     }
+    /**
+     * **En desarrollo no se instala, y no es pereza: es que el destino sería el `.venv` del
+     * repositorio.**
+     *
+     * `pythonRuntimeCandidates()` devuelve una sola ruta cuando no está empaquetada, y esa ruta es
+     * el entorno de trabajo de quien desarrolla —con su PyTorch y varios gigas dentro—. La guarda de
+     * `installPythonRuntime` ya impide destruirlo, pero su mensaje dice «bórralo tú si de verdad
+     * quieres reinstalar», y ése es un consejo pésimo apuntando al `.venv` de alguien.
+     *
+     * Aquí se sabe cuál es el caso, así que aquí se dice lo correcto: en desarrollo el entorno se
+     * prepara con `setup-local-worker.ps1`, que es lo que hace la documentación del proyecto.
+     */
+    if (!runtimeLayout().packaged) {
+      return {
+        ok: false,
+        message: "En desarrollo el motor local se prepara con ./scripts/setup-local-worker.ps1, no desde "
+          + "aquí: el destino sería el .venv del repositorio y reinstalarlo borraría el entorno de trabajo.",
+        gpuVariant: null
+      };
+    }
+
     const controller = new AbortController();
     instalacionDelMotor = controller;
     const avisar = (progress: DesktopLocalEngineProgress) => event.sender.send("engine:progress", progress);
@@ -1389,24 +1476,71 @@ function registerIpc(): void {
       const driverVersion = await probeNvidiaDriverVersion();
       const variantes = selectTorchVariants(driverVersion);
 
-      await installPythonRuntime({
+      const entorno = await installPythonRuntime({
         targetDirectory: directory,
         signal: controller.signal,
         onProgress: avisar
       });
 
+      /**
+       * **La ruta del intérprete la dice quien acaba de instalarlo, no una regla de nombres.**
+       *
+       * Aquí se pedía con `resolvePythonExecutable(directory)`, que devuelve
+       * `<directory>\.venv\Scripts\python.exe` —la disposición de un entorno virtual— mientras que
+       * la compilación autónoma que se descarga deja `python.exe` en la raíz. Medido el 21 de agosto
+       * de 2026 instalando de verdad: el intérprete quedaba en la raíz y esa ruta no existía, así
+       * que el botón habría descargado y extraído bien para morir en la primera llamada a pip con un
+       * «No se pudo preparar pip» sin motivo visible. Y como esa función consulta `SINCRO_PYTHON`
+       * antes que nada, en un equipo con la variable puesta habría instalado 2,7 GB dentro del
+       * intérprete de otro.
+       *
+       * `installPythonRuntime` ya busca el ejecutable en los dos sitios posibles y devuelve el que
+       * encontró: usar su respuesta elimina las dos trampas de una vez.
+       */
+      if (!entorno.pythonPath) {
+        return {
+          ok: false,
+          message: `El motor se descargó en ${directory} pero no apareció el intérprete dentro. ${entorno.detail}`,
+          gpuVariant: null
+        };
+      }
+
       const resultado = await installWorkerDependencies({
-        pythonPath: resolvePythonExecutable(directory),
+        pythonPath: entorno.pythonPath,
         requirementsPath: join(runtimeLayout().resources, "workers", "local-asr", "requirements.txt"),
         torchVariants: variantes,
         signal: controller.signal,
         onProgress: avisar
       });
 
+      /**
+       * **Antes de decir «listo», se ejecuta.** El estado del motor se calcula con `find_spec`, que
+       * encuentra carpetas sin cargar una sola DLL: un PyTorch que no puede importarse —porque a
+       * este Windows le falta el redistribuible de Visual C++, o porque pip quedó a medias— pasaría
+       * esa comprobación y reventaría al final del primer trabajo, horas después. Importarlo aquí
+       * cuesta segundos al final de una instalación de media hora.
+       */
+      avisar({ stage: "dependencies", fraction: null, detail: "Comprobando que el motor arranca" });
+      const comprobacion = await verifyTorchInstallation(entorno.pythonPath);
+      if (!comprobacion.imports) {
+        return { ok: false, message: comprobacion.detail, gpuVariant: null };
+      }
+      if (resultado.torchVariant && !comprobacion.cudaAvailable) {
+        // Se instaló la variante de GPU y la tarjeta no aparece. Decirlo ahora y no dejar que el
+        // usuario descubra por su cuenta que su equipo tarda diez veces más de lo prometido.
+        return {
+          ok: false,
+          message: `Se instaló PyTorch para ${resultado.torchVariant.label}, pero no ve la tarjeta. `
+            + "Suele ser el controlador de NVIDIA: actualízalo y vuelve a intentarlo.",
+          gpuVariant: null
+        };
+      }
+
       return {
         ok: true,
         message: resultado.torchVariant
-          ? `Motor local instalado con PyTorch para ${resultado.torchVariant.label}.`
+          ? `Motor local instalado con PyTorch para ${resultado.torchVariant.label}, y comprobado: `
+            + comprobacion.detail
           : "Motor local instalado en modo CPU: no se encontró una tarjeta NVIDIA compatible.",
         gpuVariant: resultado.torchVariant?.label ?? null
       };

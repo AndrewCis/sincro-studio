@@ -492,6 +492,17 @@ export interface DesktopModelProgress {
   totalBytes: number;
 }
 
+/**
+ * Si hay un token de Hugging Face guardado. **Sólo eso.**
+ *
+ * El token no cruza el puente: la interfaz necesita saber si dibujar «Conectado» o un campo vacío, y
+ * para eso basta un booleano. Devolver el valor sería exponer una credencial al renderer a cambio de
+ * nada (invariante 8).
+ */
+export interface DesktopHuggingFaceTokenStatus {
+  present: boolean;
+}
+
 /** Resultado de una acción de mantenimiento que aún no se ha confirmado. */
 export interface DesktopCleanupPlan {
   modelId: string;
@@ -674,6 +685,10 @@ export interface SincroDesktopApi {
   getModels(): Promise<DesktopModelsSnapshot>;
   downloadModel(id: string): Promise<DesktopModelsSnapshot>;
   cancelModelDownload(id: string): Promise<boolean>;
+  /** Si hay token guardado. Nunca devuelve el token: ver `DesktopHuggingFaceTokenStatus`. */
+  getHuggingFaceTokenStatus(): Promise<DesktopHuggingFaceTokenStatus>;
+  setHuggingFaceToken(token: string): Promise<DesktopHuggingFaceTokenStatus>;
+  clearHuggingFaceToken(): Promise<DesktopHuggingFaceTokenStatus>;
   planModelCleanup(id: string, action: "repair" | "remove"): Promise<DesktopCleanupPlan>;
   applyModelCleanup(id: string, action: "repair" | "remove"): Promise<DesktopModelsSnapshot>;
   onModelProgress(listener: (progress: DesktopModelProgress) => void): () => void;
@@ -721,6 +736,18 @@ export interface SincroDesktopApi {
   /** `null` cuando el usuario cierra el diálogo de guardado, igual que `exportDiagnostics`. */
   exportQcReport(request: DesktopQcExportRequest): Promise<DesktopQcExportResult | null>;
   exportDiagnostics(request: DesktopDiagnosticRequest): Promise<DesktopDiagnosticResult | null>;
+  /**
+   * La versión de la aplicación, para poder enseñarla.
+   *
+   * Vive junto a los dos canales de soporte porque es de lo mismo: quien prueba la aplicación y
+   * reporta un fallo tiene que poder decir **con qué compilación** le pasó, y el renderer no lo
+   * sabe por su cuenta —el `package.json` no viaja al paquete de la interfaz—.
+   *
+   * Lo encontró la auditoría del primer arranque del 23 de agosto de 2026: la versión no aparecía
+   * en ninguna pantalla ni en el registro exportado, así que un informe de fallo no se podía atar
+   * a la compilación con la que se produjo.
+   */
+  getAppVersion(): Promise<string>;
   listJobLogs(): Promise<DesktopJobLogSummary[]>;
   readJobLog(jobId: string): Promise<DesktopJobLogDocument>;
   exportJobLog(jobId: string): Promise<DesktopDiagnosticResult | null>;

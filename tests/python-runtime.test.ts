@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -10,7 +10,10 @@ import test from "node:test";
 import {
   derivePythonRuntimeState,
   describePipLine,
+  esEntornoReemplazable,
   installPythonRuntime,
+  verifyTorchInstallation,
+  MARCA_DEL_ENTORNO,
   installWorkerDependencies,
   readPipProgress,
   runCommandStreaming,
@@ -50,7 +53,12 @@ test("un intérprete que no responde cuenta como incompleto, no como listo", () 
 test("señala exactamente qué componentes faltan", () => {
   const state = derivePythonRuntimeState(observation({ presentModules: ["numpy", "soundfile"] }));
   assert.equal(state.status, "incomplete");
-  assert.deepEqual([...state.missingModules], ["torch", "torchaudio", "transformers", "silero_vad"]);
+  // `accelerate` se añadió el 23 de agosto de 2026: los dos modelos se cargan con `device_map` y
+  // transformers lo exige para eso, así que sin él el motor se declaraba listo y reventaba al cargar.
+  assert.deepEqual(
+    [...state.missingModules],
+    ["torch", "torchaudio", "transformers", "accelerate", "silero_vad"]
+  );
   assert.match(state.detail, /torch/u);
 });
 
@@ -210,8 +218,15 @@ test("lo que pip dice se traduce a una frase, y el ruido se calla", () => {
    */
   assert.equal(describePipLine("Downloading torch-2.10.0-cp312-cp312-win_amd64.whl (2.7 GB)"), "Descargando torch");
   assert.equal(describePipLine("Collecting torchaudio==2.10.0"), "Resolviendo torchaudio==2.10.0");
-  assert.equal(describePipLine("Installing collected packages: numpy, torch, torchaudio"), "Instalando 3 componentes");
-  assert.equal(describePipLine("Installing collected packages: torch"), "Instalando 1 componente");
+  // El aviso de que tarda no es adorno: son 2 min 6 s medidos sin una sola línea de pip por medio.
+  assert.equal(
+    describePipLine("Installing collected packages: numpy, torch, torchaudio"),
+    "Instalando 3 componentes: descomprimiendo, tarda varios minutos sin dar señales"
+  );
+  assert.equal(
+    describePipLine("Installing collected packages: torch"),
+    "Instalando 1 componente: descomprimiendo, tarda varios minutos sin dar señales"
+  );
   assert.equal(describePipLine("Successfully installed torch-2.10.0"), "Componentes instalados");
   // El ruido no llega a la interfaz: cada línea que sí llega tiene que significar algo.
   assert.equal(describePipLine("  WARNING: You are using pip version 24.0"), null);
@@ -325,4 +340,97 @@ test("el progreso llega con fracción, que es lo que separa una barra de un text
   });
   assert.ok(conFraccion.length > 0, "alguna medida con fracción tiene que llegar");
   assert.ok(conFraccion.every((f) => f >= 0 && f <= 1), `fracciones fuera de rango: ${conFraccion}`);
+});
+
+test("instalar el motor NUNCA borra una carpeta que no instalamos nosotros", async () => {
+  /**
+   * El incidente del 20 de agosto de 2026, que no llegó a pasar de milagro.
+   *
+   * Al conectar el botón «Instalar el motor local», el destino en desarrollo resultó ser el `.venv`
+   * del repositorio —el entorno de trabajo del usuario, con su PyTorch y varios gigas dentro— y
+   * `installPythonRuntime` **borra el destino** antes de mover el entorno nuevo. Un clic habría
+   * destruido horas de instalación.
+   *
+   * La marca convierte «borro lo que haya» en «sólo reemplazo lo que yo puse», y eso protege a
+   * cualquiera que apunte sin querer a una carpeta suya, no sólo al caso de desarrollo.
+   *
+   * **Y se comprueba ANTES de descargar**: si al final habría que borrar algo ajeno, da igual lo
+   * bien que fuera todo lo demás. Por eso la prueba no le pasa red: si llegara a descargar, ya
+   * habría fallado.
+   */
+  const ajena = await mkdtemp(join(tmpdir(), "sincro-ajena-"));
+  await writeFile(join(ajena, "lo-del-usuario.txt"), "varios gigas de trabajo", "utf8");
+
+  assert.equal(await esEntornoReemplazable(ajena), false, "una carpeta sin marca no es nuestra");
+  await assert.rejects(
+    installPythonRuntime({ targetDirectory: ajena }),
+    /ya hay un entorno que no instaló Sincro Studio/u
+  );
+  // Y lo de dentro sigue ahí, que es lo único que importa de verdad.
+  assert.equal(await readFile(join(ajena, "lo-del-usuario.txt"), "utf8"), "varios gigas de trabajo");
+
+  // Una carpeta que no existe sí se puede usar: no hay nada que perder.
+  assert.equal(await esEntornoReemplazable(join(ajena, "que-no-existe")), true);
+
+  // Y una con nuestra marca también: es una reinstalación, no una destrucción.
+  await writeFile(join(ajena, MARCA_DEL_ENTORNO), "{}", "utf8");
+  assert.equal(await esEntornoReemplazable(ajena), true, "con la marca, es nuestra y se reemplaza");
+
+  await rm(ajena, { recursive: true, force: true });
+});
+
+test("antes de decir «listo», el motor se ejecuta: importar no es lo mismo que existir", async () => {
+  /**
+   * El riesgo mayor que encontró la auditoría del 23 de agosto de 2026: el estado del motor se
+   * calcula con `find_spec`, que localiza carpetas **sin cargar una sola DLL**. Tres fallos
+   * completamente distintos pasaban esa comprobación y llegaban al usuario con la misma cara —un
+   * traceback al final del primer trabajo, con 10 GB y un par de horas ya invertidos—.
+   *
+   * Se prueba con un ejecutor inyectado porque la alternativa es tener PyTorch roto a mano.
+   */
+  const responde = (stdout: string, exitCode = 0, stderr = "") =>
+    async () => ({ exitCode, stdout, stderr });
+
+  /**
+   * El caso de Windows que nadie adivina por su mensaje. `DLL load failed` suena a PyTorch roto y
+   * es una pieza que le falta al sistema operativo: el redistribuible de Visual C++, que **no viene
+   * con Windows** y que en un equipo de desarrollo lleva años instalado por cualquier otra cosa.
+   * Por eso este fallo es invisible para quien construye el programa y seguro para quien lo estrena.
+   */
+  const sinDll = await verifyTorchInstallation("python", responde(
+    JSON.stringify({ ok: false, error: "DLL load failed while importing _C: no se encontró el módulo." })
+  ));
+  assert.equal(sinDll.imports, false);
+  assert.match(sinDll.detail, /Visual C\+\+/u, "tiene que nombrar lo que falta de verdad");
+  assert.match(sinDll.detail, /vc_redist/u, "y decir de dónde se saca");
+
+  // pip a medias: se importa mal por cualquier otro motivo y se dice cuál, sin inventar la causa.
+  const roto = await verifyTorchInstallation("python", responde(
+    JSON.stringify({ ok: false, error: "No module named 'torch._C'" })
+  ));
+  assert.equal(roto.imports, false);
+  assert.match(roto.detail, /torch\._C/u);
+  assert.ok(!/Visual C\+\+/u.test(roto.detail), "no se culpa al redistribuible sin motivo");
+
+  // Importa pero no ve la tarjeta: el trabajo iría por CPU y tardaría horas. No es un éxito.
+  const sinTarjeta = await verifyTorchInstallation("python", responde(
+    JSON.stringify({ ok: true, version: "2.10.0+cu130", cuda: false })
+  ));
+  assert.equal(sinTarjeta.imports, true);
+  assert.equal(sinTarjeta.cudaAvailable, false);
+  assert.match(sinTarjeta.detail, /horas/u);
+
+  // Y el caso bueno, que es el único que puede llamarse «listo».
+  const bien = await verifyTorchInstallation("python", responde(
+    JSON.stringify({ ok: true, version: "2.10.0+cu130", cuda: true })
+  ));
+  assert.deepEqual(
+    { imports: bien.imports, version: bien.version, cudaAvailable: bien.cudaAvailable },
+    { imports: true, version: "2.10.0+cu130", cudaAvailable: true }
+  );
+
+  // Si ni siquiera arranca el intérprete, se dice eso y no se finge una respuesta.
+  const mudo = await verifyTorchInstallation("python", responde("", 1, "no such file"));
+  assert.equal(mudo.imports, false);
+  assert.match(mudo.detail, /no such file/u);
 });

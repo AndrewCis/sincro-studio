@@ -35,7 +35,9 @@ El blueprint describe el objetivo. No asumir que todo lo escrito allí ya existe
 - Azure Speech Batch está implementado como opción conectable con credenciales propias, pero no cuenta con una validación end-to-end pagada y repetible en este repositorio.
 - Cola SQLite, trabajos largos por bloques reanudables, archivos locales/enlaces/grabación, pistas y canales, traducción local, exportación y estudio de revisión ya existen.
 - Integraciones delgadas para DaVinci Resolve y Premiere existen. En Resolve los cues **se colocan**, y como la API no deja elegir el fotograma caen al final: cuando pasa, el plugin **clona la timeline con ellos en su sitio** y deja la original intacta de respaldo. El panel arranca **sólo el motor** de la aplicación —sin ventana, icono en la bandeja, se apaga al cerrarse Resolve—. En Premiere sigue siendo importar al bin.
-- Hay un lanzador `Sincro Studio.exe`, pero **no es un instalador ni un ejecutable autónomo**. Depende de `dist`, `node_modules`, Electron y el entorno Python dentro del repositorio.
+- Hay un lanzador `Sincro Studio.exe` en la raíz, pero **no es un instalador ni un ejecutable autónomo**. Depende de `dist`, `node_modules`, Electron y el entorno Python dentro del repositorio.
+- **Sí hay instalador**: `pnpm package` produce un NSIS de 113 MB. La aplicación instalada descarga su propio motor local desde Configuración › Modelos, y esa instalación está **medida de verdad** (`pnpm verify:engine`, 21 de agosto de 2026): 3,80 GB, variante `cu130`, `torch.cuda.is_available()` en `True`. **Sin firmar todavía.**
+- **Una instalación puede transcribir desde el 23 de agosto de 2026, y antes no** (D-079, D-080): el intérprete y el `worker.py` se resolvían contra `process.cwd()`, y el modelo de transcripción es un repositorio restringido de Hugging Face sin ningún sitio en la interfaz donde poner el token. Los tres arreglados y verificados con `pnpm verify:installed`. **El primer arranque de un equipo nuevo pide unos 10 GB de descarga**: 3,8 GB de motor y ~6 GB de modelos obligatorios.
 - **No hay versión de Mac todavía.** MAC-0 está completo —contrato `cuda/mps/cpu`, nada consulta `nvidia-smi` fuera de `packages/platform-core`, la interfaz no ofrece un motor incompatible— pero nada se ha ejecutado en hardware Apple. Nunca describirlo como una versión disponible ni parcial.
 - La dirección comercial apunta a Mac nativo y todo local, pero ese titular está condicionado a la puerta MAC-2. Ver `docs/PRODUCT_STRATEGY.md`.
 - La fase de producción sigue pendiente: instalador firmado, runtimes incluidos, gestor de modelos, actualización, desinstalación, pruebas de instalación limpia y beta.
@@ -92,6 +94,16 @@ pnpm test
 pnpm test:python
 pnpm build
 ```
+
+Las dos comprobaciones caras, que no viven en la suite porque tardan y bajan gigas:
+
+```powershell
+pnpm verify:package     # sobre el paquete construido
+pnpm verify:engine      # instala el motor de verdad en una carpeta temporal (~3,8 GB)
+pnpm verify:installed   # transcribe con la disposición de una instalación, no la del repositorio
+```
+
+La última existe porque **toda la suite corre desde el repositorio**, y hay una clase de fallo que sólo aparece cuando el directorio de trabajo no es el proyecto. Costó que la aplicación instalada no pudiera transcribir en absoluto sin que ninguna prueba se enterara (D-079).
 
 Abrir la compilación de desarrollo:
 

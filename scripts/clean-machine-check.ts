@@ -49,7 +49,7 @@ const checks: Array<{ name: string; ok: boolean; detail: string; comprobado: boo
  */
 function record(name: string, ok: boolean, detail: string, comprobado = true): void {
   checks.push({ name, ok, detail, comprobado });
-  console.log(`${!comprobado ? " ????? " : ok ? "  ok  " : " FALLA"}  ${name}`);
+  console.log(`${!comprobado ? "  ¿?  " : ok ? "  ok  " : " FALLA"}  ${name}`);
   if (!ok || !comprobado || process.env.SINCRO_VERBOSE) console.log(`        ${detail}`);
 }
 
@@ -226,11 +226,11 @@ async function main(): Promise<number> {
   const sinComprobar = checks.filter((check) => !check.comprobado);
   console.log(`\n${checks.length - failed.length - sinComprobar.length}/${checks.length} comprobaciones correctas`
     + `${sinComprobar.length > 0 ? `, ${sinComprobar.length} SIN COMPROBAR` : ""}.`);
-  for (const pendiente of sinComprobar) console.log(`  ????? ${pendiente.name}: ${pendiente.detail}`);
+  for (const pendiente of sinComprobar) console.log(`  · ${pendiente.name}: ${pendiente.detail}`);
   console.log([
     "",
     "Lo que esta comprobación NO cubre y sigue pendiente de una máquina limpia real:",
-    "  - descargar torch con CUDA (~2,7 GB) y ejecutar una transcripción local completa;",
+    "  - ejecutar una transcripción local completa (la instalación del motor con CUDA sí está medida: pnpm verify:engine);",
     "  - el recorrido visual: importar, elegir pista, revisar en el estudio y exportar;",
     "  - instalar y desinstalar con NSIS comprobando que no se borran los resultados;",
     "  - SmartScreen y antivirus sobre un ejecutable sin firmar."

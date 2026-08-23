@@ -79,7 +79,7 @@ test("ni el archivo ni la exportación conservan un secreto o el nombre del usua
 
     // 2. La exportación. Es lo que acaba en un correo, y si divergiera del archivo tendríamos dos
     //    versiones del mismo registro con dos niveles de redacción distintos.
-    const exportado = formatJobLogForExport(readJobLog(root, "trabajo-uno"));
+    const exportado = formatJobLogForExport(readJobLog(root, "trabajo-uno"), "0.0.1");
     for (const secreto of SECRETOS) {
       assert.equal(exportado.includes(secreto), false, `la exportación conserva «${secreto}»`);
     }
@@ -115,7 +115,7 @@ test("el visor y la exportación redactan aunque la línea llegara sin redactar 
     assert.equal(visto.includes("Cisneros"), false, visto);
     assert.equal(visto.includes("FIRMA-SECRETA-9f3"), false, visto);
     // Puerta 2: lo que acaba en un correo.
-    const exportado = formatJobLogForExport(documento);
+    const exportado = formatJobLogForExport(documento, "0.0.1");
     assert.equal(exportado.includes("rocio.andrade"), false, exportado);
     assert.equal(exportado.includes("Cisneros"), false, exportado);
     assert.equal(exportado.includes("FIRMA-SECRETA-9f3"), false, exportado);

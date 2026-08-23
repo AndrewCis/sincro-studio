@@ -11,9 +11,9 @@ import {
 } from "../../../packages/job-core/src/index.js";
 import { inspectMedia, prepareAudioClip, selectAudioChannel, selectAudioTrack, type MediaInspection } from "../../../packages/media-core/src/index.js";
 import {
+  findPythonExecutable,
   huggingFaceCacheDirectory,
-  repositoryRoot,
-  resolvePythonExecutable
+  workerScriptPath
 } from "../../../packages/platform-core/src/index.js";
 import {
   DEFAULT_TRANSCRIPTION_PRECISION,
@@ -96,6 +96,9 @@ export function localEngineOptionsForJob(
   const precision = request.precision ?? DEFAULT_TRANSCRIPTION_PRECISION;
   return {
     pythonPath,
+    // Absoluta y desde los recursos del paquete: el valor por defecto del proveedor es relativo al
+    // directorio de trabajo, que instalada la aplicación no apunta a ninguna parte útil.
+    workerPath: workerScriptPath("local-asr"),
     precision,
     // Sólo con permiso explícito, y nunca hacia la precisión que ya se pidió: pedir nf4 con la
     // casilla marcada no autoriza nada porque no hay peldaño por debajo.
@@ -138,8 +141,25 @@ export async function runLocalDesktopJob(
   const blocks = planTranscriptionBlocks(durationMs);
   await Promise.all([mkdir(outputDirectory, { recursive: true }), mkdir(workDirectory, { recursive: true })]);
 
-  const repoRoot = repositoryRoot();
-  const pythonPath = resolvePythonExecutable(repoRoot);
+  /**
+   * **El intérprete se busca en el disco, no se deduce del directorio de trabajo.**
+   *
+   * Aquí ponía `resolvePythonExecutable(repositoryRoot())`, y `repositoryRoot()` es `process.cwd()`:
+   * en desarrollo eso es el repositorio y el `.venv` está donde se espera, así que funcionaba
+   * siempre. Instalada, la aplicación arranca desde donde la lance el acceso directo, y ahí no hay
+   * ningún `.venv` —la comprobación del paquete verifica precisamente que no viaje—, así que el
+   * motor local **nunca** podía ejecutarse en una instalación real. El propio comentario de
+   * `repositoryRoot` ya lo avisaba: `process.cwd()` no sirve para localizar nada.
+   *
+   * `findPythonExecutable` mira los sitios donde el intérprete puede estar de verdad y contesta
+   * `null` cuando no hay ninguno, que es una respuesta y no un binario inexistente.
+   */
+  const pythonPath = await findPythonExecutable();
+  if (!pythonPath) {
+    throw new Error(
+      "No se encontró el motor local en este equipo. Instálalo desde Configuración → Modelos."
+    );
+  }
   process.env.HF_HOME ??= huggingFaceCacheDirectory();
   const engineOptions = localEngineOptionsForJob(request, pythonPath);
   // La misma que recibió el motor, para que lo que se escriba después no pueda separarse de ella.

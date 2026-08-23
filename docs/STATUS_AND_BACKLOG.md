@@ -211,6 +211,7 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Ajustes avanzados plegados | ✅ | Reduce carga visual. |
 | Presets y Personalizado | ✅ | Entregables. |
 | Modelos técnicos visibles | ✅ | Texto secundario. |
+| Versión visible | ✅ | Al pie de Configuración › General, junto a los dos botones de soporte, seleccionable. También en la cabecera del registro exportado y en el diagnóstico. Ver D-081. |
 | Onboarding primer uso | ⬜ | Falta flujo guiado para modelos/HF/GPU. |
 | Accesibilidad completa | 🧪 | Semántica y foco parcial; falta auditoría WCAG/teclado. |
 | Reduced motion | 🧪 | Dirección definida; comprobar cobertura real. |
@@ -251,7 +252,7 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Updater | ⬜ | Falta. |
 | Desinstalador/limpieza seleccionable | ⬜ | Falta. |
 | Diagnóstico redactado | ✅ | Exportable JSON. |
-| Logs estructurados/visor | ⬜ | Sólo consola y artefactos. |
+| Logs estructurados/visor | ✅ | Registro JSONL por trabajo, redactado al escribir, con visor y exportación en Configuración › General desde el 10 de agosto de 2026. La cabecera de lo exportado lleva la versión (D-081). Ver P1-12. |
 | Crash reporting opt-in | ➖ | No existe; decidir con política de privacidad. |
 | Telemetría | ➖ | No existe; no añadir sin consentimiento/diseño. |
 | Clean-machine E2E | ⬜ | Puerta de salida Fase 6. |
@@ -284,7 +285,7 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 **Aceptación:** `git status` limpio, ningún modelo/secreto/artefacto pesado versionado, tag de baseline y comandos de restauración documentados.  
 **No hacer automáticamente:** commit/push sin petición expresa.
 
-#### P0-02 — Instalador Windows autónomo — 🧪 instalador y arranque de Python hechos, faltan torch/CUDA y la firma
+#### P0-02 — Instalador Windows autónomo — 🧪 instalador, arranque de Python y motor con CUDA hechos y medidos; falta la firma
 
 **Hecho el 2 de agosto de 2026:** `RuntimeLayout` separa recursos de sólo lectura y datos del usuario, y estando instalada la caché de modelos va a `%APPDATA%` en vez de junto a la aplicación, que no es escribible. Se admiten un Python incluido y uno descargado después sin rediseñar nada. En desarrollo no cambia ninguna ruta. 7 tests cubren la selección, incluido que la caché nunca caiga en la carpeta de instalación.
 
@@ -303,7 +304,21 @@ Dos fallos reales que sólo aparecieron al ejecutarlo:
 
 **Hecho el 20 de agosto de 2026** (D-076): **el motor local ya se puede instalar desde la aplicación**, en Configuración › Modelos, que es donde el mensaje de error llevaba mandando desde agosto sin que hubiera nada allí. Antes las funciones existían y no las llamaba nadie. Ahora: progreso real por línea de pip, elección de la variante de CUDA según el controlador —con reintento a la siguiente si falla—, cancelación, y fallo explícito si ninguna variante de GPU entra en vez de dejar la de CPU en silencio.
 
-**Falta:** ejecutar la instalación completa de `torch` con CUDA (unos 2,7 GB) **con la red de verdad**, y la firma de código, que necesita certificado.
+**Hecho el 21 de agosto de 2026** (D-078): **la instalación completa se ejecutó con la red de verdad**, en una carpeta temporal y con `pnpm verify:engine`. 3 min 33 s, 3,80 GB en disco, controlador 610.74 → `cu130` a la primera, y `torch: 2.10.0+cu130 13.0 True`. Cazó dos cosas que ningún doble puede ver: la ruta del intérprete se pedía con `resolvePythonExecutable(directorio)` —la disposición de un entorno virtual— cuando el CPython autónomo lo deja en la raíz, así que el botón habría muerto en la primera llamada a pip con un mensaje sin causa visible; y hay un tramo de **2 min 6 s en el que pip no imprime nada** descomprimiendo PyTorch, que ahora se avisa por adelantado en vez de parecer congelado.
+
+**Hecho el 20 de agosto de 2026** (D-077): instalar el motor **sólo puede reemplazar lo que instaló el motor**. Deja un `sincro-runtime.json` y se niega a borrar una carpeta que no lo tenga, comprobado antes de descargar. Nació de un incidente que no llegó a pasar: en desarrollo el destino del botón era el `.venv` del repositorio, y la función borra su destino.
+
+**Hecho el 23 de agosto de 2026** (D-079 y D-080), auditando qué le pasaría a alguien que sólo tiene el instalador. **Instalada, la aplicación no podía transcribir en absoluto**, por tres bloqueos que ninguna prueba podía ver porque todas corren desde el repositorio:
+
+1. **El intérprete de Python se deducía del directorio de trabajo** (`resolvePythonExecutable(repositoryRoot())`), que instalada no apunta al proyecto. Ahora se busca en el disco con `findPythonExecutable()`.
+2. **`worker.py` se resolvía relativo al `cwd`.** Ahora sale de `workerScriptPath()`, que cuelga de los recursos del paquete.
+3. **El modelo de transcripción es un repositorio restringido de Hugging Face** y la descarga era siempre anónima, sin ningún sitio donde poner una credencial. Ahora hay un campo de token en Configuración › Modelos, guardado en Credential Manager, que nunca vuelve al renderer.
+
+Con ellos salieron dos más: `accelerate` faltaba en los módulos obligatorios —los modelos se cargan con `device_map`—, y «motor listo» se decidía con `find_spec`, sin cargar una sola DLL; ahora se importa PyTorch de verdad al terminar de instalar, lo que además caza el redistribuible de Visual C++ ausente.
+
+**Y hay una comprobación nueva que responde la pregunta que faltaba:** `pnpm verify:installed` transcribe de verdad con la disposición de una instalación —motor descargado, `worker.py` del paquete—. Primera ejecución: 30 s de audio → 9 cues en 61 s.
+
+**Falta:** la firma de código, que necesita certificado. Y cuatro casos que siguen sin medirse: conexión lenta o cortada a la mitad, equipo **sin** tarjeta NVIDIA —debe terminar en modo CPU diciéndolo—, controlador viejo que obligue a bajar a `cu118`, y el recorrido completo pulsado a mano en un Windows limpio de verdad.
 
 **Nota de entorno:** empaquetar exige `pnpm` en el `PATH`. electron-builder lo detecta por el lockfile y lo invoca para leer el árbol de dependencias; si no está, falla con `No JSON content found in output`, que no da ninguna pista del motivo real.
 

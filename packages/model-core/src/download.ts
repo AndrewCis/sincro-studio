@@ -60,8 +60,38 @@ export interface DownloadResult {
   files: number;
 }
 
+/**
+ * Un repositorio restringido no es un error de red, y decirlo como si lo fuera deja al usuario sin
+ * salida.
+ *
+ * Medido contra Hugging Face el 23 de agosto de 2026: en un repositorio con `gated: "auto"` las dos
+ * primeras llamadas —la revisión y el listado— contestan **200 sin credencial**, y el 401 no llega
+ * hasta el primer archivo de pesos. Es decir: la descarga arranca, dice cuánto pesa, y sólo entonces
+ * falla. Sin este mensaje, lo que se ve es `HTTP 401 al descargar model.safetensors`, que cualquiera
+ * lee como «se cayó internet» y reintenta para siempre.
+ */
+export function accessDeniedMessage(repository: string): string {
+  return `${repository} es un modelo restringido: su autor exige aceptar las condiciones. `
+    + `Entra en huggingface.co/${repository} con una cuenta gratuita, acepta las condiciones `
+    + `—la aprobación es automática— y pega un token de lectura en Configuración → Modelos.`;
+}
+
+/**
+ * ¿Esto parece un token de lectura de Hugging Face?
+ *
+ * No se valida contra el servidor —sería una llamada de red cada vez que alguien escribe en un
+ * campo—, pero sí se rechaza lo que con seguridad no lo es: vacío, con espacios en medio, o
+ * demasiado corto. Importa porque **un token pegado a medias produce exactamente el mismo 401 que
+ * no tener ninguno**, y con ese síntoma la persona se pone a buscar el problema donde no está.
+ */
+export function looksLikeHuggingFaceToken(value: string): boolean {
+  const limpio = value.trim();
+  if (limpio.length < 20) return false;
+  return /^hf_[A-Za-z0-9]+$/u.test(limpio);
+}
+
 export class ModelDownloadError extends Error {
-  readonly code: "range_unsupported" | "checksum_mismatch" | "http_error" | "listing_failed";
+  readonly code: "range_unsupported" | "checksum_mismatch" | "http_error" | "listing_failed" | "access_denied";
 
   constructor(message: string, code: ModelDownloadError["code"]) {
     super(message);
@@ -139,6 +169,9 @@ async function fetchListing(
     headers,
     ...(signal ? { signal } : {})
   }).catch(() => null);
+  if (response && (response.status === 401 || response.status === 403)) {
+    throw new ModelDownloadError(accessDeniedMessage(descriptor.repository), "access_denied");
+  }
   if (!response || !response.ok) {
     throw new ModelDownloadError(
       `No se pudo listar ${descriptor.repository}${response ? ` (HTTP ${response.status})` : ""}.`,
@@ -206,6 +239,11 @@ async function downloadFile(
   if (decision.offset > 0) headers.Range = `bytes=${decision.offset}-`;
 
   const response = await request(url, { headers, ...(signal ? { signal } : {}) });
+  if (response.status === 401 || response.status === 403) {
+    // Aquí es donde de verdad aparece la puerta cerrada, y el llamante le pondrá el nombre del
+    // repositorio: aquí sólo se conoce el archivo.
+    throw new ModelDownloadError(`Acceso denegado al descargar ${expected.path}.`, "access_denied");
+  }
   if (!response.ok || !response.body) {
     throw new ModelDownloadError(`HTTP ${response.status} al descargar ${expected.path}.`, "http_error");
   }
@@ -277,6 +315,9 @@ export async function resolveRevision(
   if (source.token) headers.Authorization = `Bearer ${source.token}`;
   const url = `${source.baseUrl.replace(/\/+$/u, "")}/api/models/${repository}/revision/${reference}`;
   const response = await request(url, { headers, ...(signal ? { signal } : {}) }).catch(() => null);
+  if (response && (response.status === 401 || response.status === 403)) {
+    throw new ModelDownloadError(accessDeniedMessage(repository), "access_denied");
+  }
   if (!response || !response.ok) {
     throw new ModelDownloadError(
       `No se pudo resolver la revisión de ${repository}${response ? ` (HTTP ${response.status})` : ""}.`,
@@ -367,7 +408,14 @@ export async function downloadModel(
           fraction: totalBytes > 0 ? Math.min(1, receivedBytes / totalBytes) : 0
         });
       }
-    );
+    ).catch((error: unknown) => {
+      // El nombre del repositorio sólo se conoce aquí, y sin él el mensaje no sirve de nada: lo que
+      // hay que hacer depende de CUÁL es el modelo cerrado.
+      if (error instanceof ModelDownloadError && error.code === "access_denied") {
+        throw new ModelDownloadError(accessDeniedMessage(descriptor.repository), "access_denied");
+      }
+      throw error;
+    });
     downloadedBytes += result.downloaded;
     resumedBytes += result.resumed;
     if (result.downloaded === 0) receivedBytes += result.resumed;

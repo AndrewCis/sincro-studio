@@ -1,0 +1,548 @@
+<title>Instalar Sincro Studio</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<!--
+  Un enlace por peso, y no uno combinado con varios. Pedir varios pesos de una familia hace que
+  Google sirva el archivo VARIABLE, y al imprimir con Chromium en modo headless los tipos variables
+  no se aplican: el PDF sale con la letra de reserva sin avisar de nada. Pedir un peso suelto
+  devuelve un archivo estático, y ése sí entra. Medido el 23 de agosto de 2026, cara por cara.
+  `display=block` por lo mismo: con `swap` la página pinta con la reserva y cambia después, y al
+  imprimir esa carrera se pierde.
+-->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@700&display=block">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@800&display=block">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400&display=block">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@600&display=block">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@1,400&display=block">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400&display=block">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&display=block">
+
+<style>
+  :root {
+    /* La paleta del propio Sincro Studio: papel cálido, verde bosque para lo que avanza,
+       cacao para lo que pide atención. */
+    --ground: #e8e5de;
+    --surface: #fffefa;
+    --ink: #20241f;
+    --muted: #687067;
+    --line: #dedbd2;
+    --green: #2e644c;
+    --green-soft: #e3eee7;
+    --cocoa: #8b5c3d;
+    --cocoa-soft: #f3e7de;
+    --shadow: 0 11px 34px rgba(46, 49, 43, .07);
+
+    --display: "Archivo", "Segoe UI", system-ui, sans-serif;
+    --body: "Source Sans 3", "Segoe UI", system-ui, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", monospace;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ground: #1b201c;
+      --surface: #242a25;
+      --ink: #e9ece8;
+      --muted: #a2aaa3;
+      --line: #343b35;
+      --green: #7fb79a;
+      --green-soft: #22322a;
+      --cocoa: #c69072;
+      --cocoa-soft: #33271f;
+      --shadow: 0 11px 34px rgba(0, 0, 0, .22);
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --ground: #1b201c;
+    --surface: #242a25;
+    --ink: #e9ece8;
+    --muted: #a2aaa3;
+    --line: #343b35;
+    --green: #7fb79a;
+    --green-soft: #22322a;
+    --cocoa: #c69072;
+    --cocoa-soft: #33271f;
+    --shadow: 0 11px 34px rgba(0, 0, 0, .22);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--body);
+    font-size: 17px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .hoja {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 56px 24px 96px;
+    display: flex;
+    flex-direction: column;
+    gap: 40px;
+  }
+
+  /* Cabecera */
+  header { display: flex; flex-direction: column; gap: 14px; }
+
+  .marca {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: var(--green);
+  }
+
+  h1 {
+    font-family: var(--display);
+    font-weight: 800;
+    font-size: clamp(38px, 7vw, 58px);
+    line-height: 1.02;
+    letter-spacing: -.022em;
+    margin: 0;
+    text-wrap: balance;
+  }
+
+  .entrada { font-size: 19px; color: var(--muted); margin: 0; max-width: 60ch; }
+  .entrada strong { color: var(--ink); font-weight: 600; }
+
+  /* Secciones */
+  section { display: flex; flex-direction: column; gap: 18px; }
+
+  h2 {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 15px;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 0;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  p { margin: 0; max-width: 68ch; }
+  a { color: var(--green); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+  a:focus-visible, button:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+
+  code, .dato {
+    font-family: var(--mono);
+    font-size: .88em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  code {
+    background: var(--green-soft);
+    color: var(--ink);
+    padding: 1px 5px;
+    border-radius: 4px;
+    word-break: break-word;
+  }
+
+  /* Requisitos */
+  .requisitos {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: var(--shadow);
+    padding: 22px 24px;
+    display: grid;
+    gap: 14px;
+  }
+
+  .requisito { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: baseline; }
+  .requisito .clave {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--green);
+    white-space: nowrap;
+  }
+  .requisito .valor { margin: 0; }
+  .requisito small { display: block; color: var(--muted); font-size: 15px; }
+
+  /* Pasos: la numeración es una secuencia real, hay que hacerlos en orden. */
+  .pasos { display: flex; flex-direction: column; gap: 30px; counter-reset: paso; }
+
+  .paso {
+    display: grid;
+    grid-template-columns: 46px 1fr;
+    gap: 18px;
+    align-items: start;
+  }
+
+  .paso::before {
+    counter-increment: paso;
+    content: counter(paso, decimal-leading-zero);
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--green);
+    background: var(--green-soft);
+    border-radius: 8px;
+    padding: 7px 0;
+    text-align: center;
+  }
+
+  .paso-cuerpo { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+
+  h3 {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 23px;
+    letter-spacing: -.012em;
+    margin: 0;
+    line-height: 1.25;
+    text-wrap: balance;
+  }
+
+  .duracion {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+    letter-spacing: .04em;
+  }
+
+  ol.acciones, ul.lista { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 7px; }
+  ol.acciones li, ul.lista li { max-width: 62ch; }
+
+  /* Avisos: cacao para lo que asusta, verde para lo que tranquiliza. */
+  .aviso, .nota {
+    border-left: 3px solid var(--cocoa);
+    background: var(--cocoa-soft);
+    padding: 13px 16px;
+    border-radius: 0 8px 8px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .nota { border-left-color: var(--green); background: var(--green-soft); }
+
+  .aviso .titulo, .nota .titulo {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--cocoa);
+  }
+  .nota .titulo { color: var(--green); }
+  .aviso p, .nota p { font-size: 16px; }
+
+  /* Tabla de lo que ya sabemos */
+  .conocido {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .conocido-fila {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 4px;
+    padding: 15px 22px;
+    border-bottom: 1px solid var(--line);
+  }
+  .conocido-fila:last-child { border-bottom: none; }
+  .conocido-fila strong { font-weight: 600; }
+  .conocido-fila small { color: var(--muted); font-size: 15px; line-height: 1.5; }
+
+  footer {
+    border-top: 1px solid var(--line);
+    padding-top: 22px;
+    color: var(--muted);
+    font-size: 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  @media (max-width: 560px) {
+    body { font-size: 16px; }
+    .hoja { padding: 40px 18px 72px; gap: 34px; }
+    .paso { grid-template-columns: 38px 1fr; gap: 13px; }
+    .requisito { grid-template-columns: 1fr; gap: 3px; }
+  }
+
+  /* ── Impresión ──────────────────────────────────────────────────────────────────────────────
+     El mismo documento en papel. Se fija la paleta clara pase lo que pase —imprimir un fondo
+     oscuro gasta tinta y se lee peor— y se prohíbe partir por la mitad las piezas que sólo
+     tienen sentido enteras: un paso, un requisito, un aviso.                                    */
+  @page {
+    size: A4;
+    margin: 16mm 15mm 15mm;
+  }
+
+  @media print {
+    :root {
+      --ground: #ffffff;
+      --surface: #fffefa;
+      --ink: #20241f;
+      --muted: #5c645b;
+      --line: #d8d4c9;
+      --green: #2a5c46;
+      --green-soft: #edf4ef;
+      --cocoa: #7f5335;
+      --cocoa-soft: #f7efe8;
+      --shadow: none;
+    }
+
+    /* Sin esto, Chrome descarta los fondos y los avisos pierden justo lo que los distingue. */
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+    body { background: #fff; font-size: 10.4pt; line-height: 1.5; }
+
+    .hoja { max-width: none; margin: 0; padding: 0; gap: 24px; }
+
+    h1 { font-size: 31pt; }
+    .entrada { font-size: 11.6pt; }
+    h2 { font-size: 9pt; break-after: avoid; }
+    h3 { font-size: 14.5pt; break-after: avoid; }
+    p, ol.acciones li, ul.lista li { max-width: none; }
+
+    .requisitos, .conocido { border-color: var(--line); box-shadow: none; }
+
+    /* Nada de esto se entiende partido entre dos hojas. */
+    .paso, .requisito, .aviso, .nota, .conocido-fila, footer { break-inside: avoid; }
+    header { break-after: avoid; }
+
+    .paso { grid-template-columns: 40px 1fr; }
+    .pasos { gap: 22px; }
+
+    .aviso, .nota { padding: 10px 13px; }
+    .aviso p, .nota p { font-size: 10pt; }
+    .requisito small, .conocido-fila small { font-size: 9.6pt; }
+    .duracion { font-size: 8.6pt; }
+
+    footer { margin-top: 6px; font-size: 9.4pt; }
+  }
+</style>
+
+<div class="hoja">
+
+  <header>
+    <div class="marca">Sincro Studio · compilación del 23 de agosto</div>
+    <h1>Instalar Sincro Studio</h1>
+    <p class="entrada">
+      Transcribe video y saca subtítulos <strong>en tu propio computador</strong>: nada sube a
+      internet y no cuesta nada por minuto. Está sin terminar y sin firmar, así que esta guía te
+      dice también <strong>dónde va a chirriar</strong> antes de que lo descubras solo.
+    </p>
+  </header>
+
+  <section>
+    <h2>Antes de empezar</h2>
+    <div class="requisitos">
+      <div class="requisito">
+        <span class="clave">Windows</span>
+        <p class="valor">10 u 11 de 64 bits.
+          <small>Se instala para tu usuario: no pide contraseña de administrador.</small></p>
+      </div>
+      <div class="requisito">
+        <span class="clave">Tarjeta</span>
+        <p class="valor">NVIDIA, con el controlador al día.
+          <small>Sin tarjeta NVIDIA el motor local no se ofrece: la aplicación abre, pero no transcribe.</small></p>
+      </div>
+      <div class="requisito">
+        <span class="clave">Disco</span>
+        <p class="valor"><span class="dato">15 GB</span> libres.
+          <small>El programa pesa 113 MB; lo demás son el motor y los modelos, que se descargan una sola vez.</small></p>
+      </div>
+      <div class="requisito">
+        <span class="clave">Cuenta</span>
+        <p class="valor">Una de Hugging Face, gratis.
+          <small>El autor del modelo exige aceptar sus condiciones. Es un formulario y se aprueba solo.</small></p>
+      </div>
+      <div class="requisito">
+        <span class="clave">Tiempo</span>
+        <p class="valor">Una hora la primera vez, casi toda esperando descargas.
+          <small>Después abre en segundos.</small></p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Los cinco pasos</h2>
+
+    <div class="pasos">
+
+      <div class="paso">
+        <div class="paso-cuerpo">
+          <h3>Instalar el programa</h3>
+          <p class="duracion">2 minutos · 113 MB</p>
+          <p>Ejecuta <code>Sincro Studio Setup 0.0.1.exe</code> y sigue el instalador.</p>
+          <div class="aviso">
+            <span class="titulo">Windows va a desconfiar</span>
+            <p>
+              Saldrá una pantalla azul diciendo que protegió tu PC. Es porque el programa
+              <strong>todavía no está firmado</strong> —el certificado cuesta unos 300 dólares al año y
+              aún no se ha comprado—, no porque haya nada raro dentro. Pulsa
+              <strong>Más información</strong> y luego <strong>Ejecutar de todas formas</strong>.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="paso">
+        <div class="paso-cuerpo">
+          <h3>Conseguir acceso al modelo</h3>
+          <p class="duracion">5 minutos · gratis</p>
+          <p>El modelo que transcribe es de Cohere y su autor pide saber quién lo usa. Son cuatro cosas:</p>
+          <ol class="acciones">
+            <li>Crea una cuenta en <code>huggingface.co</code>.</li>
+            <li>Abre <code>huggingface.co/CohereLabs/cohere-transcribe-03-2026</code> y acepta las condiciones. La aprobación es automática.</li>
+            <li>En <code>huggingface.co/settings/tokens</code> crea un token de <strong>lectura</strong> y cópialo.</li>
+            <li>En Sincro Studio: <strong>Configuración › Modelos</strong>, pega el token arriba del todo y dale a Guardar.</li>
+          </ol>
+          <div class="nota">
+            <span class="titulo">Por qué te lo pedimos</span>
+            <p>
+              El token se guarda en el Administrador de credenciales de Windows, igual que una
+              contraseña, y no sale de tu equipo. Sirve solo para que Hugging Face te deje bajar el
+              modelo.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="paso">
+        <div class="paso-cuerpo">
+          <h3>Instalar el motor</h3>
+          <p class="duracion">5 a 30 minutos · 3,8 GB</p>
+          <p>
+            En <strong>Configuración › Modelos</strong>, arriba, pulsa
+            <strong>Instalar el motor local</strong>. Baja un Python propio y PyTorch para tu tarjeta.
+            Se puede cancelar y retomar.
+          </p>
+          <div class="aviso">
+            <span class="titulo">Va a parecer colgado, y no lo está</span>
+            <p>
+              Hay un tramo de unos <span class="dato">2 minutos</span> descomprimiendo en el que no se
+              mueve nada. Está avisado en pantalla. Déjalo.
+            </p>
+          </div>
+          <div class="nota">
+            <span class="titulo">Si te falta una pieza de Windows</span>
+            <p>
+              Puede decirte que falta el <strong>redistribuible de Visual C++</strong>. No viene con
+              Windows y PyTorch lo necesita: instálalo desde el enlace que te da el propio mensaje y
+              repite el paso.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="paso">
+        <div class="paso-cuerpo">
+          <h3>Descargar los modelos</h3>
+          <p class="duracion">10 a 40 minutos · 5,9 GB</p>
+          <p>
+            En la misma pantalla, pulsa <strong>Descargar</strong> en los dos que dicen
+            <strong>Obligatorio</strong>: <em>Transcripción</em> (4,1 GB) y
+            <em>Tiempo por palabra</em> (1,8 GB). Los de traducción son opcionales; déjalos para después.
+          </p>
+          <p>Si se corta la descarga, vuelve a darle: continúa donde iba, no empieza de cero.</p>
+        </div>
+      </div>
+
+      <div class="paso">
+        <div class="paso-cuerpo">
+          <h3>Transcribir algo tuyo</h3>
+          <p class="duracion">ya sin esperas</p>
+          <p>
+            Arrastra un video, elige la pista de audio y el idioma, y dale a empezar. Al terminar
+            tienes el <code>.srt</code> y puedes revisarlo dentro del programa antes de exportar.
+          </p>
+          <div class="nota">
+            <span class="titulo">Qué esperar</span>
+            <p>
+              La primera vez tarda más porque carga los modelos. Medido aquí en una RTX 3070:
+              <span class="dato">30 s</span> de audio salieron en <span class="dato">61 s</span>
+              contando esa carga. En archivos largos el ritmo mejora mucho, porque cargar se hace una
+              sola vez.
+            </p>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <section>
+    <h2>Lo que ya sabemos que está a medias</h2>
+    <p>Para que no gastes tiempo reportando lo que ya está en la lista:</p>
+    <div class="conocido">
+      <div class="conocido-fila">
+        <strong>Los rótulos Text+ de DaVinci Resolve salen vacíos</strong>
+        <small>Se colocan en su sitio, en el fotograma correcto, pero sin texto dentro. Es un problema
+          abierto. Los subtítulos normales de Resolve sí funcionan.</small>
+      </div>
+      <div class="conocido-fila">
+        <strong>La integración con Resolve solo se ha probado en la versión Studio</strong>
+        <small>Si tienes el Resolve gratuito, sáltate esa parte: no sabemos si carga el plugin.</small>
+      </div>
+      <div class="conocido-fila">
+        <strong>No hay actualización automática</strong>
+        <small>Cada versión nueva es otro instalador que te paso a mano.</small>
+      </div>
+      <div class="conocido-fila">
+        <strong>Azure es opcional y de pago</strong>
+        <small>No lo toques. Sin configurarlo, nada de lo que hagas genera un solo centavo de gasto.</small>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Si algo falla</h2>
+    <p>Dos cosas y con eso se puede arreglar casi cualquier problema:</p>
+    <ul class="lista">
+      <li>
+        <strong>El diagnóstico.</strong> En <strong>Configuración › General</strong>, botón
+        <strong>Exportar diagnóstico</strong>. Genera un archivo con lo que hace falta y sin tus datos
+        personales: no lleva rutas con tu nombre ni ninguna clave.
+      </li>
+      <li>
+        <strong>Una foto de la pantalla</strong> con el mensaje de error tal cual, sin resumirlo. El
+        texto exacto es la mitad del diagnóstico.
+      </li>
+    </ul>
+    <p>
+      Si hace falta más, los registros están en
+      <code>%APPDATA%\Sincro Studio\logs</code> — pega esa ruta en el explorador de archivos.
+    </p>
+  </section>
+
+  <section>
+    <h2>Lo que de verdad ayuda saber</h2>
+    <ul class="lista">
+      <li>Dónde <strong>te trabaste sin saber qué hacer</strong>. Eso vale más que cualquier fallo técnico.</li>
+      <li>Qué texto de la pantalla te pareció confuso o te dijo algo que no era.</li>
+      <li>Si los subtítulos <strong>caen a tiempo</strong> con lo que se oye, y si las líneas se cortan donde deben.</li>
+      <li>Con qué tipo de audio se porta peor: varias personas hablando, ruido, acentos, música de fondo.</li>
+      <li>Cuánto tardó, con qué tarjeta y qué duración de video.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Si quieres desinstalarlo</h2>
+    <p>
+      Se quita como cualquier programa, desde Aplicaciones de Windows. <strong>A propósito deja tus
+      cosas</strong> —subtítulos, cola y modelos— en <code>%APPDATA%\Sincro Studio</code>, para que
+      desinstalar no te borre trabajo. Son unos <span class="dato">10 GB</span>: si quieres el espacio
+      de vuelta, borra esa carpeta a mano.
+    </p>
+  </section>
+
+  <footer>
+    <div>Sincro Studio 0.0.1 · compilación del 23 de agosto de 2026 · sin firmar</div>
+    <div>Todo el procesamiento ocurre en tu computador. Ningún audio ni video sale de ahí.</div>
+  </footer>
+
+</div>

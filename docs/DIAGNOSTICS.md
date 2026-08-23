@@ -45,6 +45,8 @@ log_rotated        el registro llegó a su tope y siguió en un segmento nuevo
 
 Los nombres de evento **no se traducen**: son el vocabulario del archivo y aparecen igual en pantalla y en lo exportado.
 
+**Qué lleva encima.** La cabecera del archivo exportado nombra la **versión de Sincro Studio** con la que se produjo, antes del identificador del trabajo. El `.jsonl` se adjunta a un correo y se lee en otra máquina, sin la pantalla delante: un registro que no dice de qué compilación viene obliga a preguntarlo. La misma versión se lee al pie de **Configuración > General**, junto a los dos botones de soporte, y está en `application.version` del informe de arriba. Ver D-081.
+
 **Qué no contiene.** Se aplica exactamente la misma redacción que al diagnóstico —la misma función, no una copia— y se aplica **al escribir**, no al leer: el archivo del disco ya está limpio antes de que nadie lo abra. Ni claves, ni tokens, ni SAS, ni credenciales de enlaces, ni el nombre del usuario dentro de una ruta. Tampoco hay audio, transcripción ni texto de subtítulos. El botón **Exportar registro** guarda un `.jsonl` que vuelve a pasar por la redacción antes de escribirse, porque es lo que acaba en un correo.
 
 **Tamaño.** Como mucho 1 MiB por trabajo, en dos segmentos de 512 KiB. Al llenarse, el registro **rota** en vez de dejar de escribir: lo que se busca en un log es siempre el final, así que se conserva y se pierde la historia más antigua, avisándolo con `log_rotated`. Se guardan los 50 trabajos más recientes.

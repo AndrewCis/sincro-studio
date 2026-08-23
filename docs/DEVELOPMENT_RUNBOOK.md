@@ -214,7 +214,34 @@ pnpm verify:package
 
 Veinte comprobaciones sobre `dist-installer\win-unpacked`: que no arrastra nada del entorno de desarrollo, que los binarios son distribuibles, y que en un equipo sin Python ni modelos resuelve sus rutas donde debe y explica qué falta. Arranca además la aplicación con `SINCRO_*` y `HF_HOME` borradas, que es donde se notaría una dependencia oculta del repositorio.
 
-**No sustituye a una VM limpia.** El informe termina listando lo que queda fuera: la descarga real de `torch`, el recorrido visual, la instalación y desinstalación con NSIS, y SmartScreen sobre un ejecutable sin firmar.
+**No sustituye a una VM limpia.** El informe termina listando lo que queda fuera: el recorrido visual, la instalación y desinstalación con NSIS, y SmartScreen sobre un ejecutable sin firmar.
+
+## 7.0.2 Instalar el motor de verdad
+
+```powershell
+pnpm verify:engine
+```
+
+Instala el motor local completo —CPython autónomo, dependencias del worker y la variante de PyTorch de la tarjeta— **en una carpeta temporal**, y se niega a apuntar a cualquier ruta dentro del repositorio: la instalación borra su destino, y en desarrollo ese destino sería el `.venv` (D-077). Unos 3,8 GB y varios minutos.
+
+Termina preguntándole a PyTorch si ve la tarjeta, que es lo único que distingue un motor local de verdad de uno que instaló la variante de CPU en silencio y tardará horas:
+
+```text
+torch: 2.10.0+cu130 13.0 True
+Total 3 min 33 s, 3.80 GB en disco.
+```
+
+Con `--solo-runtime` se queda en los 46 MB del intérprete, que basta para comprobar el checksum, la extracción y dónde aparece `python.exe`. La carpeta se conserva al terminar —el script imprime cómo borrarla— porque lo interesante suele ser mirar dentro.
+
+## 7.0.3 ¿Puede transcribir una instalación?
+
+```powershell
+pnpm verify:installed
+```
+
+Necesita las dos anteriores hechas: el paquete construido y el motor instalado en la carpeta temporal. Arma la disposición de una instalación —`resources` en el paquete, datos aparte, el intérprete **descargado**, el `worker.py` de dentro del paquete— y ejecuta un trabajo completo. Se rechaza sola si el intérprete que encuentra sale del repositorio, porque entonces no estaría probando nada.
+
+Existe porque toda la suite corre desde el repositorio y hay una clase de fallo que sólo aparece cuando `process.cwd()` no es el proyecto. Costó que la aplicación instalada no pudiera transcribir en absoluto, durante meses, sin que ninguna prueba se enterara (D-079).
 
 ## 7.1 Sidecar de FFmpeg
 

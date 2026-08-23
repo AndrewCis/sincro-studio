@@ -28,6 +28,13 @@ export interface ModelsCopy {
   purposeTranscription: string;
   purposeAlignment: string;
   purposeTranslation: string;
+  tokenTitle: string;
+  tokenExplain: string;
+  tokenLink: string;
+  tokenPresent: string;
+  tokenMissing: string;
+  tokenSave: string;
+  tokenClear: string;
 }
 
 /** Textos del gestor de modelos, separados para no engordar más el diccionario principal. */
@@ -47,7 +54,12 @@ export const MODELS_UI_COPY: Record<UiLanguage, ModelsCopy> = {
     confirmRemove: "Remove this model?", confirmRepair: "Clean up the leftovers of this model?",
     nothingToRepair: "There is nothing to clean up; run the download again.",
     keepOriginal: "Nothing is deleted until you confirm.",
-    purposeTranscription: "Transcription", purposeAlignment: "Word timing", purposeTranslation: "Translation"
+    purposeTranscription: "Transcription", purposeAlignment: "Word timing", purposeTranslation: "Translation",
+    tokenTitle: "Hugging Face access",
+    tokenExplain: "The transcription model is restricted by its author. Create a free account, accept its terms on the model page and paste a read token here. Approval is automatic.",
+    tokenLink: "huggingface.co/settings/tokens",
+    tokenPresent: "Token saved", tokenMissing: "No token saved",
+    tokenSave: "Save", tokenClear: "Remove"
   },
   es: {
     modelsTab: "Modelos", title: "Modelos locales",
@@ -64,7 +76,12 @@ export const MODELS_UI_COPY: Record<UiLanguage, ModelsCopy> = {
     confirmRemove: "¿Eliminar este modelo?", confirmRepair: "¿Limpiar los restos de este modelo?",
     nothingToRepair: "No hay restos que limpiar; vuelve a ejecutar la descarga.",
     keepOriginal: "No se elimina nada hasta que confirmes.",
-    purposeTranscription: "Transcripción", purposeAlignment: "Tiempo por palabra", purposeTranslation: "Traducción"
+    purposeTranscription: "Transcripción", purposeAlignment: "Tiempo por palabra", purposeTranslation: "Traducción",
+    tokenTitle: "Acceso a Hugging Face",
+    tokenExplain: "El modelo de transcripción está restringido por su autor. Crea una cuenta gratuita, acepta sus condiciones en la página del modelo y pega aquí un token de lectura. La aprobación es automática.",
+    tokenLink: "huggingface.co/settings/tokens",
+    tokenPresent: "Token guardado", tokenMissing: "Sin token guardado",
+    tokenSave: "Guardar", tokenClear: "Quitar"
   },
   de: {
     modelsTab: "Modelle", title: "Lokale Modelle",
@@ -81,7 +98,12 @@ export const MODELS_UI_COPY: Record<UiLanguage, ModelsCopy> = {
     confirmRemove: "Dieses Modell entfernen?", confirmRepair: "Reste dieses Modells aufräumen?",
     nothingToRepair: "Es gibt nichts aufzuräumen; starte den Download erneut.",
     keepOriginal: "Es wird nichts gelöscht, bevor du bestätigst.",
-    purposeTranscription: "Transkription", purposeAlignment: "Wort-Timing", purposeTranslation: "Übersetzung"
+    purposeTranscription: "Transkription", purposeAlignment: "Wort-Timing", purposeTranslation: "Übersetzung",
+    tokenTitle: "Hugging-Face-Zugang",
+    tokenExplain: "Das Transkriptionsmodell ist vom Autor beschränkt. Erstelle ein kostenloses Konto, akzeptiere die Bedingungen auf der Modellseite und füge hier ein Lese-Token ein. Die Freigabe erfolgt automatisch.",
+    tokenLink: "huggingface.co/settings/tokens",
+    tokenPresent: "Token gespeichert", tokenMissing: "Kein Token gespeichert",
+    tokenSave: "Speichern", tokenClear: "Entfernen"
   },
   fr: {
     modelsTab: "Modèles", title: "Modèles locaux",
@@ -98,7 +120,12 @@ export const MODELS_UI_COPY: Record<UiLanguage, ModelsCopy> = {
     confirmRemove: "Supprimer ce modèle ?", confirmRepair: "Nettoyer les restes de ce modèle ?",
     nothingToRepair: "Il n'y a rien à nettoyer ; relancez le téléchargement.",
     keepOriginal: "Rien n'est supprimé tant que vous ne confirmez pas.",
-    purposeTranscription: "Transcription", purposeAlignment: "Minutage des mots", purposeTranslation: "Traduction"
+    purposeTranscription: "Transcription", purposeAlignment: "Minutage des mots", purposeTranslation: "Traduction",
+    tokenTitle: "Accès à Hugging Face",
+    tokenExplain: "Le modèle de transcription est restreint par son auteur. Créez un compte gratuit, acceptez ses conditions sur la page du modèle et collez ici un jeton de lecture. L'approbation est automatique.",
+    tokenLink: "huggingface.co/settings/tokens",
+    tokenPresent: "Jeton enregistré", tokenMissing: "Aucun jeton enregistré",
+    tokenSave: "Enregistrer", tokenClear: "Retirer"
   },
   it: {
     modelsTab: "Modelli", title: "Modelli locali",
@@ -115,7 +142,12 @@ export const MODELS_UI_COPY: Record<UiLanguage, ModelsCopy> = {
     confirmRemove: "Rimuovere questo modello?", confirmRepair: "Ripulire i resti di questo modello?",
     nothingToRepair: "Non c'è nulla da ripulire; riavvia lo scaricamento.",
     keepOriginal: "Non viene eliminato nulla finché non confermi.",
-    purposeTranscription: "Trascrizione", purposeAlignment: "Tempi delle parole", purposeTranslation: "Traduzione"
+    purposeTranscription: "Trascrizione", purposeAlignment: "Tempi delle parole", purposeTranslation: "Traduzione",
+    tokenTitle: "Accesso a Hugging Face",
+    tokenExplain: "Il modello di trascrizione è soggetto a restrizioni del suo autore. Crea un account gratuito, accetta le condizioni nella pagina del modello e incolla qui un token di lettura. L'approvazione è automatica.",
+    tokenLink: "huggingface.co/settings/tokens",
+    tokenPresent: "Token salvato", tokenMissing: "Nessun token salvato",
+    tokenSave: "Salva", tokenClear: "Rimuovi"
   },
   pt: {
     modelsTab: "Modelos", title: "Modelos locais",
@@ -132,7 +164,12 @@ export const MODELS_UI_COPY: Record<UiLanguage, ModelsCopy> = {
     confirmRemove: "Remover este modelo?", confirmRepair: "Limpar os restos deste modelo?",
     nothingToRepair: "Não há nada para limpar; volte a executar a descarga.",
     keepOriginal: "Nada é eliminado até confirmares.",
-    purposeTranscription: "Transcrição", purposeAlignment: "Tempo por palavra", purposeTranslation: "Tradução"
+    purposeTranscription: "Transcrição", purposeAlignment: "Tempo por palavra", purposeTranslation: "Tradução",
+    tokenTitle: "Acesso ao Hugging Face",
+    tokenExplain: "O modelo de transcrição é restrito pelo autor. Cria uma conta gratuita, aceita as condições na página do modelo e cola aqui um token de leitura. A aprovação é automática.",
+    tokenLink: "huggingface.co/settings/tokens",
+    tokenPresent: "Token guardado", tokenMissing: "Sem token guardado",
+    tokenSave: "Guardar", tokenClear: "Remover"
   },
   ja: {
     modelsTab: "モデル", title: "ローカルモデル",
@@ -149,7 +186,12 @@ export const MODELS_UI_COPY: Record<UiLanguage, ModelsCopy> = {
     confirmRemove: "このモデルを削除しますか？", confirmRepair: "このモデルの残りを整理しますか？",
     nothingToRepair: "整理するものはありません。ダウンロードをやり直してください。",
     keepOriginal: "確認するまで何も削除されません。",
-    purposeTranscription: "文字起こし", purposeAlignment: "単語のタイミング", purposeTranslation: "翻訳"
+    purposeTranscription: "文字起こし", purposeAlignment: "単語のタイミング", purposeTranslation: "翻訳",
+    tokenTitle: "Hugging Face へのアクセス",
+    tokenExplain: "文字起こしモデルは作者によって制限されています。無料アカウントを作成し、モデルのページで条件に同意して、読み取り用トークンをここに貼り付けてください。承認は自動です。",
+    tokenLink: "huggingface.co/settings/tokens",
+    tokenPresent: "トークンを保存済み", tokenMissing: "トークンは未保存",
+    tokenSave: "保存", tokenClear: "削除"
   },
   ko: {
     modelsTab: "모델", title: "로컬 모델",
@@ -166,7 +208,12 @@ export const MODELS_UI_COPY: Record<UiLanguage, ModelsCopy> = {
     confirmRemove: "이 모델을 삭제할까요?", confirmRepair: "이 모델의 잔여 파일을 정리할까요?",
     nothingToRepair: "정리할 것이 없습니다. 내려받기를 다시 실행하세요.",
     keepOriginal: "확인하기 전까지 아무것도 삭제되지 않습니다.",
-    purposeTranscription: "전사", purposeAlignment: "단어 타이밍", purposeTranslation: "번역"
+    purposeTranscription: "전사", purposeAlignment: "단어 타이밍", purposeTranslation: "번역",
+    tokenTitle: "Hugging Face 접근",
+    tokenExplain: "전사 모델은 제작자가 접근을 제한했습니다. 무료 계정을 만들고 모델 페이지에서 약관에 동의한 뒤 읽기 토큰을 여기에 붙여넣으세요. 승인은 자동입니다.",
+    tokenLink: "huggingface.co/settings/tokens",
+    tokenPresent: "토큰 저장됨", tokenMissing: "저장된 토큰 없음",
+    tokenSave: "저장", tokenClear: "삭제"
   },
   zh: {
     modelsTab: "模型", title: "本地模型",
@@ -183,6 +230,11 @@ export const MODELS_UI_COPY: Record<UiLanguage, ModelsCopy> = {
     confirmRemove: "要删除此模型吗？", confirmRepair: "要清理此模型的残留吗？",
     nothingToRepair: "没有需要清理的内容；请重新执行下载。",
     keepOriginal: "在你确认之前不会删除任何内容。",
-    purposeTranscription: "转写", purposeAlignment: "逐词时间", purposeTranslation: "翻译"
+    purposeTranscription: "转写", purposeAlignment: "逐词时间", purposeTranslation: "翻译",
+    tokenTitle: "Hugging Face 访问",
+    tokenExplain: "转录模型由作者设置了访问限制。请注册免费账号，在模型页面接受其条款，然后把只读令牌粘贴到这里。审批是自动的。",
+    tokenLink: "huggingface.co/settings/tokens",
+    tokenPresent: "已保存令牌", tokenMissing: "未保存令牌",
+    tokenSave: "保存", tokenClear: "移除"
   }
 };

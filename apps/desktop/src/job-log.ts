@@ -681,10 +681,17 @@ export function pruneJobLogs(root: string, maximum = JOB_LOG_MAX_JOBS, keep = ""
  * Redacta entrada por entrada antes de serializar, igual que `readJobLog`: esto es lo único que
  * sale de la máquina del usuario y no puede depender de que se le haya pasado un documento que ya
  * venía limpio.
+ *
+ * `appVersion` es obligatoria a propósito. El archivo viaja solo —se adjunta a un correo y se lee
+ * en otra máquina, sin la pantalla delante—, y un registro que no dice con qué compilación se
+ * produjo obliga a preguntarlo, que es justo lo que la auditoría del 23 de agosto de 2026 encontró
+ * roto. Con un parámetro opcional el siguiente sitio que exporte volvería a olvidarla en silencio;
+ * siendo obligatorio, olvidarla no compila.
  */
-export function formatJobLogForExport(document: JobLogDocument): string {
+export function formatJobLogForExport(document: JobLogDocument, appVersion: string): string {
   const header = [
     "# Registro de trabajo de Sincro Studio",
+    `# Versión: ${appVersion || "desconocida"}`,
     `# Trabajo: ${document.jobId}`,
     `# Inicio: ${document.startedAt || "desconocido"}`,
     `# Última actividad: ${document.updatedAt || "desconocida"}`,

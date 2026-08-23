@@ -440,6 +440,10 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .diagnostics-setting small { margin-top: 3px; color: #7c837d; font-size: 8px; line-height: 1.4; }
 .diagnostics-setting em { margin-top: 5px; color: var(--green); font-size: 8px; font-style: normal; }
 .diagnostics-setting button { min-height: 34px; white-space: nowrap; }
+/* La versión, al pie de los dos bloques de soporte. Sube contra el último —margen negativo— para
+   leerse como pie suyo y no como un ajuste más, y se alinea a la derecha, debajo de los botones.
+   Es texto normal a propósito: hay que poder seleccionarlo y pegarlo en el informe. */
+.app-version { display: block; margin: -13px 23px 18px; color: #7c837d; font-size: 8px; text-align: right; font-variant-numeric: tabular-nums; }
 /* Visor del registro por trabajo (P1-12). Dos columnas: qué trabajo y qué le pasó. */
 .job-log-modal { width: min(1020px, 100%); max-height: min(820px, calc(100vh - 48px)); overflow: hidden; display: flex; flex-direction: column; border: 1px solid #d7d4cc; border-radius: 15px; background: #fffefa; box-shadow: 0 28px 90px rgba(21,25,22,.28); }
 .job-log-modal header { display: flex; justify-content: space-between; align-items: flex-start; padding: 22px 23px 16px; border-bottom: 1px solid #e7e4dd; }
@@ -1318,6 +1322,7 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 :root[data-theme="dark"] .diagnostics-setting { border-color: #3d463f; background: #202621; }
 :root[data-theme="dark"] .diagnostics-icon { background: #29382e; }
 :root[data-theme="dark"] .diagnostics-setting small { color: #9da7a0; }
+:root[data-theme="dark"] .app-version { color: #9da7a0; }
 :root[data-theme="dark"] .job-log-modal { color: var(--ink); border-color: #414941; background: #1b201c; box-shadow: 0 28px 90px rgba(0,0,0,.5); }
 :root[data-theme="dark"] .job-log-modal header,
 :root[data-theme="dark"] .job-log-modal footer { border-color: #343c35; }
@@ -1435,6 +1440,17 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .engine-buttons { display: flex; gap: 8px; align-self: flex-start; }
 .engine-setting .engine-ok { color: var(--ok, #2f855a); }
 .engine-setting .engine-error { color: var(--danger, #c53030); }
+
+/* El acceso a Hugging Face, entre el motor y la lista: sin token no se puede bajar el modelo
+   obligatorio, así que la llave va antes que la puerta. */
+.token-setting { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; padding: 14px;
+  border: 1px solid var(--line); border-radius: 10px; }
+.token-setting legend { padding: 0 6px; font-weight: 700; }
+.token-setting p { margin: 0; line-height: 1.45; }
+.token-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.token-input { flex: 1 1 260px; min-width: 0; padding: 8px 10px; border: 1px solid var(--line);
+  border-radius: 8px; font-family: inherit; }
+.token-link { color: var(--muted); }
 
 /* Integración con editores de vídeo, en Configuración > General. El plugin de Resolve se instala
    desde aquí porque el script necesita el SDK de Resolve: hacerlo durante la instalación de Sincro

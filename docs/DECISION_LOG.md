@@ -710,6 +710,147 @@ AutoSubs —el plugin más usado del nicho, MIT— coloca al fotograma exacto, y
 - **La separación real entre cues, medida en fotogramas.** La duda la puso él: si el compositor promete 80 ms y la timeline trabaja en fotogramas, ¿sobrevive la promesa? A 25 y 50 fps la cuenta es exacta; a 24, 23,976, 29,97, 30 y 60 un fotograma no cae en un número entero de milisegundos y el redondeo puede costar uno. El sondeo mide once separaciones seguidas y dice el mínimo. Si aparece un hueco de un fotograma, la solución es cuantizar nosotros antes de escribir el SRT.
 - **¿Se alcanza Fusion desde el Workflow Integration?** Es lo que decide si los rótulos Text+ son construibles desde el plugin, porque AutoSubs corre como script de Resolve y ése no es nuestro entorno. Se pregunta **sin insertar nada**: se le cuenta los comps al primer clip que ya exista en la pista de vídeo 1. Un 0 es respuesta válida; lo que se mide es si el método existe al otro lado del puente.
 
+## D-081 — La versión se enseña donde se pide ayuda, y viaja en lo que sale de la máquina
+
+**Fecha:** 23 de agosto de 2026. **Estado:** implementado y probado.
+
+**Lo que estaba roto:** la versión no aparecía **en ninguna parte** de la interfaz, y el registro exportado tampoco la llevaba. Quien probaba la aplicación y reportaba un fallo no podía decir qué compilación estaba usando, y al otro lado no había forma de atarlo a una: cada informe empezaba por una pregunta, y la respuesta —«la que bajé el otro día»— no sirve para reproducir nada.
+
+Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la misma que destapó D-079 y D-080. No es casualidad: los tres son de la misma familia, cosas invisibles desde el repositorio porque aquí siempre se sabe qué código se está ejecutando.
+
+**Tres sitios, no uno**, porque los tres se usan en el mismo momento —cuando algo falla— y cualquiera solo deja el agujero abierto:
+
+1. **La pantalla**, al pie de Configuración › General, junto a los dos botones de soporte. Ahí y no en un «Acerca de» aparte: ése es el sitio al que se llega cuando algo va mal, y lo primero que hay que poder copiar en el informe es con qué compilación pasó. Es texto normal y seleccionable, a propósito.
+2. **La cabecera del registro exportado**, que es lo que se adjunta a un correo y se lee en otra máquina sin la pantalla delante. Va arriba y antes del identificador del trabajo: un `.jsonl` puede tener miles de líneas y una versión en la última es una versión que nadie lee.
+3. **El informe de diagnóstico**, que ya la llevaba desde siempre. Aquí sólo queda amarrado con prueba, porque nada impedía que un refactor se la llevara sin que se enterase nadie.
+
+**Dos decisiones que no se rediscuten:**
+
+- **La fuente única es `app.getVersion()`**, expuesta al renderer por el canal `app:version`. El `package.json` no viaja al paquete de la interfaz, así que la alternativa era escribir el número a mano: dos verdades que divergen en la primera publicación, y la que se enseñaría sería justo la equivocada.
+- **`formatJobLogForExport` recibe la versión como parámetro obligatorio.** La función ya existía sin ella y nadie lo notó durante semanas precisamente porque nada obligaba a pasarla. Con un parámetro opcional —o con un valor por defecto— el siguiente sitio que exporte volvería a olvidarla en silencio; siendo obligatorio, olvidarla no compila.
+
+Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
+
+## D-080 — El modelo de transcripción es restringido, y hay un campo para el token donde tiene que estar
+
+**Fecha:** 23 de agosto de 2026. **Estado:** implementado y probado, incluida la mitad que de verdad importa.
+
+**El bloqueo:** `CohereLabs/cohere-transcribe-03-2026` es un repositorio `gated` de Hugging Face, y `models:download` llamaba a `fetchModel` **sin `source`** —siempre anónimo— sin ningún sitio en la aplicación donde poner una credencial. Cualquiera que instalara Sincro Studio se quedaba sin poder transcribir, porque `assertLocalEngineReady` exige ese modelo presente. Sólo era invisible aquí porque el equipo de desarrollo tiene los pesos en su caché desde hace meses.
+
+**Medido contra Hugging Face, no supuesto**, y esto cambió el arreglo:
+
+```text
+/api/models/<repo>              → 200   gated: "auto"
+/api/models/<repo>/revision/main→ 200   (sin credencial)
+/api/models/<repo>/tree/<sha>   → 200   (sin credencial)
+/<repo>/resolve/main/config.json→ 401   ← la puerta está aquí
+```
+
+Es decir: la descarga **arranca, anuncia el tamaño y falla al primer peso**. Lo que se veía era `HTTP 401 al descargar model.safetensors`, que cualquiera lee como un fallo de red y reintenta para siempre.
+
+**El arreglo barato que NO se hizo, y por qué.** Dos agentes propusieron cambiar el catálogo al espejo `OpenASR/cohere-transcribe-03-2026`, que efectivamente no está restringido. Comprobarlo costó una llamada: sus archivos son `.oasr` (`fp16`, `q4_k`, `q8_0`), **no `model.safetensors`**. Es otro formato para otro motor. Ese cambio de una línea habría dejado la descarga «funcionando» y el worker reventando después, que es peor que el bloqueo actual porque el fallo se aleja de su causa.
+
+**Lo hecho:**
+
+- **Un campo de token en Configuración › Modelos**, encima de la lista: sin token no se puede bajar el modelo obligatorio, así que la llave va antes que la puerta.
+- **El token vive donde vive el de Azure**: Credential Manager en Windows. El mecanismo se separó de `AzureSettingsStore` a `SecretStore` para no copiar cuarenta líneas de interoperación con `advapi32`; Azure sigue con la suya, porque migrar una ruta de credenciales que funciona no se hace de paso mientras se arregla otra cosa.
+- **El token no cruza el puente de vuelta.** La interfaz sólo recibe `{ present: boolean }`: para dibujar «Conectado» basta eso, y devolver el valor sería exponer una credencial al renderer a cambio de nada (invariante 8). Hay una prueba que lee el contrato y exige que ese tipo tenga **un solo campo booleano**.
+- **Un `access_denied` con instrucciones** en vez de un `HTTP 401`: nombra el modelo, dice que hay que aceptar sus condiciones y dónde se pega lo que te den.
+- **Y se valida al escribir**, porque un token pegado a medias produce **exactamente el mismo 401** que no tener ninguno, y con ese síntoma la persona busca el problema donde no está.
+
+**La prueba que valía la pena:** un servidor HTTP que imita un repositorio `gated` *como se comporta de verdad* —revisión y listado abiertos, pesos cerrados— y dos casos: sin token, `access_denied` con las tres cosas que hacen falta para desatascarse; con token, el modelo se descarga entero. La segunda es la importante: sin ella, un campo de token podría guardarlo perfectamente y no usarlo nunca, que es justo el fallo que se estaba arreglando.
+
+## D-079 — Instalada, Sincro Studio no podía transcribir: dos rutas resueltas contra el directorio de trabajo
+
+**Fecha:** 23 de agosto de 2026. **Estado:** arreglado, con prueba, y **verificado ejecutando una transcripción de verdad en la disposición de una instalación**.
+
+**Lo que estaba roto**, y llevaba roto desde siempre sin que ninguna prueba pudiera verlo:
+
+```ts
+// apps/desktop/src/local-job.ts
+const repoRoot = repositoryRoot();               // = process.cwd()
+const pythonPath = resolvePythonExecutable(repoRoot);   // <cwd>\.venv\Scripts\python.exe
+
+// packages/providers/src/local.ts
+const workerPath = resolve(this.#options.workerPath ?? "workers/local-asr/worker.py");
+```
+
+En desarrollo el directorio de trabajo **es** el repositorio, así que las dos rutas cuadran por casualidad y todo funciona. Instalada, la aplicación arranca desde donde la lance el acceso directo: ahí no hay ningún `.venv` —la comprobación del paquete verifica precisamente que **no** viaje— ni ninguna carpeta `workers`. El motor local no podía ejecutarse en ninguna instalación real.
+
+Y el aviso estaba escrito en el propio código, en el comentario de `repositoryRoot`: «`process.cwd()` depende de desde dónde se lanzó el ejecutable, así que no sirve para localizar nada».
+
+**El arreglo:** el intérprete se **busca en el disco** con `findPythonExecutable()`, que mira los sitios donde puede estar de verdad y contesta `null` cuando no hay ninguno; y el script del worker sale de `workerScriptPath()`, que cuelga de los recursos del paquete. Lo mismo en la traducción y en `yt-dlp`, que tenían el mismo patrón.
+
+**Por qué ninguna prueba lo veía, y qué se hizo al respecto.** El punto que falla sólo existe cuando `cwd` no es el repositorio, y toda la suite corre desde el repositorio. Se cierra por dos lados: una prueba de unidad sobre `workerScriptPath` con una disposición empaquetada, y una guarda que lee los tres archivos y falla si alguno vuelve a deducir el intérprete a partir del directorio de trabajo.
+
+**Y una comprobación nueva, `pnpm verify:installed`,** porque lo anterior sigue sin responder la pregunta de verdad: *¿puede transcribir una instalación?* Arma la disposición empaquetada, usa el motor **descargado** (no el `.venv`), el `worker.py` **de dentro del paquete**, y ejecuta un trabajo completo. Primera ejecución, 23 de agosto de 2026:
+
+```text
+Intérprete: ...\sincro-instalada-nubPMj\python\python.exe
+worker.py:  ...\dist-installer\win-unpacked\resources\workers\local-asr\worker.py
+30 s de audio → 9 cues en 61 s
+"En el Ecuador tenemos un serio problema."
+```
+
+Los pesos se toman prestados del equipo de desarrollo por `HF_HOME`, que es la vía que la propia aplicación respeta: descargarlos otra vez son 6 GB y no es lo que se prueba aquí.
+
+**Dos cosas más que salieron del mismo tirón:**
+
+- **`accelerate` faltaba en `REQUIRED_WORKER_MODULES`.** Los dos modelos se cargan con `device_map`, y transformers lo exige para eso. El motor se declaraba **listo** y reventaba al cargar el primer modelo, media hora más tarde.
+- **Y «listo» no significaba nada.** El estado se calcula con `find_spec`, que localiza carpetas **sin cargar una sola DLL**. Ahora, al terminar de instalar, se importa PyTorch de verdad y se le pregunta por la tarjeta. Eso caza tres fallos que antes llegaban al usuario con la misma cara —un traceback al final del primer trabajo, con 10 GB y un par de horas invertidos—: pip a medias, la variante de CUDA que no habla con el controlador, y **el redistribuible de Visual C++ que falta**. Este último merece su párrafo: las DLL de PyTorch importan `MSVCP140.dll`, que no viene con Windows y que en un equipo de desarrollo lleva años puesta por cualquier otra herramienta. Es invisible para quien construye el programa y seguro para quien lo estrena, así que su mensaje dice qué instalar y de dónde.
+
+## D-078 — La instalación real de 2,7 GB: sale verde, y por el camino cazó el fallo que ningún doble veía
+
+**Fecha:** 21 de agosto de 2026. **Estado:** medido de punta a punta contra la red de verdad, con `pnpm verify:engine`.
+
+**Lo medido, en un equipo con controlador 610.74 y fibra:**
+
+```text
+Controlador NVIDIA: 610.74
+Variantes a probar: cu130 → cu128 → cu126 → cu118
+Intérprete instalado en 3 s: incomplete 3.12.13     (46 MB, checksum del catálogo correcto)
+Dependencias en 3 min 24 s.
+Variante instalada: cu130                            (ninguna descartada)
+Estado final: ready — El motor local está listo.
+torch: 2.10.0+cu130 13.0 True
+Total 3 min 33 s, 3.80 GB en disco.
+```
+
+El `True` del final es la única prueba que cuenta: la tarjeta se usa. Un motor local que instaló la variante de CPU sin decirlo tarda horas y **parece** que funciona, que es el fallo más caro de todos.
+
+**El fallo que cazó, y que sólo se ve instalando:** el proceso principal pedía la ruta del intérprete con `resolvePythonExecutable(directorio)`, que devuelve `<directorio>\.venv\Scripts\python.exe` —la disposición de un **entorno virtual**—, mientras que la compilación autónoma que se descarga deja `python.exe` en la raíz.
+
+```text
+El intérprete está en:                ...\sincro-motor-comprobacion\python.exe
+resolvePythonExecutable() apuntaba a: ...\sincro-motor-comprobacion\.venv\Scripts\python.exe (NO EXISTE)
+```
+
+Con esa ruta el botón habría descargado y extraído perfectamente para morir en la primera llamada a pip con un «No se pudo preparar pip» sin motivo visible: el fallo aparecía **a dos pasos de su causa**. Y hay un segundo filo, peor: esa función devuelve `SINCRO_PYTHON` antes que nada si está definida, así que en un equipo con esa variable puesta los 2,7 GB se habrían instalado dentro del intérprete de otro. **La ruta la dice ahora quien acaba de instalar** —`installPythonRuntime` ya busca en los dos sitios posibles y devuelve el que encontró—, y si no aparece ninguno se dice en vez de pasarle `null` a pip.
+
+**Y un tramo mudo de dos minutos.** Entre `Installing collected packages:` y la línea siguiente pip **no imprime nada**: 2 min 6 s descomprimiendo PyTorch, y otros 29 s en la segunda pasada. No hay progreso que informar —pip no lo publica— así que se dice de antemano: «descomprimiendo, tarda varios minutos sin dar señales». Un texto quieto sin aviso es exactamente lo que este proyecto ya describió como «se congela ahí».
+
+**Lo que se sabe y lo que no:** se sabe que la URL, el checksum fijado, el `tar` de Windows, el índice de PyTorch y la elección de variante funcionan hoy en este equipo. **No** se sabe cómo se comporta con una conexión lenta o que se corta a la mitad, ni en un equipo sin tarjeta NVIDIA —ahí la lista de variantes queda vacía y debe terminar en modo CPU diciéndolo—, ni con una versión de controlador vieja que obligue a bajar a `cu118`. Esas tres siguen abiertas.
+
+**Pendiente decidido a propósito:** `requirements.txt` pide `torch`, así que la primera pasada baja el `torch` de PyPI y la segunda lo **reemplaza** por el de CUDA. Aquí costó unos 5 s; con una conexión de 10 Mbps son varios minutos tirados. Instalar primero el de CUDA y dejar que la resolución de requisitos lo dé por satisfecho lo evitaría, pero reordena una secuencia que acaba de verificarse entera y cambia dónde falla si ninguna variante entra. Se anota y se decide aparte, no de refilón.
+
+## D-077 — Instalar el motor sólo puede reemplazar lo que instaló el motor
+
+**Fecha:** 20 de agosto de 2026. **Estado:** implementado, probado y verificado con mutación.
+
+**Casi pasa.** Al conectar el botón «Instalar el motor local» (D-076), el destino en desarrollo resultaba ser `pythonRuntimeCandidates().at(-1)` = **el `.venv` del repositorio**, y `installPythonRuntime` hace `rm(destino, { recursive: true, force: true })` antes de mover el entorno nuevo. Un clic habría borrado el entorno de trabajo del usuario, con su PyTorch y varios gigas dentro. No llegó a ocurrir porque se comprobó a dónde apuntaba el botón antes de pulsarlo; el peligro no existía el día anterior porque **nada llamaba a esa función**.
+
+**La forma del arreglo importa más que el arreglo.** Podría haberse resuelto con un `if` para desarrollo, y habría sido un parche: el mismo borrado sigue esperando a cualquiera que apunte sin querer a una carpeta suya. Lo que se hizo es cambiar la regla:
+
+- `installPythonRuntime` deja un `sincro-runtime.json` (`MARCA_DEL_ENTORNO`) al terminar.
+- Y **se niega a borrar una carpeta que no la tenga**. «Borro lo que haya» pasa a ser «sólo reemplazo lo que yo puse».
+- La comprobación va **antes de descargar nada**: si al final habría que borrar algo ajeno, da igual lo bien que fuera todo lo demás. Se para ahí y no después de cuarenta y seis megas.
+
+**Y encima, en desarrollo no se instala.** La guarda anterior ya impide el desastre, pero su mensaje dice «bórralo tú si de verdad quieres reinstalar», y ése es un consejo pésimo apuntando al `.venv` de alguien. En el proceso principal se sabe cuál es el caso, así que se dice lo correcto: en desarrollo el entorno se prepara con `./scripts/setup-local-worker.ps1`.
+
+**Verificado con mutación:** quitando la guarda, la prueba cae. Lo que comprueba no es que se lance un error, sino que **el archivo del usuario sigue estando ahí** después del intento.
+
+**El mismo error, otra vez, en el arnés de verificación.** `engine-install-check.ts` se niega a instalar dentro del repositorio, y la primera versión de esa negativa usaba `relative(RAIZ, objetivo).startsWith("..")`. En Windows, `relative()` entre **unidades distintas** no puede expresar el camino con `..` y devuelve la ruta absoluta entera, así que `C:\…\Temp` parecía estar dentro de `G:\Claude\SincroStudio` y la comprobación se rechazaba a sí misma. Falló hacia el lado bueno —negarse—, que es como tiene que fallar una guarda que se equivoca.
+
 ## D-076 — El motor local no se podía instalar desde la aplicación, y nadie lo había notado
 
 **Fecha:** 20 de agosto de 2026. **Estado:** implementado y probado automáticamente. **Falta la instalación real de 2,7 GB**, que es donde saldrán los fallos que ningún doble anticipa.
@@ -724,7 +865,7 @@ Con dos consecuencias que lo dejaban en evidencia y que nadie había mirado:
 **Lo hecho, en cuatro piezas:**
 
 - **Progreso real.** Son unos 2,7 GB y entre diez y treinta minutos, y `runCommand` no devuelve nada hasta que el proceso termina: el usuario habría visto un texto inmóvil todo ese rato. Este proyecto ya sabe cómo acaba eso —lo describió como «se congela ahí»—. Ahora pip informa con `--progress-bar raw` y `runCommandStreaming` reparte por líneas, recomponiendo las que llegan partidas entre trozos de la tubería. Un total de cero se descarta: dividir entre cero pinta una barra llena mintiendo justo al principio.
-- **La variante de CUDA se elige.** Se lee la versión del controlador con `nvidia-smi` y se filtran las variantes que admite, de más nueva a más vieja. En el equipo del usuario: controlador 610.74 → `cu129 > cu126 > cu118`.
+- **La variante de CUDA se elige.** Se lee la versión del controlador con `nvidia-smi` y se filtran las variantes que admite, de más nueva a más vieja. En el equipo del usuario, leído por el propio instalador el 21 de agosto de 2026: controlador 610.74 → `cu130 → cu128 → cu126 → cu118`. (Esta línea decía `cu129 > cu126 > cu118`, la primera tabla, que era errónea: ver el comentario de `TORCH_CUDA_VARIANTS`.)
 - **Y se devuelve la LISTA, no una sola.** Ésa es la red: los mínimos de controlador son conocimiento que envejece y el índice puede no publicar una variante para una versión concreta de `torch`. Si la primera falla se prueba la siguiente, así que un dato desfasado cuesta un intento y no la instalación.
 - **Si fallan TODAS las de GPU, se falla.** No se deja pasar la de CPU en silencio: sería peor que no instalar nada, porque el usuario creería que ya está listo.
 
