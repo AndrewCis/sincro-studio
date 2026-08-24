@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createExportPlan, deliveryFormatsForFrameRate, finalizeDesktopExport } from "../apps/desktop/src/export-job.js";
+import { audioExportExtension } from "../packages/media-core/src/index.js";
 
 test("usa el nombre exacto del medio y agrupa conflictos sin sobrescribir", async () => {
   const directory = await mkdtemp(join(tmpdir(), "sincro-export-plan-"));
@@ -249,5 +250,55 @@ test("pedir iTT con una cadencia que no lo admite no deja media entrega en el di
     assert.deepEqual(quedaron, [], `quedaron restos: ${quedaron.join(", ")}`);
   } finally {
     await rm(trabajo, { recursive: true, force: true });
+  }
+});
+
+test("la pista de audio se planifica con la extension de SU codec, no la del original", async () => {
+  /**
+   * El fallo que esto cierra, senalado por la lente de robustez el 23 de agosto de 2026: el cableado
+   * natural es derivar la extension del codec de origen, y eso es correcto al COPIAR la pista y
+   * falso al extraer un canal, porque ahi el archivo ya no lleva ese codec sino PCM. Con un origen
+   * AAC daba `.m4a` y FFmpeg moria con «Could not find tag for codec pcm_s16le».
+   *
+   * Se comprueba sobre el plan y no ejecutando FFmpeg: lo que puede estar mal es el NOMBRE, y
+   * `exportAudioTrack` ya tiene su propio banco para lo que escribe.
+   */
+  const carpeta = await mkdtemp(join(tmpdir(), "sincro-audio-"));
+  try {
+    const copia = await createExportPlan({
+      directory: carpeta,
+      sourcePath: join(carpeta, "clip.mp4"),
+      outputFormat: "srt",
+      translationTarget: null,
+      embedSubtitles: false,
+      audioExtension: audioExportExtension("aac", null)
+    });
+    assert.ok(copia.audioPath?.endsWith("clip - audio.m4a"), String(copia.audioPath));
+
+    const canal = await createExportPlan({
+      directory: carpeta,
+      sourcePath: join(carpeta, "clip.mp4"),
+      outputFormat: "srt",
+      translationTarget: null,
+      embedSubtitles: false,
+      audioExtension: audioExportExtension("aac", 1)
+    });
+    assert.ok(canal.audioPath?.endsWith("clip - audio.wav"), String(canal.audioPath));
+
+    // El sufijo « - audio» no es decoracion: sin el, exportar el audio de un .m4a junto al medio
+    // original chocaria con el nombre del propio medio.
+    assert.ok(!copia.audioPath?.endsWith("clip.m4a"), "el audio no puede llamarse como el medio");
+
+    // Y sin pedirlo no se planifica nada.
+    const sinAudio = await createExportPlan({
+      directory: carpeta,
+      sourcePath: join(carpeta, "clip.mp4"),
+      outputFormat: "srt",
+      translationTarget: null,
+      embedSubtitles: false
+    });
+    assert.equal(sinAudio.audioPath, null);
+  } finally {
+    await rm(carpeta, { recursive: true, force: true });
   }
 });

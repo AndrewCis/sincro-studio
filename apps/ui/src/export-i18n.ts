@@ -28,6 +28,9 @@ export interface ExportUiCopy {
   assOption: string;
   needsFrameRate: string;
   needsStlFrameRate: string;
+  audioOption: string;
+  audioHint: string;
+  audioChannelHint: string;
 }
 
 export const EXPORT_UI_COPY: Record<UiLanguage, ExportUiCopy> = {
@@ -44,7 +47,10 @@ export const EXPORT_UI_COPY: Record<UiLanguage, ExportUiCopy> = {
     professionalHint: "Written from the SRT, so keep SRT selected. Each one goes to a different destination.",
     ttmlOption: "TTML 1.0", ittOption: "iTT (Apple)",
     stlOption: "EBU-STL", assOption: "ASS/SSA",
-    needsFrameRate: "Needs the material's frame rate", needsStlFrameRate: "Only 25 or 30 fps"
+    needsFrameRate: "Needs the material's frame rate", needsStlFrameRate: "Only 25 or 30 fps",
+    audioOption: "The original audio track",
+    audioHint: "Copies the chosen track without re-encoding: the original codec is kept intact.",
+    audioChannelHint: "A single channel cannot be copied, so this one is a new file in PCM. The original codec is not kept."
   },
   es: {
     exportTab: "Exportación", title: "Archivos finales", description: "Elige dónde guardar el resultado sin añadir controles a la pantalla principal.",
@@ -59,7 +65,10 @@ export const EXPORT_UI_COPY: Record<UiLanguage, ExportUiCopy> = {
     professionalHint: "Se escriben a partir del SRT, así que mantenlo marcado. Cada uno va a un destino distinto.",
     ttmlOption: "TTML 1.0", ittOption: "iTT (Apple)",
     stlOption: "EBU-STL", assOption: "ASS/SSA",
-    needsFrameRate: "Necesita la cadencia del material", needsStlFrameRate: "Sólo 25 o 30 fps"
+    needsFrameRate: "Necesita la cadencia del material", needsStlFrameRate: "Sólo 25 o 30 fps",
+    audioOption: "La pista de audio original",
+    audioHint: "Copia la pista elegida sin recodificar: el códec original se conserva intacto.",
+    audioChannelHint: "Un canal suelto no se puede copiar, así que éste es un archivo nuevo en PCM. El códec original no se conserva."
   },
   de: {
     exportTab: "Export", title: "Fertige Dateien", description: "Lege den Speicherort fest, ohne den Hauptbildschirm zu überladen.",
@@ -74,7 +83,10 @@ export const EXPORT_UI_COPY: Record<UiLanguage, ExportUiCopy> = {
     professionalHint: "Werden aus der SRT erzeugt, also SRT ausgewählt lassen. Jedes geht an ein anderes Ziel.",
     ttmlOption: "TTML 1.0", ittOption: "iTT (Apple)",
     stlOption: "EBU-STL", assOption: "ASS/SSA",
-    needsFrameRate: "Benötigt die Bildrate des Materials", needsStlFrameRate: "Nur 25 oder 30 fps"
+    needsFrameRate: "Benötigt die Bildrate des Materials", needsStlFrameRate: "Nur 25 oder 30 fps",
+    audioOption: "Die originale Audiospur",
+    audioHint: "Kopiert die gewählte Spur ohne Neukodierung: der Original-Codec bleibt unverändert.",
+    audioChannelHint: "Ein einzelner Kanal lässt sich nicht kopieren, daher ist dies eine neue Datei in PCM. Der Original-Codec bleibt nicht erhalten."
   },
   fr: {
     exportTab: "Export", title: "Fichiers finaux", description: "Choisissez la destination sans surcharger l’écran principal.",
@@ -89,7 +101,10 @@ export const EXPORT_UI_COPY: Record<UiLanguage, ExportUiCopy> = {
     professionalHint: "Générés à partir du SRT : garde le SRT coché. Chacun va vers une destination différente.",
     ttmlOption: "TTML 1.0", ittOption: "iTT (Apple)",
     stlOption: "EBU-STL", assOption: "ASS/SSA",
-    needsFrameRate: "Nécessite la cadence du matériel", needsStlFrameRate: "25 ou 30 ips uniquement"
+    needsFrameRate: "Nécessite la cadence du matériel", needsStlFrameRate: "25 ou 30 ips uniquement",
+    audioOption: "La piste audio originale",
+    audioHint: "Copie la piste choisie sans réencodage : le codec original reste intact.",
+    audioChannelHint: "Un canal isolé ne peut pas être copié : ce fichier est donc un nouveau fichier en PCM. Le codec original n'est pas conservé."
   },
   it: {
     exportTab: "Esportazione", title: "File finali", description: "Scegli la destinazione senza affollare la schermata principale.",
@@ -104,7 +119,10 @@ export const EXPORT_UI_COPY: Record<UiLanguage, ExportUiCopy> = {
     professionalHint: "Si scrivono a partire dall'SRT, quindi tienilo selezionato. Ognuno va a una destinazione diversa.",
     ttmlOption: "TTML 1.0", ittOption: "iTT (Apple)",
     stlOption: "EBU-STL", assOption: "ASS/SSA",
-    needsFrameRate: "Richiede la cadenza del materiale", needsStlFrameRate: "Solo 25 o 30 fps"
+    needsFrameRate: "Richiede la cadenza del materiale", needsStlFrameRate: "Solo 25 o 30 fps",
+    audioOption: "La traccia audio originale",
+    audioHint: "Copia la traccia scelta senza ricodificare: il codec originale resta intatto.",
+    audioChannelHint: "Un singolo canale non si può copiare, quindi questo è un file nuovo in PCM. Il codec originale non si conserva."
   },
   pt: {
     exportTab: "Exportação", title: "Arquivos finais", description: "Escolha o destino sem sobrecarregar a tela principal.",
@@ -119,7 +137,10 @@ export const EXPORT_UI_COPY: Record<UiLanguage, ExportUiCopy> = {
     professionalHint: "São escritos a partir do SRT, por isso mantém o SRT marcado. Cada um vai para um destino diferente.",
     ttmlOption: "TTML 1.0", ittOption: "iTT (Apple)",
     stlOption: "EBU-STL", assOption: "ASS/SSA",
-    needsFrameRate: "Precisa da cadência do material", needsStlFrameRate: "Apenas 25 ou 30 fps"
+    needsFrameRate: "Precisa da cadência do material", needsStlFrameRate: "Apenas 25 ou 30 fps",
+    audioOption: "A faixa de áudio original",
+    audioHint: "Copia a faixa escolhida sem recodificar: o códec original mantém-se intacto.",
+    audioChannelHint: "Um canal isolado não se pode copiar, por isso este é um ficheiro novo em PCM. O códec original não se mantém."
   },
   ja: {
     exportTab: "書き出し", title: "最終ファイル", description: "メイン画面を複雑にせず保存先を選べます。",
@@ -134,7 +155,10 @@ export const EXPORT_UI_COPY: Record<UiLanguage, ExportUiCopy> = {
     professionalHint: "SRT から生成されるため、SRT は選択したままにしてください。それぞれ納品先が異なります。",
     ttmlOption: "TTML 1.0", ittOption: "iTT (Apple)",
     stlOption: "EBU-STL", assOption: "ASS/SSA",
-    needsFrameRate: "素材のフレームレートが必要です", needsStlFrameRate: "25 または 30 fps のみ"
+    needsFrameRate: "素材のフレームレートが必要です", needsStlFrameRate: "25 または 30 fps のみ",
+    audioOption: "元の音声トラック",
+    audioHint: "選択したトラックを再エンコードせずにコピーします。元のコーデックはそのまま残ります。",
+    audioChannelHint: "単一チャンネルはコピーできないため、これは PCM の新しいファイルになります。元のコーデックは残りません。"
   },
   ko: {
     exportTab: "내보내기", title: "최종 파일", description: "메인 화면을 복잡하게 만들지 않고 저장 위치를 정합니다.",
@@ -149,7 +173,10 @@ export const EXPORT_UI_COPY: Record<UiLanguage, ExportUiCopy> = {
     professionalHint: "SRT에서 생성되므로 SRT를 선택한 상태로 두세요. 각각 납품처가 다릅니다.",
     ttmlOption: "TTML 1.0", ittOption: "iTT (Apple)",
     stlOption: "EBU-STL", assOption: "ASS/SSA",
-    needsFrameRate: "소재의 프레임 레이트가 필요합니다", needsStlFrameRate: "25 또는 30 fps만 가능"
+    needsFrameRate: "소재의 프레임 레이트가 필요합니다", needsStlFrameRate: "25 또는 30 fps만 가능",
+    audioOption: "원본 오디오 트랙",
+    audioHint: "선택한 트랙을 재인코딩 없이 복사합니다. 원본 코덱이 그대로 유지됩니다.",
+    audioChannelHint: "단일 채널은 복사할 수 없으므로 PCM 형식의 새 파일이 됩니다. 원본 코덱은 유지되지 않습니다."
   },
   zh: {
     exportTab: "导出", title: "最终文件", description: "在不增加主界面负担的情况下选择保存位置。",
@@ -164,6 +191,9 @@ export const EXPORT_UI_COPY: Record<UiLanguage, ExportUiCopy> = {
     professionalHint: "由 SRT 生成，请保持勾选 SRT。每种格式对应不同的交付方。",
     ttmlOption: "TTML 1.0", ittOption: "iTT (Apple)",
     stlOption: "EBU-STL", assOption: "ASS/SSA",
-    needsFrameRate: "需要素材的帧率", needsStlFrameRate: "仅支持 25 或 30 fps"
+    needsFrameRate: "需要素材的帧率", needsStlFrameRate: "仅支持 25 或 30 fps",
+    audioOption: "原始音频轨道",
+    audioHint: "复制所选轨道且不重新编码：原始编码格式保持不变。",
+    audioChannelHint: "单个声道无法复制，因此这是一个新的 PCM 文件。原始编码格式不会保留。"
   }
 };

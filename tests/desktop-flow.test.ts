@@ -788,4 +788,8 @@ test("las casillas de formatos profesionales dependen del SRT y de la cadencia",
   // cuando el usuario cambia a un medio con otra cadencia.
   assert.ok(app.includes("exportStl: exportStl && formatosAdmitidos.stl"), "la peticion tiene que filtrarse");
   assert.ok(app.includes("deliveryFrameRate: resolvedMinGap.frameRate"), "viaja la cadencia de trabajo");
+  // Y la pista de audio: P1-06 estuvo escrito y sin llamantes, que es el patron que este
+  // proyecto ya pago dos veces (D-076 y D-081).
+  assert.ok(app.includes("exportAudio,"), "la peticion tiene que llevar la pista de audio");
+  assert.ok(app.includes("exportCopy.audioChannelHint"), "y avisar de que un canal suelto se recodifica");
 });

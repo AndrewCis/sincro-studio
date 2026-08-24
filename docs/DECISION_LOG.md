@@ -731,6 +731,26 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-083 — La pista de audio original ya se puede pedir, y dice cuándo NO es la original
+
+**Fecha:** 24 de agosto de 2026. **Estado:** cableado y probado; casilla verificada en la aplicación viva.
+
+P1-06 llevaba desde el 23 de agosto escrito, probado **y sin llamantes**: `exportAudioTrack`, `buildAudioExportPlan` y `audioExportExtension` no aparecían en ningún sitio fuera de su propio módulo. Es el patrón que este proyecto ya pagó dos veces —D-076 con el instalador del motor, D-081 con los tres serializadores— y se cerró antes de que se hiciera costumbre.
+
+**Lo que decide el diseño es que hay dos operaciones distintas bajo un mismo botón:**
+
+- **Copiar la pista entera** conserva el códec original intacto. Es lo que promete la casilla.
+- **Extraer un canal suelto** es imposible copiando: obliga a decodificar y volver a escribir, así que sale un archivo nuevo en PCM y **el códec original no sobrevive**.
+
+Por eso el aviso de la casilla **cambia** según haya un canal elegido. Decir «se copia sin recodificar» cuando el usuario pidió el canal derecho sería mentir sobre lo que va a recibir, y es una mentira que no se nota abriendo el archivo —suena igual— sino meses después, cuando alguien pregunte por el máster.
+
+**La extensión sale de la exportación, no del códec de origen.** El cableado natural es `containerExtensionForAudioCodec(pista.codec)`, y es correcto al copiar y falso al extraer un canal: con un origen AAC daba `.m4a` para un contenido PCM y FFmpeg moría con «Could not find tag for codec pcm_s16le». `audioExportExtension(codec, channelIndex)` hace que la pregunta correcta sea la fácil de hacer. Lo había señalado la lente de robustez el 23 de agosto, antes de que existiera ningún llamante.
+
+**Dos detalles pequeños con consecuencias:**
+
+- El archivo lleva el sufijo ` - audio`. Sin él, exportar el audio de un `.m4a` **junto al medio original** produciría el nombre del propio medio, y la exportación se negaría a pisarlo (invariante 7) abortando la entrega entera.
+- La pista de audio **cuenta como entregable por sí sola**: no sale de la transcripción sino del medio, así que pedir sólo el audio es una petición legítima y la validación ya no exige nada más.
+
 ## D-082 — Los formatos de entrega se escriben del SRT, y una entrega imposible no deja restos
 
 **Fecha:** 24 de agosto de 2026. **Estado:** cableado de punta a punta y probado, incluido el recorrido completo de exportación.

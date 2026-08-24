@@ -331,6 +331,8 @@ export function App() {
   const [exportItt, setExportItt] = useState(() => localStorage.getItem("sincro.exportItt") === "true");
   const [exportStl, setExportStl] = useState(() => localStorage.getItem("sincro.exportStl") === "true");
   const [exportAss, setExportAss] = useState(() => localStorage.getItem("sincro.exportAss") === "true");
+  /** La pista de audio original (P1-06). No sale de la transcripcion sino del medio. */
+  const [exportAudio, setExportAudio] = useState(() => localStorage.getItem("sincro.exportAudio") === "true");
   const [exportPreset, setExportPreset] = useState<ExportPreset>(() => {
     const saved = localStorage.getItem("sincro.exportPreset");
     return saved === "files" || saved === "all" || saved === "custom" ? saved : "subtitles";
@@ -886,6 +888,7 @@ export function App() {
   useEffect(() => localStorage.setItem("sincro.exportItt", String(exportItt)), [exportItt]);
   useEffect(() => localStorage.setItem("sincro.exportStl", String(exportStl)), [exportStl]);
   useEffect(() => localStorage.setItem("sincro.exportAss", String(exportAss)), [exportAss]);
+  useEffect(() => localStorage.setItem("sincro.exportAudio", String(exportAudio)), [exportAudio]);
   useEffect(() => localStorage.setItem("sincro.exportPreset", exportPreset), [exportPreset]);
 
   useEffect(() => {
@@ -954,6 +957,7 @@ export function App() {
         exportItt: exportItt && formatosAdmitidos.itt,
         exportStl: exportStl && formatosAdmitidos.stl,
         exportAss: exportAss && formatosAdmitidos.ass,
+        exportAudio,
         // La misma cadencia que resolvió la separación entre cues: una sola verdad por trabajo.
         deliveryFrameRate: resolvedMinGap.frameRate
       }
@@ -2334,6 +2338,24 @@ export function App() {
                 <input type="checkbox" checked={effectiveEmbedSubtitles} onChange={(event) => changeDeliverable("video", event.target.checked)} disabled={Boolean(inspection && inspection.sourceType !== "file")}/>
                 <span className="export-checkbox">{effectiveEmbedSubtitles && <Icon name="check"/>}</span>
                 <span><strong>{exportCopy.embedSubtitles}</strong><small>{exportCopy.embedHint}</small></span>
+              </label>
+              {/**
+                * La pista de audio original (P1-06). Va con los entregables de siempre y no con los
+                * formatos profesionales porque no sale de la transcripción: sale del medio, y se
+                * puede pedir sola.
+                *
+                * El aviso cambia según haya un canal elegido, y eso no es un detalle: copiar la
+                * pista conserva el códec original intacto, mientras que **extraer un canal suelto
+                * obliga a rehacer el audio**. Decir «se copia sin recodificar» en ese caso sería
+                * mentir sobre lo que el usuario va a recibir.
+                */}
+              <label className={exportAudio ? "active" : ""}>
+                <input type="checkbox" checked={exportAudio} onChange={(event) => setExportAudio(event.target.checked)}/>
+                <span className="export-checkbox">{exportAudio && <Icon name="check"/>}</span>
+                <span>
+                  <strong>{exportCopy.audioOption}</strong>
+                  <small>{channelIndex === null ? exportCopy.audioHint : exportCopy.audioChannelHint}</small>
+                </span>
               </label>
             </fieldset>
             {/**

@@ -86,6 +86,14 @@ export interface ExportSettings {
   exportStl?: boolean;
   exportAss?: boolean;
   /**
+   * La pista de audio elegida, copiada sin recodificar (P1-06).
+   *
+   * No sale de la transcripción sino del medio, así que es el único entregable que no depende de que
+   * el trabajo haya salido bien. Va aquí de todos modos porque el usuario lo pide en el mismo sitio
+   * que el resto y lo recibe en la misma carpeta.
+   */
+  exportAudio?: boolean;
+  /**
    * La cadencia con la que se escriben los formatos que van por fotogramas.
    *
    * **Es la misma que resolvió la separación entre cues** (`MinGapResolution.frameRate`), y viaja con
@@ -179,6 +187,16 @@ export interface DesktopJobResult {
   ittPath?: string | null;
   stlPath?: string | null;
   assPath?: string | null;
+  /** La pista de audio exportada (P1-06). Null es «no se pidió». */
+  audioPath?: string | null;
+  /**
+   * Si ese archivo **conserva** el códec original o hubo que rehacerlo.
+   *
+   * Viaja hasta la interfaz porque es la diferencia entre «aquí tienes tu audio original» y «aquí
+   * tienes un archivo nuevo que suena igual», y quien entrega a un estudio necesita saber cuál de las
+   * dos cosas tiene. Sólo se recodifica al extraer **un canal suelto**, que es imposible copiando.
+   */
+  audioReencoded?: boolean;
   normalizedPath: string;
   translatedSrtPath: string | null;
   translatedTextPath: string | null;

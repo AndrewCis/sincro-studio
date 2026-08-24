@@ -2,9 +2,14 @@ import { constants } from "node:fs";
 import { access, copyFile, mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import {
+  audioExportExtension,
+  exportAudioTrack,
+  inspectMedia,
   inspectMediaStreams,
   muxSoftSubtitles,
   sanitizeBaseName,
+  selectAudioTrack,
+  type AudioExportResult,
   type SoftSubtitleTrack
 } from "../../../packages/media-core/src/index.js";
 import { parseSrt, type SubtitleCue } from "../../../packages/subtitle-core/src/index.js";
@@ -72,6 +77,13 @@ export interface ExportPlanInput {
   exportItt?: boolean;
   exportStl?: boolean;
   exportAss?: boolean;
+  /**
+   * La extensión de la pista de audio, ya resuelta por quien llama.
+   *
+   * No se deduce aquí porque depende del **códec del medio**, y averiguarlo es preguntarle a ffprobe:
+   * este planificador sólo mira nombres de archivo. Ausente significa que no se exporta audio.
+   */
+  audioExtension?: string;
 }
 
 export interface ExportPlan {
@@ -86,6 +98,7 @@ export interface ExportPlan {
   ittPath: string | null;
   stlPath: string | null;
   assPath: string | null;
+  audioPath: string | null;
 }
 
 function candidatePlan(input: ExportPlanInput, stem: string): ExportPlan {
@@ -107,7 +120,12 @@ function candidatePlan(input: ExportPlanInput, stem: string): ExportPlan {
     ttmlPath: junto(TTML_FILE_EXTENSION, input.exportTtml),
     ittPath: junto(ITT_FILE_EXTENSION, input.exportItt),
     stlPath: junto(STL_FILE_EXTENSION, input.exportStl),
-    assPath: junto(ASS_FILE_EXTENSION, input.exportAss)
+    assPath: junto(ASS_FILE_EXTENSION, input.exportAss),
+    // Sufijo propio: sin él, exportar el audio de un .m4a junto al medio original chocaría con el
+    // nombre del propio medio, y la exportación se negaría a pisarlo (invariante 7).
+    audioPath: input.audioExtension
+      ? join(input.directory, `${stem} - audio${input.audioExtension}`)
+      : null
   };
 }
 
@@ -128,7 +146,8 @@ export async function createExportPlan(input: ExportPlanInput): Promise<ExportPl
       plan.ttmlPath,
       plan.ittPath,
       plan.stlPath,
-      plan.assPath
+      plan.assPath,
+      plan.audioPath
     ].filter((path): path is string => Boolean(path));
     const collisions = await Promise.all(paths.map(pathExists));
     if (collisions.every((collision) => !collision)) return plan;
@@ -233,6 +252,20 @@ export async function finalizeDesktopExport(options: FinalizeDesktopExportOption
     const streams = await inspectMediaStreams(request.sourcePath, undefined, options.signal);
     canEmbed = streams.videoCodecs.length > 0;
   }
+
+  /**
+   * La extensión del audio sale del **códec del medio**, así que hay que preguntarle a ffprobe antes
+   * de planificar los nombres. Y sale de `audioExportExtension` y no de `containerExtensionForAudioCodec`
+   * a secas porque no es lo mismo copiar la pista que extraer un canal: extraer obliga a rehacer el
+   * audio en PCM, y un PCM dentro de un `.m4a` hace que FFmpeg muera con «Could not find tag for
+   * codec pcm_s16le».
+   */
+  let audioExtension: string | null = null;
+  if (request.exportSettings.exportAudio) {
+    const inspeccion = await inspectMedia(request.sourcePath, undefined, options.signal);
+    const pista = selectAudioTrack(inspeccion, request.trackOrdinal);
+    audioExtension = audioExportExtension(pista.codec, request.channelIndex);
+  }
   const plan = await createExportPlan({
     directory: exportDirectory,
     sourcePath: request.sourcePath,
@@ -244,9 +277,11 @@ export async function finalizeDesktopExport(options: FinalizeDesktopExportOption
     ...(request.exportSettings.exportTtml === undefined ? {} : { exportTtml: request.exportSettings.exportTtml }),
     ...(request.exportSettings.exportItt === undefined ? {} : { exportItt: request.exportSettings.exportItt }),
     ...(request.exportSettings.exportStl === undefined ? {} : { exportStl: request.exportSettings.exportStl }),
-    ...(request.exportSettings.exportAss === undefined ? {} : { exportAss: request.exportSettings.exportAss })
+    ...(request.exportSettings.exportAss === undefined ? {} : { exportAss: request.exportSettings.exportAss }),
+    ...(audioExtension === null ? {} : { audioExtension })
   });
   const created: string[] = [];
+  let audioExport: AudioExportResult | null = null;
   const originalBefore = await stat(request.sourcePath);
   options.onProgress({
     jobId: result.jobId,
@@ -270,6 +305,24 @@ export async function finalizeDesktopExport(options: FinalizeDesktopExportOption
      * creado. Un juego incompleto de entregables es peor que ninguno, porque parece completo.
      */
     await writeDeliveryFormats(plan, plan.srtPath, request.exportSettings, languageTag(request.locale), created);
+
+    /**
+     * La pista de audio original (P1-06). Va aquí dentro, con el resto, por dos motivos: si falla se
+     * borra todo lo creado —la entrega es entera o no es—, y porque su archivo ya entró en la
+     * búsqueda de nombre libre y tiene que escribirse antes de que nadie más lo ocupe.
+     *
+     * `exportAudioTrack` verifica con ffprobe que la copia conservó el códec y borra su salida si no,
+     * así que aquí no hace falta comprobarlo otra vez: lo que llegue, llegó bien.
+     */
+    if (plan.audioPath) {
+      audioExport = await exportAudioTrack({
+        inputPath: request.sourcePath,
+        outputPath: plan.audioPath,
+        audioOrdinal: request.trackOrdinal,
+        ...(request.channelIndex === null ? {} : { channelIndex: request.channelIndex })
+      }, undefined, undefined, options.signal);
+      created.push(resolve(plan.audioPath));
+    }
 
     if (plan.embeddedVideoPath) {
       const subtitles: SoftSubtitleTrack[] = [];
@@ -329,6 +382,10 @@ export async function finalizeDesktopExport(options: FinalizeDesktopExportOption
     ittPath: plan.ittPath,
     stlPath: plan.stlPath,
     assPath: plan.assPath,
+    audioPath: plan.audioPath,
+    // Se declara sólo cuando hay archivo: ausente si no se exportó audio, y el booleano de verdad
+    // cuando sí, para que la interfaz distinga «no se pidió» de «se pidió y conserva el original».
+    ...(audioExport ? { audioReencoded: audioExport.reencoded } : {}),
     elapsedMs
   };
 }

@@ -325,7 +325,7 @@ Desde el estudio también:
 - **O sale la entrega entera o no sale ninguna**: si un formato falla, se borra todo lo escrito, incluido el SRT. Un juego incompleto parece completo, y ése es el fallo caro.
 - Cada uno declara en su cabecera qué subconjunto de la especificación cubre. **Ninguno se ha abierto todavía en una herramienta profesional de verdad**, que es lo que pide la aceptación de P1-16.
 
-**Exportar la pista de audio original** (P1-06) sigue a medias: el núcleo copia la pista sin recodificar y declara en el tipo cuándo no pudo —extraer un canal suelto obliga a rehacer el audio—, pero no hay botón todavía.
+**La pista de audio original** (P1-06, D-083), con su casilla en el mismo sitio que el resto. Copia la pista elegida **sin recodificar**, así que el códec original se conserva intacto. Y cuando hay un canal suelto elegido el aviso **cambia**: extraer un canal obliga a rehacer el audio, sale un archivo nuevo en PCM y eso se dice antes, no después. Se puede pedir sola: no sale de la transcripción sino del medio.
 
 Destino:
 

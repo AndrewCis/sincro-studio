@@ -144,7 +144,8 @@ export function validateStartLocalJobRequest(value: unknown): StartLocalJobReque
     ["exportTtml", "TTML"],
     ["exportItt", "iTT"],
     ["exportStl", "EBU-STL"],
-    ["exportAss", "ASS"]
+    ["exportAss", "ASS"],
+    ["exportAudio", "la pista de audio"]
   ] as const) {
     const valor = request.exportSettings[campo];
     if (valor !== undefined && typeof valor !== "boolean") {
@@ -162,7 +163,12 @@ export function validateStartLocalJobRequest(value: unknown): StartLocalJobReque
     || Boolean(request.exportSettings.exportItt)
     || Boolean(request.exportSettings.exportStl)
     || Boolean(request.exportSettings.exportAss);
-  if (!exportSrt && !exportText && !request.exportSettings.embedSubtitles && !profesionales) {
+  /**
+   * La pista de audio cuenta como entregable **por sí sola**: no sale de la transcripción sino del
+   * medio, así que pedir sólo el audio es una petición legítima y no un descuido.
+   */
+  const audio = Boolean(request.exportSettings.exportAudio);
+  if (!exportSrt && !exportText && !request.exportSettings.embedSubtitles && !profesionales && !audio) {
     throw new TypeError("Selecciona al menos un entregable.");
   }
   /**
