@@ -536,6 +536,9 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
   grid-column: 1 / -1; margin: -3px 0 3px; color: #7f867f; font-size: 8px; line-height: 1.4;
 }
 .export-professional label { min-height: 44px; }
+/* Cuando el aviso es el motivo ACTIVO de que las cuatro casillas estén apagadas, se resalta: en gris
+   se lee como una nota de fondo y el usuario no relaciona una cosa con la otra. */
+.export-professional-hint.urgente { color: var(--cocoa); font-weight: 650; }
 .export-destination { margin: 5px 23px 14px; padding: 0; border: 0; }
 .export-destination legend { margin-bottom: 8px; color: #4f574f; font-size: 10px; font-weight: 750; }
 .export-destination { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -1396,6 +1399,10 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 :root[data-theme="dark"] .theme-setting button small,
 :root[data-theme="dark"] .export-presets button small,
 :root[data-theme="dark"] .export-deliverables label small,
+/* El aviso de los formatos profesionales es un `p`, no un `small` de etiqueta, así que la regla de
+   arriba no lo alcanzaba: en oscuro se quedaba en el gris del tema claro —4,4:1 sobre el panel,
+   por debajo de AA a 8 px— mientras todo lo de su alrededor se aclaraba. Medido en la aplicación. */
+:root[data-theme="dark"] .export-professional-hint,
 :root[data-theme="dark"] .export-destination button small,
 :root[data-theme="dark"] .export-toggle small,
 :root[data-theme="dark"] .export-settings-intro p,

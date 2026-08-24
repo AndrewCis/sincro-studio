@@ -2346,12 +2346,17 @@ export function App() {
               */}
             <fieldset className="export-deliverables export-professional">
               <legend>{exportCopy.professionalFormats}</legend>
-              <p className="export-professional-hint">{exportCopy.professionalHint}</p>
+              {/**
+                * El aviso se resalta cuando es el motivo ACTIVO de que las cuatro estén apagadas.
+                * Sin SRT no hay de dónde escribirlas —salen de él—, y dejar marcar algo que la
+                * validación rechazará al pulsar iniciar es enseñar el error en el peor momento.
+                */}
+              <p className={`export-professional-hint ${exportSrt ? "" : "urgente"}`}>{exportCopy.professionalHint}</p>
               {([
-                ["ttml", exportCopy.ttmlOption, exportTtml, setExportTtml, formatosAdmitidos.ttml, ""],
-                ["itt", exportCopy.ittOption, exportItt, setExportItt, formatosAdmitidos.itt, exportCopy.needsFrameRate],
-                ["stl", exportCopy.stlOption, exportStl, setExportStl, formatosAdmitidos.stl, exportCopy.needsStlFrameRate],
-                ["ass", exportCopy.assOption, exportAss, setExportAss, formatosAdmitidos.ass, ""]
+                ["ttml", exportCopy.ttmlOption, exportTtml, setExportTtml, formatosAdmitidos.ttml && exportSrt, ""],
+                ["itt", exportCopy.ittOption, exportItt, setExportItt, formatosAdmitidos.itt && exportSrt, exportSrt ? exportCopy.needsFrameRate : ""],
+                ["stl", exportCopy.stlOption, exportStl, setExportStl, formatosAdmitidos.stl && exportSrt, exportSrt ? exportCopy.needsStlFrameRate : ""],
+                ["ass", exportCopy.assOption, exportAss, setExportAss, formatosAdmitidos.ass && exportSrt, ""]
               ] as const).map(([clave, etiqueta, marcado, cambiar, admitido, motivo]) => (
                 <label key={clave} className={`${marcado && admitido ? "active" : ""} ${admitido ? "" : "disabled"}`}>
                   <input

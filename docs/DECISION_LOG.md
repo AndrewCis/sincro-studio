@@ -751,6 +751,13 @@ La cadencia que viaja es `MinGapResolution.frameRate`, la misma que resolvió la
 
 Y se escribe con `wx`, la misma exclusividad que `COPYFILE_EXCL` da a las copias: el plan ya eligió un nombre libre, pero entre elegirlo y escribirlo cabe otra exportación, y pisar una entrega ajena es lo único que esta ruta no puede permitirse (invariante 7). Los cuatro nombres entran además en la búsqueda de nombre libre, así que un `.ttml` de ayer desplaza el juego entero a «(2)» en vez de que se sobrescriba.
 
+**Abrir la aplicación y mirarlo encontró dos cosas que ninguna prueba veía**, el 24 de agosto de 2026, con el servidor de desarrollo en marcha:
+
+1. **El aviso del bloque se quedaba gris en el tema oscuro.** Es un `<p>`, y la regla que aclara los textos secundarios en oscuro sólo alcanza a los `small` de las etiquetas. Medido en la aplicación: 4,4:1 contra el panel, por debajo de AA a 8 px, mientras todo su alrededor iba a 6,1:1.
+2. **Se podía dejar un formato profesional marcado sin SRT.** La guarda que impide quedarse sin entregables sólo cuenta SRT, TXT y video, así que con TXT marcado se podía quitar el SRT y dejar el TTML encendido. La validación lo rechazaba **al pulsar iniciar**, que es enterarse en el peor momento. Ahora las cuatro casillas se apagan sin SRT y el aviso del bloque se resalta, porque en gris se lee como una nota de fondo y nadie relaciona una cosa con la otra.
+
+Las dos son de las que sólo aparecen ejecutando. En este entorno el panel del navegador no compone frames —no hay capturas— así que se verificaron leyendo el DOM y los estilos computados de la aplicación viva, que para esto dice más que una imagen: da el color exacto, la geometría de la rejilla y el estado de cada casilla.
+
 **Lo que sigue sin hacerse:** ninguno de los tres formatos se ha abierto todavía en una herramienta profesional de verdad, que es lo que pide la aceptación de P1-16. Lo que hay son las pruebas de este repositorio.
 
 ## D-081 — Seis piezas en paralelo, y lo que costó juntarlas

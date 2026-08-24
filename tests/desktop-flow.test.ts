@@ -22,6 +22,9 @@ import {
 import { subtitleConfigForJob } from "../apps/desktop/src/subtitle-config.js";
 import { THEME_UI_COPY } from "../apps/ui/src/theme-i18n.js";
 import { MODELS_UI_COPY } from "../apps/ui/src/models-i18n.js";
+import { EXPORT_UI_COPY } from "../apps/ui/src/export-i18n.js";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { friendlyErrorMessage } from "../apps/ui/src/errors.js";
 import { DEFAULT_SUBTITLE_CONFIG, resolveMinGap } from "../packages/subtitle-core/src/index.js";
 import type { DesktopJobResult, DesktopMediaInspection, DesktopQueueItemRecord } from "../apps/desktop/src/contracts.js";
@@ -745,4 +748,44 @@ test("la cadencia y sus modos están traducidos en los nueve idiomas", () => {
       assert.notEqual(copy.minGapModeLabel, UI_COPY.en.minGapModeLabel, `${option.value} sin traducir`);
     }
   }
+});
+
+test("los formatos profesionales estan traducidos en los nueve idiomas", () => {
+  // Misma red que el gestor de modelos: una clave que falte en un idioma sale como `undefined` en
+  // la pantalla de quien lo use, y nadie prueba la aplicacion en coreano antes de entregarla.
+  const referencia = Object.keys(EXPORT_UI_COPY.es).sort();
+  assert.equal(UI_LANGUAGE_OPTIONS.length, 9);
+  for (const option of UI_LANGUAGE_OPTIONS) {
+    const copy = EXPORT_UI_COPY[option.value];
+    assert.deepEqual(Object.keys(copy).sort(), referencia, `faltan textos de exportacion en ${option.value}`);
+    for (const [clave, valor] of Object.entries(copy)) {
+      assert.ok(valor.trim().length > 0, `${option.value}.${clave} esta vacio`);
+    }
+  }
+});
+
+test("las casillas de formatos profesionales dependen del SRT y de la cadencia", () => {
+  /**
+   * Dos estados imposibles que la interfaz tiene que IMPEDIR, no explicar despues:
+   *
+   * 1. Un formato profesional sin SRT. Se escriben a partir de el, asi que la validacion los
+   *    rechaza — y enterarse al pulsar iniciar es enterarse en el peor momento. Encontrado
+   *    probando la aplicacion de verdad el 24 de agosto de 2026: con TXT marcado se podia quitar
+   *    el SRT y dejar TTML encendido.
+   * 2. Un formato que la cadencia no admite: EBU-STL a 24 fps no existe.
+   *
+   * Se comprueba leyendo el codigo porque el punto que falla vive en el render de un componente que
+   * esta suite no monta. Lo que fija es la CONEXION, que es lo que un refactor deja suelto.
+   */
+  const app = readFileSync(resolve(import.meta.dirname, "..", "apps/ui/src/App.tsx"), "utf8");
+  for (const formato of ["formatosAdmitidos.ttml", "formatosAdmitidos.itt", "formatosAdmitidos.stl", "formatosAdmitidos.ass"]) {
+    assert.ok(
+      app.includes(`${formato} && exportSrt`),
+      `${formato} tiene que apagarse tambien sin SRT, o la validacion rechazara la peticion al iniciar`
+    );
+  }
+  // Y lo que se manda al proceso principal se filtra igual: la eleccion vieja no puede viajar
+  // cuando el usuario cambia a un medio con otra cadencia.
+  assert.ok(app.includes("exportStl: exportStl && formatosAdmitidos.stl"), "la peticion tiene que filtrarse");
+  assert.ok(app.includes("deliveryFrameRate: resolvedMinGap.frameRate"), "viaja la cadencia de trabajo");
 });
