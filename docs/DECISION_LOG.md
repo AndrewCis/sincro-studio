@@ -746,6 +746,12 @@ Por eso el aviso de la casilla **cambia** según haya un canal elegido. Decir «
 
 **La extensión sale de la exportación, no del códec de origen.** El cableado natural es `containerExtensionForAudioCodec(pista.codec)`, y es correcto al copiar y falso al extraer un canal: con un origen AAC daba `.m4a` para un contenido PCM y FFmpeg moría con «Could not find tag for codec pcm_s16le». `audioExportExtension(codec, channelIndex)` hace que la pregunta correcta sea la fácil de hacer. Lo había señalado la lente de robustez el 23 de agosto, antes de que existiera ningún llamante.
 
+**Probado con material multicanal de verdad, y el primer intento falló por culpa de la prueba.** Se fabrica un AAC de seis canales con un tono distinto en cada uno y se extraen los seis, midiendo la frecuencia que sale por cruces por cero: así el archivo dice por sí mismo de qué canal salió. La prueba que ya había sólo comprobaba **cuántos** canales salían y con qué códec, no **cuál** — con `pan=mono|c0=c1` mal escrito habría pasado igual.
+
+El canal 3 salió a 29 Hz de ruido. No era la extracción: seis canales en FFmpeg son la disposición **5.1**, su cuarto canal es el **LFE**, y AAC lo codifica filtrado a graves, así que el tono de 1.100 Hz que le había puesto no podía sobrevivir al codificador. Se le da 60 Hz, que es lo que un LFE lleva de verdad, y la prueba fija además la disposición para que se entere si FFmpeg cambia el reparto por defecto.
+
+**Y verificado en la aplicación viva** con el medio de muestra —estéreo a 23,976 fps— cargado: al elegir el canal derecho el aviso cambia al de «archivo nuevo en PCM» y al volver a la mezcla vuelve al de «se conserva intacto». En la misma pantalla se ve la otra mitad funcionando: a 23,976 el **iTT queda habilitado** y el **EBU-STL apagado** con su motivo, que es exactamente lo que la cadencia manda.
+
 **Dos detalles pequeños con consecuencias:**
 
 - El archivo lleva el sufijo ` - audio`. Sin él, exportar el audio de un `.m4a` **junto al medio original** produciría el nombre del propio medio, y la exportación se negaría a pisarlo (invariante 7) abortando la entrega entera.

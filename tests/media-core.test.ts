@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { AUDIO_CHANNEL_EXPORT_CODEC, buildAudioExportPlan, buildMuxSoftSubtitlesArgs, buildPrepareAudioArgs, containerExtensionForAudioCodec, exportAudioTrack, inspectMedia, parseFfprobe, parseFrameRateFraction, runCommand, sanitizeBaseName, selectAudioChannel, selectAudioTrack, selectStreamFrameRate } from "../packages/media-core/src/index.js";
+import { AUDIO_CHANNEL_EXPORT_CODEC, audioExportExtension, buildAudioExportPlan, buildMuxSoftSubtitlesArgs, buildPrepareAudioArgs, containerExtensionForAudioCodec, exportAudioTrack, inspectMedia, parseFfprobe, parseFrameRateFraction, resolveMediaBinary, runCommand, sanitizeBaseName, selectAudioChannel, selectAudioTrack, selectStreamFrameRate } from "../packages/media-core/src/index.js";
 import { resolveFixtureFfmpeg } from "./fixture-ffmpeg.js";
 
 test("adapta nombres seguros del separador de pistas", () => {
@@ -233,6 +233,111 @@ test("la exportación real conserva el códec de origen y avisa cuando no puede"
       /Ya existe una exportación/u
     );
     assert.equal(await readFile(existente, "utf8"), "entrega anterior");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Frecuencia dominante de un WAV mono PCM s16le, por cruces por cero.
+ *
+ * Es la medida más sencilla que distingue un tono de otro y no necesita ninguna biblioteca: una
+ * senoidal de f hercios cruza el cero 2f veces por segundo. Con tonos separados por cientos de
+ * hercios sobra de precisión, y lo que se quiere saber aquí no es el valor exacto sino CUÁL de los
+ * seis canales salió.
+ */
+function frecuenciaDominante(wav: Buffer): number {
+  // Se busca la marca `data` en vez de asumir una cabecera de 44 bytes: FFmpeg escribe un `LIST`
+  // con metadatos antes de los datos, así que la cabecera no mide siempre lo mismo.
+  const inicio = wav.indexOf("data", 12, "ascii");
+  assert.ok(inicio > 0, "el WAV no tiene bloque de datos");
+  const datos = wav.subarray(inicio + 8);
+  const muestras = Math.floor(datos.byteLength / 2);
+  let cruces = 0;
+  let anterior = datos.readInt16LE(0);
+  for (let i = 1; i < muestras; i += 1) {
+    const actual = datos.readInt16LE(i * 2);
+    // Se ignora el cero exacto: contarlo como cruce duplicaría la cuenta en el silencio inicial.
+    if ((anterior < 0 && actual > 0) || (anterior > 0 && actual < 0)) cruces += 1;
+    if (actual !== 0) anterior = actual;
+  }
+  const segundos = muestras / 44_100;
+  return cruces / 2 / segundos;
+}
+
+test("extraer un canal de una pista de 6 saca EL canal pedido, no otro", { timeout: 120_000 }, async () => {
+  /**
+   * La prueba de estéreo de arriba comprueba cuántos canales salen y con qué códec, pero **no cuál**:
+   * con `pan=mono|c0=c1` mal escrito saldría el canal 0 y todas sus afirmaciones seguirían pasando.
+   * Aquí cada canal lleva un tono distinto, así que el archivo dice por sí mismo de dónde salió.
+   *
+   * Seis canales y no dos porque es donde el índice importa de verdad: en una pista 5.1, pedir el
+   * canal 4 y recibir el 0 es entregar el ambiente trasero como si fuera el diálogo.
+   */
+  const directory = await mkdtemp(join(tmpdir(), "sincro-6canales-"));
+  try {
+    const ffmpeg = await resolveFixtureFfmpeg();
+    /**
+     * **El cuarto tono es grave a propósito, y no es un capricho.**
+     *
+     * Seis canales en FFmpeg son la disposición 5.1, y su cuarto canal es el LFE. AAC lo codifica
+     * filtrado a graves —está pensado para el subgrave—, así que un tono de 1.100 Hz metido ahí no
+     * sobrevive al codificador: la primera versión de esta prueba pedía el canal 3 y medía 29 Hz de
+     * ruido, y el fallo era de la prueba, no de la extracción.
+     *
+     * Con 60 Hz el material es además más fiel a lo que lleva una pista 5.1 de verdad.
+     */
+    const tonos = [440, 660, 880, 60, 1_320, 1_540];
+    const source = join(directory, "programa 5.1.mka");
+    const entradas = tonos.flatMap((hz) => ["-f", "lavfi", "-i", `sine=frequency=${hz}:duration=2:sample_rate=44100`]);
+    const generado = await runCommand(ffmpeg, [
+      "-hide_banner", "-loglevel", "error", "-y",
+      ...entradas,
+      "-filter_complex", `${tonos.map((_, i) => `[${i}:a]`).join("")}amerge=inputs=6[seis]`,
+      "-map", "[seis]", "-c:a", "aac", source
+    ]);
+    assert.equal(generado.exitCode, 0, generado.stderr);
+
+    const original = await inspectMedia(source);
+    const pista = original.audioTracks[0]!;
+    assert.equal(pista.channels, 6, "el material de prueba tiene que ser de verdad multicanal");
+    assert.equal(pista.codec, "aac");
+    // Se fija la disposición porque de ella depende qué canal es el LFE, y de eso depende el tono
+    // que se le puede pedir. Si FFmpeg cambiara el reparto por defecto, esto lo diría.
+    const disposicion = await runCommand(await resolveMediaBinary("ffprobe"), [
+      "-v", "error", "-select_streams", "a:0",
+      "-show_entries", "stream=channel_layout", "-of", "default=noprint_wrappers=1:nokey=1", source
+    ]);
+    assert.equal(disposicion.stdout.trim(), "5.1", "cambió la disposición de canales del material");
+
+    // 1 · La pista entera se copia: seis canales y el mismo códec, comprobado con ffprobe.
+    const copia = await exportAudioTrack({
+      inputPath: source,
+      outputPath: join(directory, `programa - audio${audioExportExtension(pista.codec, null)}`),
+      audioOrdinal: 0
+    });
+    assert.equal(copia.reencoded, false);
+    const copiaLeida = await inspectMedia(copia.outputPath);
+    assert.equal(copiaLeida.audioTracks[0]?.channels, 6);
+    assert.equal(copiaLeida.audioTracks[0]?.codec, "aac");
+
+    // 2 · Y cada canal suelto sale con SU tono. Se prueban los seis, no uno de muestra: un error
+    // de índice que sólo falle en los extremos pasaría desapercibido con una sola comprobación.
+    for (const [indice, hz] of tonos.entries()) {
+      const canal = await exportAudioTrack({
+        inputPath: source,
+        outputPath: join(directory, `canal-${indice}${audioExportExtension(pista.codec, indice)}`),
+        audioOrdinal: 0,
+        channelIndex: indice
+      });
+      assert.equal(canal.reencoded, true, `el canal ${indice} tiene que declararse recodificado`);
+      assert.equal(canal.channels, 1);
+      const medida = frecuenciaDominante(await readFile(canal.outputPath));
+      assert.ok(
+        Math.abs(medida - hz) < 30,
+        `pedido el canal ${indice} (${hz} Hz) y salió algo de ${Math.round(medida)} Hz`
+      );
+    }
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
