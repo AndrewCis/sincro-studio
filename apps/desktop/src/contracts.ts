@@ -74,6 +74,26 @@ export interface ExportSettings {
   /** Plain TXT transcript. Omitted by legacy clients and inferred from outputFormat. */
   exportText?: boolean;
   embedSubtitles: boolean;
+  /**
+   * Formatos de entrega profesionales (P1-16). Ausente es «no», y ésa es la razón de que sean
+   * opcionales uno a uno en vez de una lista: un trabajo encolado antes de que existieran no los pide,
+   * y al reanudarlo tiene que entregar exactamente lo que entregaba.
+   */
+  exportTtml?: boolean;
+  /** El perfil de Apple. Exige cadencia; ver `deliveryFrameRate`. */
+  exportItt?: boolean;
+  /** EBU-STL. Exige cadencia de 25 o 30, que es lo único que admite el formato. */
+  exportStl?: boolean;
+  exportAss?: boolean;
+  /**
+   * La cadencia con la que se escriben los formatos que van por fotogramas.
+   *
+   * **Es la misma que resolvió la separación entre cues** (`MinGapResolution.frameRate`), y viaja con
+   * la petición por el mismo motivo que la precisión: un trabajo se reanuda con la cadencia con la que
+   * se encoló, no con la que el usuario tenga puesta hoy. Null significa que no se conoce ninguna, y
+   * entonces el TTML sale con tiempos de reloj y el iTT y el EBU-STL **no se pueden pedir**.
+   */
+  deliveryFrameRate?: number | null;
 }
 
 export interface StartLocalJobRequest {
@@ -151,6 +171,14 @@ export interface DesktopJobResult {
   outputFormat: OutputFormat;
   srtPath: string | null;
   textPath: string | null;
+  /**
+   * Los formatos profesionales, cuando se pidieron (P1-16). Null es «no se pidió», no «falló»: si se
+   * pide y no se puede escribir, la exportación falla entera y no entrega un juego incompleto.
+   */
+  ttmlPath?: string | null;
+  ittPath?: string | null;
+  stlPath?: string | null;
+  assPath?: string | null;
   normalizedPath: string;
   translatedSrtPath: string | null;
   translatedTextPath: string | null;

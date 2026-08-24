@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { access, copyFile, mkdir, stat, unlink } from "node:fs/promises";
+import { access, copyFile, mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import {
   inspectMediaStreams,
@@ -7,6 +7,20 @@ import {
   sanitizeBaseName,
   type SoftSubtitleTrack
 } from "../../../packages/media-core/src/index.js";
+import { parseSrt, type SubtitleCue } from "../../../packages/subtitle-core/src/index.js";
+import {
+  ITT_FILE_EXTENSION,
+  TTML_FILE_EXTENSION,
+  serializeItt,
+  serializeTtml
+} from "../../../packages/subtitle-core/src/delivery-ttml.js";
+import {
+  STL_FILE_EXTENSION,
+  serializeStl
+} from "../../../packages/subtitle-core/src/delivery-stl.js";
+import { ASS_FILE_EXTENSION, serializeAss } from "../../../packages/subtitle-core/src/delivery-ass.js";
+export { deliveryFormatsForFrameRate } from "../../../packages/subtitle-core/src/delivery-formats.js";
+import { deliveryFormatsForFrameRate } from "../../../packages/subtitle-core/src/delivery-formats.js";
 import type {
   DesktopJobProgress,
   DesktopJobResult,
@@ -54,6 +68,10 @@ export interface ExportPlanInput {
   exportSrt?: boolean;
   exportText?: boolean;
   embedSubtitles: boolean;
+  exportTtml?: boolean;
+  exportItt?: boolean;
+  exportStl?: boolean;
+  exportAss?: boolean;
 }
 
 export interface ExportPlan {
@@ -64,12 +82,18 @@ export interface ExportPlan {
   translatedSrtPath: string | null;
   translatedTextPath: string | null;
   embeddedVideoPath: string | null;
+  ttmlPath: string | null;
+  ittPath: string | null;
+  stlPath: string | null;
+  assPath: string | null;
 }
 
 function candidatePlan(input: ExportPlanInput, stem: string): ExportPlan {
   const translatedStem = input.translationTarget ? `${stem}.${input.translationTarget}` : null;
   const exportSrt = input.exportSrt ?? input.outputFormat !== "text";
   const exportText = input.exportText ?? input.outputFormat !== "srt";
+  const junto = (extension: string, pedido: boolean | undefined): string | null =>
+    pedido === true ? join(input.directory, `${stem}${extension}`) : null;
   return {
     directory: resolve(input.directory),
     stem,
@@ -79,7 +103,11 @@ function candidatePlan(input: ExportPlanInput, stem: string): ExportPlan {
     translatedTextPath: exportText && translatedStem ? join(input.directory, `${translatedStem}.txt`) : null,
     embeddedVideoPath: input.embedSubtitles
       ? join(input.directory, `${stem} - subtitulado${muxExtension(input.sourcePath)}`)
-      : null
+      : null,
+    ttmlPath: junto(TTML_FILE_EXTENSION, input.exportTtml),
+    ittPath: junto(ITT_FILE_EXTENSION, input.exportItt),
+    stlPath: junto(STL_FILE_EXTENSION, input.exportStl),
+    assPath: junto(ASS_FILE_EXTENSION, input.exportAss)
   };
 }
 
@@ -93,7 +121,14 @@ export async function createExportPlan(input: ExportPlanInput): Promise<ExportPl
       plan.textPath,
       plan.translatedSrtPath,
       plan.translatedTextPath,
-      plan.embeddedVideoPath
+      plan.embeddedVideoPath,
+      // Los formatos profesionales entran en la búsqueda de nombre libre como todo lo demás: si el
+      // `.ttml` existe pero el `.srt` no, el juego entero se desplaza a «(2)» y ninguna entrega
+      // anterior se pisa.
+      plan.ttmlPath,
+      plan.ittPath,
+      plan.stlPath,
+      plan.assPath
     ].filter((path): path is string => Boolean(path));
     const collisions = await Promise.all(paths.map(pathExists));
     if (collisions.every((collision) => !collision)) return plan;
@@ -105,6 +140,75 @@ async function exclusiveCopy(source: string | null, destination: string | null, 
   if (!source || !destination) return;
   await copyFile(resolve(source), resolve(destination), constants.COPYFILE_EXCL);
   created.push(resolve(destination));
+}
+
+async function exclusiveWrite(
+  destination: string | null,
+  contents: string | Uint8Array,
+  created: string[]
+): Promise<void> {
+  if (!destination) return;
+  // `wx` y no `w`: la misma exclusividad que `COPYFILE_EXCL` da a las copias. El plan ya eligió un
+  // nombre libre, pero entre elegirlo y escribirlo cabe otra exportación, y pisar una entrega ajena
+  // es lo único que esta función no puede permitirse (invariante 7).
+  await writeFile(resolve(destination), contents, { flag: "wx" });
+  created.push(resolve(destination));
+}
+
+
+/**
+ * Los formatos profesionales se escriben **a partir del SRT que se acaba de entregar**.
+ *
+ * No de los cues en memoria ni del JSON normalizado, y es deliberado: así el SRT es la única fuente
+ * de verdad y ningún formato puede separarse de él. Si el usuario abre el `.srt` y el `.ttml` del
+ * mismo trabajo, llevan exactamente los mismos cues con los mismos cortes de línea, porque uno se
+ * hizo del otro.
+ */
+async function writeDeliveryFormats(
+  plan: ExportPlan,
+  srtPath: string | null,
+  settings: StartLocalJobRequest["exportSettings"],
+  language: string,
+  created: string[]
+): Promise<void> {
+  const pedidos = [plan.ttmlPath, plan.ittPath, plan.stlPath, plan.assPath].some(Boolean);
+  if (!pedidos) return;
+  if (!srtPath) {
+    throw new Error("Los formatos profesionales se escriben a partir del SRT, y este trabajo no lo entrega.");
+  }
+  const cues: SubtitleCue[] = parseSrt(await readFile(resolve(srtPath), "utf8"));
+  const frameRate = settings.deliveryFrameRate ?? null;
+  const admitidos = deliveryFormatsForFrameRate(frameRate);
+
+  await exclusiveWrite(
+    plan.ttmlPath,
+    plan.ttmlPath
+      ? serializeTtml(cues, { language, ...(frameRate === null ? {} : { frameRate: { fps: frameRate } }) })
+      : "",
+    created
+  );
+
+  if (plan.ittPath) {
+    // Se falla en vez de entregar un iTT con tiempos de reloj: Apple lo rechaza, y entregar un
+    // archivo que el destino no acepta es peor que no entregarlo.
+    if (!admitidos.itt || frameRate === null) {
+      throw new Error(
+        `El iTT necesita una cadencia que se pueda escribir como código de tiempo, y la de este trabajo es ${frameRate === null ? "desconocida" : String(frameRate)}.`
+      );
+    }
+    await exclusiveWrite(plan.ittPath, serializeItt(cues, { language, frameRate: { fps: frameRate } }), created);
+  }
+
+  if (plan.stlPath) {
+    if (!admitidos.stl || frameRate === null) {
+      throw new Error(
+        `EBU-STL sólo admite 25 o 30 fotogramas por segundo, y la cadencia de este trabajo es ${frameRate === null ? "desconocida" : String(frameRate)}.`
+      );
+    }
+    await exclusiveWrite(plan.stlPath, serializeStl(cues, { frameRate }), created);
+  }
+
+  await exclusiveWrite(plan.assPath, plan.assPath ? serializeAss(cues) : "", created);
 }
 
 export interface FinalizeDesktopExportOptions {
@@ -136,7 +240,11 @@ export async function finalizeDesktopExport(options: FinalizeDesktopExportOption
     translationTarget: result.translationTarget,
     ...(request.exportSettings.exportSrt === undefined ? {} : { exportSrt: request.exportSettings.exportSrt }),
     ...(request.exportSettings.exportText === undefined ? {} : { exportText: request.exportSettings.exportText }),
-    embedSubtitles: canEmbed
+    embedSubtitles: canEmbed,
+    ...(request.exportSettings.exportTtml === undefined ? {} : { exportTtml: request.exportSettings.exportTtml }),
+    ...(request.exportSettings.exportItt === undefined ? {} : { exportItt: request.exportSettings.exportItt }),
+    ...(request.exportSettings.exportStl === undefined ? {} : { exportStl: request.exportSettings.exportStl }),
+    ...(request.exportSettings.exportAss === undefined ? {} : { exportAss: request.exportSettings.exportAss })
   });
   const created: string[] = [];
   const originalBefore = await stat(request.sourcePath);
@@ -155,6 +263,13 @@ export async function finalizeDesktopExport(options: FinalizeDesktopExportOption
     await exclusiveCopy(result.textPath, plan.textPath, created);
     await exclusiveCopy(result.translatedSrtPath, plan.translatedSrtPath, created);
     await exclusiveCopy(result.translatedTextPath, plan.translatedTextPath, created);
+
+    /**
+     * Los formatos profesionales, del SRT ya copiado. Van dentro del mismo `try` que todo lo demás, y
+     * eso es lo que hace que un iTT imposible no deje media entrega en el disco: el `catch` borra lo
+     * creado. Un juego incompleto de entregables es peor que ninguno, porque parece completo.
+     */
+    await writeDeliveryFormats(plan, plan.srtPath, request.exportSettings, languageTag(request.locale), created);
 
     if (plan.embeddedVideoPath) {
       const subtitles: SoftSubtitleTrack[] = [];
@@ -210,6 +325,10 @@ export async function finalizeDesktopExport(options: FinalizeDesktopExportOption
     translatedSrtPath: plan.translatedSrtPath,
     translatedTextPath: plan.translatedTextPath,
     embeddedVideoPath: plan.embeddedVideoPath,
+    ttmlPath: plan.ttmlPath,
+    ittPath: plan.ittPath,
+    stlPath: plan.stlPath,
+    assPath: plan.assPath,
     elapsedMs
   };
 }

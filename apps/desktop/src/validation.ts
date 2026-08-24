@@ -135,10 +135,43 @@ export function validateStartLocalJobRequest(value: unknown): StartLocalJobReque
   if (request.exportSettings.exportText !== undefined && typeof request.exportSettings.exportText !== "boolean") {
     throw new TypeError("La opción de exportar texto no es válida.");
   }
+  /**
+   * Los formatos profesionales (P1-16). Se validan uno a uno y no como grupo porque cada uno es una
+   * casilla independiente en la interfaz, y porque `undefined` tiene que seguir significando «no» para
+   * un trabajo encolado antes de que existieran.
+   */
+  for (const [campo, etiqueta] of [
+    ["exportTtml", "TTML"],
+    ["exportItt", "iTT"],
+    ["exportStl", "EBU-STL"],
+    ["exportAss", "ASS"]
+  ] as const) {
+    const valor = request.exportSettings[campo];
+    if (valor !== undefined && typeof valor !== "boolean") {
+      throw new TypeError(`La opción de exportar ${etiqueta} no es válida.`);
+    }
+  }
+  const cadencia = request.exportSettings.deliveryFrameRate;
+  if (cadencia !== undefined && cadencia !== null && !isUsableFrameRate(cadencia)) {
+    throw new TypeError("La cadencia de entrega no es válida.");
+  }
+
   const exportSrt = request.exportSettings.exportSrt ?? request.outputFormat !== "text";
   const exportText = request.exportSettings.exportText ?? request.outputFormat !== "srt";
-  if (!exportSrt && !exportText && !request.exportSettings.embedSubtitles) {
+  const profesionales = Boolean(request.exportSettings.exportTtml)
+    || Boolean(request.exportSettings.exportItt)
+    || Boolean(request.exportSettings.exportStl)
+    || Boolean(request.exportSettings.exportAss);
+  if (!exportSrt && !exportText && !request.exportSettings.embedSubtitles && !profesionales) {
     throw new TypeError("Selecciona al menos un entregable.");
+  }
+  /**
+   * Y un entregable profesional sin SRT no se puede servir: los tres se escriben **a partir del SRT
+   * entregado**, que es lo que garantiza que todos lleven los mismos cues. Se dice aquí, antes de
+   * transcribir, y no al final de una hora de trabajo.
+   */
+  if (profesionales && !exportSrt) {
+    throw new TypeError("Los formatos profesionales se escriben a partir del SRT: márcalo también.");
   }
   return request as StartLocalJobRequest;
 }

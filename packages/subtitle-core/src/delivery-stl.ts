@@ -111,6 +111,9 @@ const STL_ROW_COUNT = 23;
  */
 const STL_DEFAULT_BOTTOM_ROW = 22;
 
+/** Extensión del archivo. Vive aquí para que quien cablee la exportación no la invente. */
+export const STL_FILE_EXTENSION = ".stl";
+
 /**
  * Lo único que hace falta de un cue para serializarlo.
  *

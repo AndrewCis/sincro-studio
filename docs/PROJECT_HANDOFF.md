@@ -317,9 +317,15 @@ Desde el estudio también:
 - JSON temporizado;
 - QA de la edición.
 
-**Escritos pero todavía sin cablear** (P1-16, D-081): hay serializadores probados de **TTML 1.0 e iTT**, **EBU-STL** y **ASS/SSA**, cada uno declarando en su cabecera qué subconjunto de la especificación cubre. No están conectados a la exportación, así que **hoy el usuario no puede pedirlos**; están aquí para que nadie los dé por disponibles al leer que existen. Falta también abrirlos en una herramienta profesional de verdad, que es lo que pide la aceptación de P1-16.
+**Formatos profesionales** (P1-16, D-081 y D-082), que se piden con una casilla en Configuración › Exportación:
 
-Y lo mismo con **exportar la pista de audio original** (P1-06): el núcleo copia la pista sin recodificar y declara en el tipo cuándo no pudo —extraer un canal suelto obliga a rehacer el audio—, pero no hay botón todavía.
+- **TTML 1.0**, **iTT** (el perfil de Apple), **EBU-STL** (binario, con tabla ISO 6937) y **ASS/SSA** sin estilos avanzados.
+- Se escriben **a partir del SRT entregado**, de modo que llevan exactamente los mismos cues: el SRT es la única fuente de verdad, y por eso pedirlos exige marcar también el SRT.
+- Las casillas que la cadencia no admite salen **apagadas con el motivo escrito**, antes de transcribir: EBU-STL sólo existe a 25 y 30 fps, y el iTT necesita una cadencia que se pueda escribir como código de tiempo.
+- **O sale la entrega entera o no sale ninguna**: si un formato falla, se borra todo lo escrito, incluido el SRT. Un juego incompleto parece completo, y ése es el fallo caro.
+- Cada uno declara en su cabecera qué subconjunto de la especificación cubre. **Ninguno se ha abierto todavía en una herramienta profesional de verdad**, que es lo que pide la aceptación de P1-16.
+
+**Exportar la pista de audio original** (P1-06) sigue a medias: el núcleo copia la pista sin recodificar y declara en el tipo cuándo no pudo —extraer un canal suelto obliga a rehacer el audio—, pero no hay botón todavía.
 
 Destino:
 

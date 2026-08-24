@@ -21,7 +21,7 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 | Repositorio Git inicializado | ✅ | Línea base `baseline-0.0.1` creada el 1 de agosto de 2026 con la suite en verde. |
 | Lockfile y versiones Node | ✅ | pnpm lock, Node >=22, pnpm 10.12.4. |
 | TypeScript estricto | ✅ | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`. |
-| Pruebas TypeScript | ✅ | 731 pruebas el 24 de agosto de 2026, 730 en verde y 1 saltada donde el sistema de archivos ignora `chmod`. |
+| Pruebas TypeScript | ✅ | 735 pruebas el 24 de agosto de 2026, 734 en verde y 1 saltada donde el sistema de archivos ignora `chmod`. |
 | Pruebas Python | ✅ | 117 pruebas el 23 de agosto de 2026, repartidas en los tres bancos que ejecuta `pnpm test:python` (20 + 90 + 7). |
 | Build Electron/React de desarrollo | ✅ | `pnpm build` y `pnpm desktop:start`. |
 | CI en GitHub/otro proveedor | ⬜ | No hay workflow. |
@@ -196,8 +196,8 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 | Original + traducción en copia | ✅ | Dos tracks cuando hay una traducción. |
 | Exportar audio original | 🧪 | Núcleo hecho (P1-06): `buildAudioExportPlan` copia la pista sin recodificar y **declara en el tipo** cuándo no pudo —extraer un canal suelto obliga a rehacer el audio—. Falta cablearlo a la interfaz. |
 | Múltiples idiomas en un trabajo | ⬜ | Falta contrato/UI/cola. |
-| TTML/iTT y EBU-STL | 🧪 | Serializadores escritos y probados (D-081), **sin cablear a la exportación** y sin abrirse todavía en una herramienta profesional, que es lo que pide la aceptación de P1-16. |
-| ASS/SSA | 🧪 | Serializador escrito y probado, sin estilos avanzados (D-081). **Sin cablear a la exportación.** |
+| TTML/iTT y EBU-STL | 🧪 | Escritos, probados y **cableados a la exportación** (D-081, D-082): se piden con una casilla y salen del SRT entregado. Falta abrirlos en una herramienta profesional de verdad, que es lo que pide la aceptación de P1-16. |
+| ASS/SSA | 🧪 | Escrito, probado y cableado, sin estilos avanzados (D-081, D-082). Falta abrirlo en un reproductor de referencia. |
 | MKS/IMSC | ➖ | Evaluar según usuarios/NLE. |
 | Subtítulos quemados | ➖ | Contradice “sin recodificar”; sólo como modo explícitamente separado, nunca por defecto. |
 | Perfiles de QC con nombre y reporte exportable | ✅ | Tres perfiles de fábrica, perfiles propios editables y persistentes, severidad por perfil, y reporte en CSV, JSON y PDF. Ver P1-14 y D-034. |

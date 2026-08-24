@@ -99,6 +99,7 @@ import {
   resolveMinGap,
   type MinGapMode
 } from "../../../packages/subtitle-core/src/index.js";
+import { deliveryFormatsForFrameRate } from "../../../packages/subtitle-core/src/delivery-formats.js";
 import {
   DEFAULT_TRANSCRIPTION_PRECISION,
   LOCAL_ENGINE_OBSERVED_RUNNING_FLOOR_MIB,
@@ -321,6 +322,15 @@ export function App() {
   const [embedSubtitles, setEmbedSubtitles] = useState(() =>
     localStorage.getItem("sincro.embedSubtitles") === "true"
   );
+  /**
+   * Los formatos profesionales (P1-16). Apagados de fábrica, uno a uno y no como grupo: cada uno va a
+   * un destino distinto —iTT a Apple, EBU-STL a una emisora europea— y quien entrega a uno rara vez
+   * entrega a los otros tres.
+   */
+  const [exportTtml, setExportTtml] = useState(() => localStorage.getItem("sincro.exportTtml") === "true");
+  const [exportItt, setExportItt] = useState(() => localStorage.getItem("sincro.exportItt") === "true");
+  const [exportStl, setExportStl] = useState(() => localStorage.getItem("sincro.exportStl") === "true");
+  const [exportAss, setExportAss] = useState(() => localStorage.getItem("sincro.exportAss") === "true");
   const [exportPreset, setExportPreset] = useState<ExportPreset>(() => {
     const saved = localStorage.getItem("sincro.exportPreset");
     return saved === "files" || saved === "all" || saved === "custom" ? saved : "subtitles";
@@ -490,6 +500,15 @@ export function App() {
       mediaFrameRate: inspection?.frameRate ?? null
     }),
     [inspection, minGapMode, minGapMs, projectFrameRate]
+  );
+  /**
+   * Qué formatos profesionales admite la cadencia de este trabajo. Se calcula con la misma función
+   * que usa la exportación, importada del núcleo: dos copias de estas reglas acabarían ofreciendo una
+   * casilla que el proceso principal rechaza.
+   */
+  const formatosAdmitidos = useMemo(
+    () => deliveryFormatsForFrameRate(resolvedMinGap.frameRate),
+    [resolvedMinGap.frameRate]
   );
   const activeQueueItem = queue.find((item) => item.status === "running") ?? null;
   const processingProvider = activeQueueItem?.request.provider ?? provider;
@@ -863,6 +882,10 @@ export function App() {
   useEffect(() => localStorage.setItem("sincro.exportSrt", String(exportSrt)), [exportSrt]);
   useEffect(() => localStorage.setItem("sincro.exportText", String(exportText)), [exportText]);
   useEffect(() => localStorage.setItem("sincro.embedSubtitles", String(embedSubtitles)), [embedSubtitles]);
+  useEffect(() => localStorage.setItem("sincro.exportTtml", String(exportTtml)), [exportTtml]);
+  useEffect(() => localStorage.setItem("sincro.exportItt", String(exportItt)), [exportItt]);
+  useEffect(() => localStorage.setItem("sincro.exportStl", String(exportStl)), [exportStl]);
+  useEffect(() => localStorage.setItem("sincro.exportAss", String(exportAss)), [exportAss]);
   useEffect(() => localStorage.setItem("sincro.exportPreset", exportPreset), [exportPreset]);
 
   useEffect(() => {
@@ -921,7 +944,18 @@ export function App() {
         destination: exportDestination,
         exportSrt,
         exportText,
-        embedSubtitles: embedSubtitles && media.sourceType === "file"
+        embedSubtitles: embedSubtitles && media.sourceType === "file",
+        /**
+         * Sólo se piden los que esta cadencia admite. La interfaz ya apaga las casillas imposibles,
+         * pero el usuario pudo marcar EBU-STL con un archivo a 25 fps y cambiar después a uno de 24:
+         * la casilla se apaga y este filtro impide que la elección vieja viaje igualmente.
+         */
+        exportTtml: exportTtml && formatosAdmitidos.ttml,
+        exportItt: exportItt && formatosAdmitidos.itt,
+        exportStl: exportStl && formatosAdmitidos.stl,
+        exportAss: exportAss && formatosAdmitidos.ass,
+        // La misma cadencia que resolvió la separación entre cues: una sola verdad por trabajo.
+        deliveryFrameRate: resolvedMinGap.frameRate
       }
     };
   }
@@ -2301,6 +2335,35 @@ export function App() {
                 <span className="export-checkbox">{effectiveEmbedSubtitles && <Icon name="check"/>}</span>
                 <span><strong>{exportCopy.embedSubtitles}</strong><small>{exportCopy.embedHint}</small></span>
               </label>
+            </fieldset>
+            {/**
+              * Los formatos profesionales, en su propio bloque y apagados de fábrica. Van aparte de
+              * los entregables de siempre porque no son alternativas entre sí: quien entrega a una
+              * emisora europea pide EBU-STL y quien entrega a Apple pide iTT, y casi nadie los dos.
+              *
+              * Las casillas que la cadencia no admite se apagan **con el motivo escrito**, en vez de
+              * dejar marcar algo que la exportación va a rechazar al final de una hora de trabajo.
+              */}
+            <fieldset className="export-deliverables export-professional">
+              <legend>{exportCopy.professionalFormats}</legend>
+              <p className="export-professional-hint">{exportCopy.professionalHint}</p>
+              {([
+                ["ttml", exportCopy.ttmlOption, exportTtml, setExportTtml, formatosAdmitidos.ttml, ""],
+                ["itt", exportCopy.ittOption, exportItt, setExportItt, formatosAdmitidos.itt, exportCopy.needsFrameRate],
+                ["stl", exportCopy.stlOption, exportStl, setExportStl, formatosAdmitidos.stl, exportCopy.needsStlFrameRate],
+                ["ass", exportCopy.assOption, exportAss, setExportAss, formatosAdmitidos.ass, ""]
+              ] as const).map(([clave, etiqueta, marcado, cambiar, admitido, motivo]) => (
+                <label key={clave} className={`${marcado && admitido ? "active" : ""} ${admitido ? "" : "disabled"}`}>
+                  <input
+                    type="checkbox"
+                    checked={marcado && admitido}
+                    disabled={!admitido}
+                    onChange={(event) => cambiar(event.target.checked)}
+                  />
+                  <span className="export-checkbox">{marcado && admitido && <Icon name="check"/>}</span>
+                  <span><strong>{etiqueta}</strong>{!admitido && motivo && <small>{motivo}</small>}</span>
+                </label>
+              ))}
             </fieldset>
             <fieldset className="export-destination">
               <legend>{exportCopy.destination}</legend>

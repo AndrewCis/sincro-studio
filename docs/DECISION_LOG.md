@@ -731,6 +731,28 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-082 — Los formatos de entrega se escriben del SRT, y una entrega imposible no deja restos
+
+**Fecha:** 24 de agosto de 2026. **Estado:** cableado de punta a punta y probado, incluido el recorrido completo de exportación.
+
+Los tres serializadores de D-081 existían y no los llamaba nadie. Esto los conecta, y las tres decisiones del cableado son más interesantes que el cableado:
+
+**1. Se escriben a partir del SRT ya entregado, no de los cues en memoria.** `finalizeDesktopExport` copia el `.srt`, lo vuelve a leer con `parseSrt` y de ahí salen el TTML, el iTT, el EBU-STL y el ASS. Suena a rodeo y es lo contrario: convierte al SRT en la **única fuente de verdad**, así que abrir el `.srt` y el `.ttml` del mismo trabajo garantiza los mismos cues con los mismos cortes de línea, porque uno se hizo del otro. Con dos caminos distintos hacia los mismos datos, la divergencia es cuestión de tiempo — y ya se vio en D-081 cómo aparece.
+
+Su consecuencia: **un formato profesional sin SRT no se puede servir**, y eso se dice al validar la petición, antes de transcribir, no al final.
+
+**2. La cadencia se decide antes de empezar, y la pregunta vive en el núcleo.** EBU Tech 3264 define exactamente dos formatos de disco —`STL25.01` y `STL30.01`—, así que a 24 fps el EBU-STL no existe. Enterarse después de una hora de transcripción sería la peor forma de saberlo, así que `deliveryFormatsForFrameRate` responde qué admite cada cadencia y **la interfaz apaga las casillas imposibles con el motivo escrito**.
+
+Vive en `packages/subtitle-core/src/delivery-formats.ts` y no en el proceso principal por una razón concreta: si viviera en `export-job.ts`, el renderer no podría importarla y acabaría con su propia copia de las reglas. Dos listas de reglas para la misma pregunta divergen, y entonces la interfaz ofrece una casilla que la exportación rechaza. La exportación **vuelve a preguntarlo** de todos modos: una casilla apagada no es una garantía cuando la petición cruza un puente.
+
+La cadencia que viaja es `MinGapResolution.frameRate`, la misma que resolvió la separación entre cues. Una sola cadencia por trabajo, y viaja con la petición por el mismo motivo que la precisión: un trabajo se reanuda con la que se encoló, no con la que el usuario tenga puesta hoy.
+
+**3. O sale la entrega entera o no sale ninguna.** Los formatos se escriben dentro del mismo `try` que las copias, así que un iTT imposible borra también el `.srt` que ya se había copiado. **Un juego incompleto de entregables es peor que ninguno, porque parece completo**: el usuario ve el `.srt` y el `.ttml` en su carpeta y da por hecho que el `.itt` que pidió está ahí. Hay una prueba que exige que la carpeta quede literalmente vacía tras un fallo.
+
+Y se escribe con `wx`, la misma exclusividad que `COPYFILE_EXCL` da a las copias: el plan ya eligió un nombre libre, pero entre elegirlo y escribirlo cabe otra exportación, y pisar una entrega ajena es lo único que esta ruta no puede permitirse (invariante 7). Los cuatro nombres entran además en la búsqueda de nombre libre, así que un `.ttml` de ayer desplaza el juego entero a «(2)» en vez de que se sobrescriba.
+
+**Lo que sigue sin hacerse:** ninguno de los tres formatos se ha abierto todavía en una herramienta profesional de verdad, que es lo que pide la aceptación de P1-16. Lo que hay son las pruebas de este repositorio.
+
 ## D-081 — Seis piezas en paralelo, y lo que costó juntarlas
 
 **Fecha:** 23 de agosto de 2026. **Estado:** los módulos existen y están probados; **ninguno de los tres formatos nuevos está cableado a la exportación todavía**, y eso es deuda declarada, no un olvido.

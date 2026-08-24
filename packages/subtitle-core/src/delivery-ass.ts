@@ -120,6 +120,9 @@ const DEFAULT_STYLE_FIELDS: ReadonlyArray<readonly [name: string, value: string]
   ["Encoding", "1"]
 ];
 
+/** Extensión del archivo. Vive aquí para que quien cablee la exportación no la invente. */
+export const ASS_FILE_EXTENSION = ".ass";
+
 export interface AssSerializationOptions {
   /**
    * Título del documento, para `Title:` en `[Script Info]`.
