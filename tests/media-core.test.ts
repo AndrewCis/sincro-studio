@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
-import { buildMuxSoftSubtitlesArgs, buildPrepareAudioArgs, parseFfprobe, parseFrameRateFraction, sanitizeBaseName, selectAudioChannel, selectAudioTrack, selectStreamFrameRate } from "../packages/media-core/src/index.js";
+import { AUDIO_CHANNEL_EXPORT_CODEC, buildAudioExportPlan, buildMuxSoftSubtitlesArgs, buildPrepareAudioArgs, containerExtensionForAudioCodec, exportAudioTrack, inspectMedia, parseFfprobe, parseFrameRateFraction, runCommand, sanitizeBaseName, selectAudioChannel, selectAudioTrack, selectStreamFrameRate } from "../packages/media-core/src/index.js";
+import { resolveFixtureFfmpeg } from "./fixture-ffmpeg.js";
 
 test("adapta nombres seguros del separador de pistas", () => {
   assert.equal(sanitizeBaseName("  clase: 01 / demo?.mp4  "), "clase- 01 - demo-");
@@ -114,4 +118,122 @@ test("el mux conserva todas las pistas y añade subtítulos blandos sin sobrescr
   assert.equal(args[args.indexOf("-c") + 1], "copy");
   assert.equal(args[args.indexOf("-c:s:1") + 1], "mov_text");
   assert.ok(!args.includes("-y"));
+});
+
+// Cualquier `-c:a` que no sea `copy` significa que el audio se rehízo. La lista está escrita a mano
+// porque lo que se comprueba es justo lo contrario de lo que se espera encontrar: si mañana alguien
+// mete un codificador nuevo en la copia, esta prueba tiene que caerse.
+const CODIFICADORES = ["pcm_s16le", "pcm_s24le", "pcm_f32le", "aac", "libmp3lame", "libopus", "flac", "alac", "ac3"];
+
+test("la copia de la pista completa no lleva ningún codificador ni filtro", () => {
+  const plan = buildAudioExportPlan({ inputPath: "programa.mkv", outputPath: "programa - audio.mka", audioOrdinal: 1 });
+  assert.equal(plan.mode, "stream-copy");
+  assert.equal(plan.reencoded, false, "copiar streams no toca el audio: la interfaz puede prometer el original");
+  assert.deepEqual(plan.args.slice(plan.args.indexOf("-map"), plan.args.indexOf("-map") + 5), ["-map", "0:a:1", "-vn", "-sn", "-dn"]);
+  assert.equal(plan.args[plan.args.indexOf("-c:a") + 1], "copy");
+  assert.deepEqual(plan.args.filter((argumento) => CODIFICADORES.includes(argumento)), []);
+  // `-af`, `-ac` y `-ar` obligan a decodificar; con cualquiera de ellos esto ya no sería la pista
+  // original aunque el valor de retorno siguiera diciendo que sí.
+  for (const prohibido of ["-af", "-filter_complex", "-ac", "-ar"]) {
+    assert.ok(!plan.args.includes(prohibido), `la copia no admite ${prohibido}`);
+  }
+  // Invariante 7: ni el original ni una exportación previa se sobrescriben.
+  assert.ok(plan.args.includes("-n") && !plan.args.includes("-y"));
+  assert.throws(() => buildAudioExportPlan({ inputPath: "a.mkv", outputPath: "a.mkv", audioOrdinal: 0 }), /reemplazar el medio original/u);
+  assert.throws(() => buildAudioExportPlan({ inputPath: "a.mkv", outputPath: "b.mka", audioOrdinal: -1 }), /ordinal/u);
+});
+
+test("extraer un solo canal se declara recodificado, porque lo es", () => {
+  const plan = buildAudioExportPlan({ inputPath: "programa.mkv", outputPath: "canal.wav", audioOrdinal: 0, channelIndex: 3 });
+  assert.equal(plan.mode, "channel-extract");
+  // El punto central de P1-06: quedarse con un canal rehace el audio, y el valor de retorno tiene
+  // que decirlo para que la interfaz avise en vez de afirmar que se conservó el original.
+  assert.equal(plan.reencoded, true);
+  assert.deepEqual(
+    plan.mode === "channel-extract" ? { codec: plan.codec, reason: plan.reason, channelIndex: plan.channelIndex } : null,
+    { codec: AUDIO_CHANNEL_EXPORT_CODEC, reason: "single-channel", channelIndex: 3 }
+  );
+  assert.deepEqual(plan.args.slice(plan.args.indexOf("-af"), plan.args.indexOf("-af") + 2), ["-af", "pan=mono|c0=c3"]);
+  assert.ok(!plan.args.includes("copy"), "aquí no hay nada que copiar");
+  // Sin `-ar`: esto es material para escuchar o entregar, no el WAV de 16 kHz del transcriptor.
+  assert.ok(!plan.args.includes("-ar"));
+  assert.throws(() => buildAudioExportPlan({ inputPath: "a.mkv", outputPath: "b.wav", audioOrdinal: 0, channelIndex: 64 }), /canal/u);
+});
+
+test("cada códec elige un contenedor que puede guardarlo sin recodificar", () => {
+  // Copiar AAC a un `.wav` no existe: la extensión equivocada convierte una copia perfecta en un
+  // error de FFmpeg que el usuario no puede relacionar con el formato.
+  assert.equal(containerExtensionForAudioCodec("aac"), ".m4a");
+  assert.equal(containerExtensionForAudioCodec("PCM_S24LE"), ".wav");
+  assert.equal(containerExtensionForAudioCodec("opus"), ".opus");
+  // Lo desconocido cae a Matroska, que admite casi cualquier flujo: una extensión rara es mejor que
+  // una exportación que no se puede escribir.
+  assert.equal(containerExtensionForAudioCodec("truehd"), ".mka");
+});
+
+test("la exportación real conserva el códec de origen y avisa cuando no puede", { timeout: 60_000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), "sincro-audio-export-"));
+  try {
+    // El material se fabrica con el FFmpeg de desarrollo porque el sidecar distribuido no trae
+    // codificador AAC —por la invariante 2 no lo necesita—, pero la exportación que se prueba corre
+    // contra el binario del producto, que es lo que interesa verificar.
+    const ffmpeg = await resolveFixtureFfmpeg();
+    const source = join(directory, "programa.mka");
+    const generado = await runCommand(ffmpeg, [
+      "-hide_banner", "-loglevel", "error", "-y",
+      "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+      "-f", "lavfi", "-i", "sine=frequency=660:duration=2",
+      "-filter_complex", "[0:a][1:a]amerge=inputs=2[estereo]",
+      "-map", "[estereo]", "-c:a", "aac", source
+    ]);
+    assert.equal(generado.exitCode, 0, generado.stderr);
+    const original = await inspectMedia(source);
+    const pista = original.audioTracks[0]!;
+    assert.equal(pista.codec, "aac");
+    assert.equal(pista.channels, 2);
+
+    const copia = await exportAudioTrack({
+      inputPath: source,
+      outputPath: join(directory, `programa - audio${containerExtensionForAudioCodec(pista.codec)}`),
+      audioOrdinal: 0
+    });
+    assert.equal(copia.reencoded, false);
+    assert.equal(copia.codec, pista.codec);
+    // Lo que de verdad prueba la invariante 2: ffprobe leyendo el archivo escrito, no lo que la
+    // función dice de sí misma.
+    const copiaInspeccionada = await inspectMedia(copia.outputPath);
+    assert.equal(copiaInspeccionada.audioTracks.length, 1);
+    assert.equal(copiaInspeccionada.audioTracks[0]?.codec, pista.codec);
+    assert.equal(copiaInspeccionada.audioTracks[0]?.channels, pista.channels);
+    assert.equal(copiaInspeccionada.audioTracks[0]?.sampleRate, pista.sampleRate);
+
+    const canal = await exportAudioTrack({
+      inputPath: source,
+      outputPath: join(directory, "programa - canal derecho.wav"),
+      audioOrdinal: 0,
+      channelIndex: 1
+    });
+    assert.equal(canal.reencoded, true);
+    assert.equal(canal.codec, AUDIO_CHANNEL_EXPORT_CODEC);
+    assert.equal(canal.channels, 1);
+    // El muestreo original sí se conserva: lo que se pierde al extraer un canal es el códec, no la
+    // frecuencia. Si esto cambia, la exportación estaría degradando más de lo que declara.
+    assert.equal(canal.sampleRate, pista.sampleRate);
+    assert.deepEqual(
+      canal.mode === "channel-extract" ? { sourceCodec: canal.sourceCodec, reason: canal.reason } : null,
+      { sourceCodec: "aac", reason: "single-channel" }
+    );
+
+    // Invariante 7: una exportación que ya existe no se pisa, y sobre todo no se borra al limpiar
+    // los restos del intento fallido.
+    const existente = join(directory, "ocupado.mka");
+    await writeFile(existente, "entrega anterior", "utf8");
+    await assert.rejects(
+      () => exportAudioTrack({ inputPath: source, outputPath: existente, audioOrdinal: 0 }),
+      /Ya existe una exportación/u
+    );
+    assert.equal(await readFile(existente, "utf8"), "entrega anterior");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

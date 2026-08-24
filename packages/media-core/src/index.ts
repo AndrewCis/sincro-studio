@@ -334,6 +334,18 @@ export interface PrepareAudioOptions {
   durationSeconds?: number;
 }
 
+/**
+ * Filtro que baja a mono un canal concreto de la pista.
+ *
+ * Está escrito una sola vez porque la preparación para transcribir y la exportación de un canal
+ * tienen que elegir el mismo canal con el mismo criterio: si una de las dos numerara distinto, el
+ * usuario escucharía un canal diferente del que se transcribió y no habría forma de notarlo salvo
+ * oyéndolo.
+ */
+function panChannelFilter(channelIndex: number): string[] {
+  return ["-af", `pan=mono|c0=c${channelIndex}`];
+}
+
 export function buildPrepareAudioArgs(options: PrepareAudioOptions): string[] {
   const startSeconds = options.startSeconds ?? 0;
   const durationSeconds = options.durationSeconds ?? 600;
@@ -345,9 +357,7 @@ export function buildPrepareAudioArgs(options: PrepareAudioOptions): string[] {
   if (!Number.isFinite(durationSeconds) || durationSeconds <= 0 || durationSeconds > 600) {
     throw new RangeError("La duración de cada bloque debe estar entre 0 y 600 segundos.");
   }
-  const channelFilter = options.channelIndex === undefined
-    ? []
-    : ["-af", `pan=mono|c0=c${options.channelIndex}`];
+  const channelFilter = options.channelIndex === undefined ? [] : panChannelFilter(options.channelIndex);
   return [
     "-hide_banner", "-nostdin", "-y", "-i", resolve(options.inputPath),
     "-ss", String(startSeconds), "-t", String(durationSeconds),
@@ -558,4 +568,269 @@ export async function muxSoftSubtitles(
     newSubtitleCodecs,
     elapsedMs: performance.now() - started
   };
+}
+
+/**
+ * Códec con el que se escribe un canal suelto, y por qué justo ése.
+ *
+ * Extraer un canal obliga a escribir audio nuevo, así que hay que elegir codificador. Se usa el
+ * único que el binario distribuido lleva seguro: por la invariante 2 el producto no recodifica
+ * nunca, así que el sidecar se compila sólo con los codificadores que sí invoca, y `pcm_s16le` es
+ * el que ya usa la preparación para transcribir. Elegir FLAC o AAC daría una exportación que
+ * funciona en desarrollo —donde hay un FFmpeg completo— y falla en la máquina del cliente.
+ */
+export const AUDIO_CHANNEL_EXPORT_CODEC = "pcm_s16le";
+
+/**
+ * Contenedor capaz de guardar cada códec tal cual, sin tocarlo.
+ *
+ * Equivocarse aquí convierte una copia perfecta en un fallo de FFmpeg: `-c:a copy` de AAC a un
+ * `.wav` no existe, y el usuario sólo vería un error de exportación sin relación aparente con el
+ * formato. La tabla cubre lo que aparece en material de entrega; cualquier otra cosa cae a
+ * Matroska, que admite prácticamente cualquier flujo. Una extensión poco habitual es un mal menor
+ * frente a una exportación que no se puede escribir.
+ */
+const AUDIO_CODEC_CONTAINER: Readonly<Record<string, string>> = {
+  aac: ".m4a",
+  ac3: ".ac3",
+  alac: ".m4a",
+  dts: ".dts",
+  eac3: ".eac3",
+  flac: ".flac",
+  mp2: ".mp2",
+  mp3: ".mp3",
+  opus: ".opus",
+  vorbis: ".ogg"
+};
+
+export function containerExtensionForAudioCodec(codec: string): string {
+  const normalized = codec.trim().toLowerCase();
+  // La familia PCM entera cabe en WAV y tiene demasiadas variantes —s16le, s24le, f32le, s16be…—
+  // como para enumerarlas una a una en la tabla.
+  if (normalized.startsWith("pcm_")) return ".wav";
+  return AUDIO_CODEC_CONTAINER[normalized] ?? ".mka";
+}
+
+/**
+ * La extensión que le toca a esta exportación. **Se pregunta con las mismas opciones con las que se
+ * exporta**, no con el códec de origen a secas.
+ *
+ * Existe porque el cableado natural —y el que hacía la propia prueba— es
+ * `containerExtensionForAudioCodec(pista.codec)`, y eso es correcto para la copia y **falso** para la
+ * extracción de un canal: ahí el archivo ya no lleva el códec de origen sino PCM. Con un origen AAC
+ * daba `.m4a`, y FFmpeg muere con «Could not find tag for codec pcm_s16le in stream #0». El usuario
+ * ve fallar la exportación sin ninguna pista de por qué.
+ *
+ * Preguntar por el códec suelto invita a ese error; preguntar por la exportación no lo permite.
+ * Lo señaló la lente de robustez el 23 de agosto de 2026.
+ */
+export function audioExportExtension(sourceCodec: string, channelIndex?: number | null): string {
+  return channelIndex === undefined || channelIndex === null
+    ? containerExtensionForAudioCodec(sourceCodec)
+    : containerExtensionForAudioCodec(AUDIO_CHANNEL_EXPORT_CODEC);
+}
+
+export interface AudioExportOptions {
+  inputPath: string;
+  outputPath: string;
+  audioOrdinal: number;
+  /**
+   * Canal concreto dentro de la pista.
+   *
+   * Se omite la propiedad para exportar la pista entera; no vale pasar `undefined` explícito
+   * (`exactOptionalPropertyTypes`). Y omitirla no es lo mismo que pedir el canal 0: la pista entera
+   * se copia y un canal suelto se recodifica.
+   */
+  channelIndex?: number;
+}
+
+/**
+ * Exportación de la pista de audio original, que son dos operaciones distintas con el mismo botón.
+ *
+ * - **Pista completa**: copia de streams. El flujo original llega intacto al archivo de salida, que
+ *   es lo que promete la invariante 2 del proyecto.
+ * - **Un canal de una pista multicanal**: extraer un canal es rehacer el audio, así que aquí no hay
+ *   copia posible por definición. Se produce un archivo nuevo con audio nuevo.
+ *
+ * El plan es una unión discriminada y no una simple lista de argumentos justamente por eso: si el
+ * tipo no obliga a mirar `reencoded`, la interfaz acaba enseñando «se conservó el original» también
+ * en el segundo caso, que es la mentira concreta que esta función existe para hacer imposible.
+ */
+export interface CopiedAudioExportPlan {
+  mode: "stream-copy";
+  /** Siempre falso aquí: no hay codificador en juego, se copian los paquetes tal cual. */
+  reencoded: false;
+  args: string[];
+}
+
+export interface ReencodedAudioExportPlan {
+  mode: "channel-extract";
+  reencoded: true;
+  args: string[];
+  /** Códec del archivo nuevo. El original no sobrevive a la extracción del canal. */
+  codec: typeof AUDIO_CHANNEL_EXPORT_CODEC;
+  /** Motivo en clave, para que sea la interfaz quien redacte y traduzca el aviso. */
+  reason: "single-channel";
+  channelIndex: number;
+}
+
+export type AudioExportPlan = CopiedAudioExportPlan | ReencodedAudioExportPlan;
+
+export function buildAudioExportPlan(options: AudioExportOptions): AudioExportPlan {
+  if (!Number.isInteger(options.audioOrdinal) || options.audioOrdinal < 0) {
+    throw new RangeError("El ordinal de pista no es válido.");
+  }
+  const inputPath = resolve(options.inputPath);
+  const outputPath = resolve(options.outputPath);
+  // Invariante 7: el medio fuente no se sobrescribe. Con `-i` y salida en la misma ruta FFmpeg
+  // vacía el archivo antes de terminar de leerlo, así que esto se comprueba antes de ejecutar nada.
+  if (inputPath === outputPath) throw new Error("La exportación no puede reemplazar el medio original.");
+  // `-n` en lugar de `-y`: una exportación existente tampoco se pisa. `-vn -sn -dn` deja fuera la
+  // carátula incrustada, que viaja como stream de video y acabaría dentro del M4A resultante.
+  const head = [
+    "-hide_banner", "-nostdin", "-n", "-i", inputPath,
+    "-map", `0:a:${options.audioOrdinal}`, "-vn", "-sn", "-dn"
+  ];
+  if (options.channelIndex === undefined) {
+    // Nada de `-ac`, `-ar` ni filtros: cualquiera de los tres obligaría a decodificar y volver a
+    // codificar, y entonces esto ya no sería la pista original.
+    return { mode: "stream-copy", reencoded: false, args: [...head, "-c:a", "copy", outputPath] };
+  }
+  const channelIndex = options.channelIndex;
+  if (!Number.isInteger(channelIndex) || channelIndex < 0 || channelIndex > 63) {
+    throw new RangeError("El canal de audio no es válido.");
+  }
+  return {
+    mode: "channel-extract",
+    reencoded: true,
+    codec: AUDIO_CHANNEL_EXPORT_CODEC,
+    reason: "single-channel",
+    channelIndex,
+    args: [
+      ...head,
+      ...panChannelFilter(channelIndex),
+      // Se conserva el muestreo original a propósito: esto es material para escuchar o entregar, no
+      // el WAV de 16 kHz que come el transcriptor. Remuestrear sería una segunda pérdida encima de
+      // la que ya obliga la extracción.
+      "-ac", "1", "-c:a", AUDIO_CHANNEL_EXPORT_CODEC, outputPath
+    ]
+  };
+}
+
+interface AudioExportBase {
+  outputPath: string;
+  sizeBytes: number;
+  /** Lo que dice ffprobe del archivo escrito; `null` cuando el contenedor no lo publica. */
+  channels: number | null;
+  sampleRate: number | null;
+  durationMs: number;
+  elapsedMs: number;
+}
+
+export interface CopiedAudioExport extends AudioExportBase {
+  mode: "stream-copy";
+  reencoded: false;
+  /** Idéntico en la entrada y en la salida: comprobado con ffprobe, no supuesto. */
+  codec: string;
+}
+
+export interface ReencodedAudioExport extends AudioExportBase {
+  mode: "channel-extract";
+  reencoded: true;
+  codec: string;
+  /** Códec que tenía el original y que este archivo ya no conserva. */
+  sourceCodec: string;
+  reason: "single-channel";
+  channelIndex: number;
+}
+
+export type AudioExportResult = CopiedAudioExport | ReencodedAudioExport;
+
+async function pathExists(path: string): Promise<boolean> {
+  return (await stat(path).catch(() => null)) !== null;
+}
+
+/**
+ * Exporta la pista de audio elegida y dice con qué fidelidad lo hizo.
+ *
+ * La verificación posterior no es decorativa: si la copia declarada cambiara el códec, el archivo se
+ * borra y la llamada falla. Prefiere quedarse sin exportación a entregar una que dice conservar el
+ * original sin conservarlo, que es indistinguible a simple vista.
+ */
+export async function exportAudioTrack(
+  options: AudioExportOptions,
+  ffmpegPath?: string,
+  ffprobePath?: string,
+  signal?: AbortSignal
+): Promise<AudioExportResult> {
+  const outputPath = resolve(options.outputPath);
+  // La inspección sirve para dos cosas a la vez: validar pista y canal con las mismas reglas que
+  // usa el resto del módulo, y quedarse con el códec de origen contra el que se verifica la copia.
+  const inspection = await inspectMedia(options.inputPath, ffprobePath, signal);
+  const track = selectAudioTrack(inspection, options.audioOrdinal);
+  const channelIndex = selectAudioChannel(track, options.channelIndex ?? null);
+  const plan = buildAudioExportPlan({
+    inputPath: inspection.path,
+    outputPath,
+    audioOrdinal: options.audioOrdinal,
+    ...(channelIndex === null ? {} : { channelIndex })
+  });
+  // Se comprueba antes de arrancar FFmpeg y no sólo con `-n` porque el camino de error de aquí abajo
+  // borra la salida: sin esta comprobación, exportar sobre un archivo que ya existía lo destruiría
+  // al limpiar los restos de un intento que en realidad nunca escribió nada.
+  if (await pathExists(outputPath)) throw new Error(`Ya existe una exportación en ${outputPath}.`);
+  await mkdir(dirname(outputPath), { recursive: true });
+  const ffmpeg = await resolveMediaBinary("ffmpeg", ffmpegPath);
+  const started = performance.now();
+  const result = await runCommand(ffmpeg, plan.args, signal);
+  if (result.exitCode !== 0) {
+    await unlink(outputPath).catch(() => undefined);
+    throw new Error(`FFmpeg no pudo exportar la pista de audio: ${commandFailureDetail(result.stderr)}`);
+  }
+  const exported = await inspectMedia(outputPath, ffprobePath, signal).catch(async (error: unknown) => {
+    await unlink(outputPath).catch(() => undefined);
+    throw error;
+  });
+  const exportedTrack = exported.audioTracks[0];
+  const elapsedMs = performance.now() - started;
+  const discard = async (detail: string): Promise<never> => {
+    await unlink(outputPath).catch(() => undefined);
+    throw new Error(`La verificación rechazó la exportación de audio: ${detail}`);
+  };
+  if (!exportedTrack || exported.audioTracks.length !== 1) {
+    return discard("el archivo no contiene exactamente una pista de audio.");
+  }
+  const durationMs = exportedTrack.durationMs ?? exported.durationMs;
+  const sourceDurationMs = track.durationMs ?? inspection.durationMs;
+  // Cuando el origen no publica duración no se compara nada: inventar una tolerancia contra un cero
+  // convertiría «no lo sé» en un fallo, y el archivo exportado puede estar perfectamente bien.
+  if (sourceDurationMs > 0 && Math.abs(sourceDurationMs - durationMs) > 1_000) {
+    return discard(`la duración cambió (${sourceDurationMs} ms → ${durationMs} ms).`);
+  }
+  const base: AudioExportBase = {
+    outputPath,
+    sizeBytes: exported.sizeBytes,
+    channels: exportedTrack.channels,
+    sampleRate: exportedTrack.sampleRate,
+    durationMs,
+    elapsedMs
+  };
+  if (plan.reencoded) {
+    if (exportedTrack.codec !== AUDIO_CHANNEL_EXPORT_CODEC || exportedTrack.channels !== 1) {
+      return discard(`el canal extraído debía ser ${AUDIO_CHANNEL_EXPORT_CODEC} mono y salió ${exportedTrack.codec} de ${exportedTrack.channels} canales.`);
+    }
+    return {
+      ...base,
+      mode: "channel-extract",
+      reencoded: true,
+      codec: exportedTrack.codec,
+      sourceCodec: track.codec,
+      reason: "single-channel",
+      channelIndex: plan.channelIndex
+    };
+  }
+  if (exportedTrack.codec !== track.codec) {
+    return discard(`la copia cambió el códec (${track.codec} → ${exportedTrack.codec}).`);
+  }
+  return { ...base, mode: "stream-copy", reencoded: false, codec: exportedTrack.codec };
 }

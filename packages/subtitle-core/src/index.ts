@@ -485,7 +485,10 @@ function isSentenceEnd(text: string): boolean {
 }
 
 function lineLength(tokens: string[]): number {
-  return tokens.join(" ").length;
+  // Se mide la línea tal y como se va a escribir, no la suma con espacios: en chino y en japonés los
+  // tokens se pegan, y contar un espacio que nunca se escribe hacía caber menos texto del que cabe.
+  // Ver `joinTokens`, junto a la detección de escrituras que ya usaba el control de calidad.
+  return joinTokens(tokens).length;
 }
 
 /** Deterministic line breaking: minimize raggedness and prefer punctuation at a line end. */
@@ -510,7 +513,7 @@ export function wrapWords(tokens: string[], maxCharacters: number, maxLines = 2)
       const unused = Math.max(0, maxCharacters - Math.min(length, maxCharacters));
       const punctuationBonus = isSentenceEnd(slice.at(-1) ?? "") ? -Math.floor(maxCharacters * 0.35) : 0;
       const score = unused * unused + punctuationBonus + tail.score;
-      if (!best || score < best.score) best = { lines: [slice.join(" "), ...tail.lines], score };
+      if (!best || score < best.score) best = { lines: [joinTokens(slice), ...tail.lines], score };
     }
     memo.set(key, best);
     return best;
@@ -567,7 +570,9 @@ function shouldBreakBefore(current: WordTiming[], next: WordTiming, config: Subt
   const currentDuration = previous.endMs - first.startMs;
   const pause = next.startMs - previous.endMs;
   if (pause >= config.pauseBreakMs && currentDuration >= config.minDurationMs) return true;
-  const used = current.map((word) => word.text).join(" ").length;
+  // La capacidad gastada se mide como se va a escribir: sin los espacios inventados, un cue chino
+  // llegaba al 58 % de la capacidad mucho antes de tiempo y se cerraba con menos texto del que cabía.
+  const used = joinTokens(current.map((word) => word.text)).length;
   const capacity = config.maxCharactersPerLine * config.maxLines;
   return isSentenceEnd(previous.text) && currentDuration >= config.minDurationMs && (pause >= 250 || used >= capacity * 0.58);
 }
@@ -622,8 +627,11 @@ function buildCues(groups: WordTiming[][], config: SubtitleConfig): SubtitleCue[
     const desiredEnd = Math.max(last.endMs, startMs + config.minDurationMs);
     const endMs = Math.max(startMs + 1, Math.min(desiredEnd, maximumEnd));
     const tokens = words.map((word) => word.text);
-    const lines = wrapWords(tokens, config.maxCharactersPerLine, config.maxLines) ?? [tokens.join(" ")];
-    cues.push({ id: cues.length + 1, startMs, endMs, lines, text: tokens.join(" "), words });
+    // El texto del cue se une con la misma regla que sus líneas: si no, el cue entero llevaría unos
+    // espacios que ninguna línea escribe, y es el texto lo que mide el control de calidad y lo que
+    // acaba en el informe que el usuario le manda a su cliente.
+    const lines = wrapWords(tokens, config.maxCharactersPerLine, config.maxLines) ?? [joinTokens(tokens)];
+    cues.push({ id: cues.length + 1, startMs, endMs, lines, text: joinTokens(tokens), words });
   }
   return cues;
 }
@@ -693,7 +701,10 @@ export function parseSrt(content: string): SubtitleCue[] {
       startMs,
       endMs,
       lines: textLines,
-      text: textLines.join(" "),
+      // Las líneas se conservan carácter a carácter; el texto se reconstruye con la misma regla con
+      // la que se compone, porque si no un cue japonés releído gana un espacio entre sus dos líneas
+      // que el archivo no tiene, y ese espacio inventado viaja al informe y al NLE.
+      text: joinTokens(textLines),
       // Un SRT no lleva marcas por palabra; recuperarlas exige el normalizado del trabajo.
       words: []
     });
@@ -788,6 +799,102 @@ export interface QcIssue extends QcMeasurement {
  */
 const INTRA_LINE_BREAKING_SCRIPTS =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
+/**
+ * Escrituras que **sí separan las palabras con espacio** aunque partan la línea entre caracteres.
+ *
+ * Es una excepción declarada sobre `INTRA_LINE_BREAKING_SCRIPTS`, no una segunda detección: la lista
+ * de escrituras sigue siendo una sola, y añadir una allí la cubre aquí también. Existe porque son dos
+ * preguntas distintas y aquella lista sólo contesta la primera. «¿Se puede partir esta línea sin que
+ * haya un espacio?» es cierta para el hangul —el coreano parte entre sílabas, y por eso está allí—,
+ * pero «¿se escriben dos palabras seguidas, sin espacio?» es falsa: el coreano tiene 띄어쓰기 y separa
+ * sus palabras con espacio como el español. Pegar sus tokens escribiría mal el idioma, así que la
+ * corrección que arregla el chino y el japonés habría roto el tercero de los tres idiomas afectados.
+ */
+const SPACED_WORD_SCRIPTS = /\p{Script=Hangul}/u;
+
+/**
+ * Caracteres que no declaran ninguna escritura: puntuación, cifras, signos y marcas heredadas.
+ *
+ * Se saltan al mirar el borde de un token porque no dicen de qué idioma es lo que tienen al lado. El
+ * caso que obliga a esto no es la puntuación sino **la prolongación katakana ー**: es letra (`Lm`),
+ * así que buscar «la última letra» la encontraría, pero su escritura es `Common`, y entonces
+ * «コーヒー» dejaría de parecer japonés y el espacio volvería en la palabra katakana más corriente que
+ * existe. Con el punto ideográfico 。 y el corchete 」 pasa lo mismo por el mismo motivo.
+ */
+const SCRIPTLESS_CHARACTER = /[\p{Script=Common}\p{Script=Inherited}]/u;
+
+/** Un carácter de una escritura que escribe sus palabras seguidas, sin espacio entre ellas. */
+function isSpacelessScriptCharacter(character: string): boolean {
+  return INTRA_LINE_BREAKING_SCRIPTS.test(character) && !SPACED_WORD_SCRIPTS.test(character);
+}
+
+/**
+ * El carácter del borde de un token que sí declara escritura, saltando lo que no declara ninguna.
+ *
+ * Se recorre por puntos de código y no por unidades UTF-16: partir un par sustituto daría media letra
+ * y buena parte del han extendido vive fuera del plano básico. Un token que no declara escritura por
+ * ninguna parte —un guion de diálogo, una cifra suelta— devuelve `undefined`, y entonces se une con
+ * espacio, que es el comportamiento de siempre y el lado conservador.
+ */
+function scriptEdgeCharacter(token: string, edge: "start" | "end"): string | undefined {
+  const characters = [...token];
+  if (edge === "end") characters.reverse();
+  return characters.find((character) => !SCRIPTLESS_CHARACTER.test(character));
+}
+
+/**
+ * Si dos tokens contiguos se escriben pegados. Sólo cuando **las dos** escrituras escriben seguido.
+ *
+ * La frontera mixta conserva el espacio, y es una decisión, no un descuido: con
+ * `["Hola", "世界", "otra", "vez"]` sale «Hola 世界 otra vez». La tipografía japonesa fina mete un
+ * cuarto de cuadratín entre el latino y el ideograma, pero eso es un ancho y un SRT no expresa
+ * anchos —U+2009 no lo dibujan todos los reproductores y U+3000 es demasiado—, y quitar el espacio
+ * del todo pegaría dos palabras de idiomas distintos: «世界otra» no es una palabra en ninguna de las
+ * dos escrituras. El espacio corriente no pierde información y es lo que hace el gremio.
+ */
+function tokensJoinWithoutSpace(left: string, right: string): boolean {
+  const end = scriptEdgeCharacter(left, "end");
+  const start = scriptEdgeCharacter(right, "start");
+  if (end === undefined || start === undefined) return false;
+  return isSpacelessScriptCharacter(end) && isSpacelessScriptCharacter(start);
+}
+
+/**
+ * Une los tokens de una línea. **Sustituye a `join(" ")` en todo el compositor** (P1-20).
+ *
+ * El alineador devuelve tokens y el compositor los pegaba siempre con un espacio, así que un cue
+ * chino salía «字 字 字 字». No es cosmético: es ortografía incorrecta —un cliente japonés devuelve la
+ * entrega antes de leerla— y además infla la longitud de la línea, de modo que el corte por ancho
+ * dejaba fuera texto que cabía y el propio recuento del programa medía caracteres que nunca se
+ * escriben. Afectaba a tres de los nueve idiomas de la interfaz.
+ *
+ * **Por qué esto no lleva bandera de compatibilidad y P1-18 sí.** Aquel cambio movía TIEMPOS que una
+ * entrega ya había fijado, y el valor viejo seguía siendo una opción editorial legítima —`--gap 1` es
+ * «sin exigencia editorial»—, así que reproducir una entrega anterior costaba un parámetro que ya
+ * existía. Aquí lo que cambia es el TEXTO, y el texto viejo está mal escrito en su idioma: una
+ * bandera para volver a él sería una opción de configuración para producir un defecto, y no hay hoja
+ * de especificación que la pida. Tampoco hace falta para reproducir nada, que es el punto: un SRT ya
+ * entregado se lee y se reescribe carácter a carácter —`parseSrt` conserva las líneas del archivo y
+ * `serializeSrt` las escribe tal cual—, así que ningún archivo existente cambia; lo que cambia es lo
+ * que sale de una composición nueva. Y en latino la salida es idéntica: esta función sólo se aparta
+ * de `join(" ")` cuando las dos escrituras de la frontera escriben seguido.
+ *
+ * Se exporta —es la pareja de `wrapWords`— porque la regla no puede vivir en dos sitios: cualquier
+ * camino que vuelva a unir tokens o líneas fuera de este paquete tiene que unirlos igual, o el mismo
+ * cue acabará escrito de dos maneras según por dónde haya pasado.
+ */
+export function joinTokens(tokens: readonly string[]): string {
+  const [first, ...rest] = tokens;
+  if (first === undefined) return "";
+  let joined = first;
+  let previous = first;
+  for (const token of rest) {
+    joined += tokensJoinWithoutSpace(previous, token) ? token : ` ${token}`;
+    previous = token;
+  }
+  return joined;
+}
 
 /**
  * Separadores que ofrecen un corte, además del espacio corriente.
@@ -1176,6 +1283,63 @@ export function formatQcTimecode(milliseconds: number, frameRate?: QcFrameRate |
 
 function nominalFrameRate(fps: number): number {
   return Math.max(1, Math.round(fps));
+}
+
+/**
+ * En qué fotograma cae un milisegundo **en un archivo que se entrega**. Redondea al más próximo.
+ *
+ * Es distinta de `formatQcTimecode`, que trunca, y la diferencia no es un descuido de ninguna de las
+ * dos: sirven para cosas distintas.
+ *
+ * - El informe de control de calidad **nombra el fotograma en el que estás**, para que quien lo lea
+ *   escriba ese código en su montador y caiga encima del cue. Ahí truncar es lo correcto.
+ * - Un archivo entregado **coloca** el cue, y ahí lo que importa es no perder por el camino lo que el
+ *   compositor prometió.
+ *
+ * Y prometió algo concreto: P1-18 garantiza una separación mínima de dos fotogramas entre cues,
+ * porque por debajo de eso una casa de subtitulado devuelve la entrega. Con truncamiento esa promesa
+ * se rompe sola en las cadencias de cine. Medido a 24 fps, con la separación de 83 ms que da
+ * `minGapForFrameRate(24)`:
+ *
+ * ```text
+ * fin 1000 ms, inicio 1083 ms
+ * truncando:  24 y 25  → 1 fotograma de separación   ← la promesa rota, en el archivo entregado
+ * redondeando: 24 y 26 → 2 fotogramas                ← lo prometido
+ * ```
+ *
+ * Lo cazó la lente de consistencia de la tanda del 23 de agosto de 2026: TTML truncaba y EBU-STL
+ * redondeaba, así que el **mismo** trabajo exportado a los dos formatos colocaba los subtítulos en
+ * fotogramas distintos. Eso es indefendible delante de un cliente, y por eso los formatos de entrega
+ * comparten ahora esta función y no cada uno la suya.
+ */
+export function deliveryFramesFromMs(milliseconds: number, frameRate: QcFrameRate): number {
+  const usable = usableQcFrameRate(frameRate);
+  if (!usable) {
+    throw new RangeError(`Una entrega por fotogramas necesita una cadencia utilizable, y llegó ${String(frameRate?.fps)}.`);
+  }
+  const safe = Math.max(0, milliseconds);
+  const numerator = usable.numerator ?? usable.fps;
+  const denominator = usable.denominator ?? 1;
+  return Math.round(safe * numerator / (denominator * 1_000));
+}
+
+/**
+ * `HH:MM:SS:FF` para un archivo que se entrega, con el conteo no drop que pide `ttp:timeBase="smpte"`.
+ *
+ * El ancho del campo de fotogramas sigue el mismo criterio que el informe: dos dígitos, y tres por
+ * encima de 99 fps, porque recortarlos daría un número falso.
+ */
+export function formatDeliveryTimecode(milliseconds: number, frameRate: QcFrameRate): string {
+  const usable = usableQcFrameRate(frameRate);
+  if (!usable) {
+    throw new RangeError(`Una entrega por fotogramas necesita una cadencia utilizable, y llegó ${String(frameRate?.fps)}.`);
+  }
+  const nominal = nominalFrameRate(usable.fps);
+  const totalFrames = deliveryFramesFromMs(milliseconds, usable);
+  const totalSeconds = Math.floor(totalFrames / nominal);
+  const frames = totalFrames % nominal;
+  return `${pad(Math.floor(totalSeconds / 3_600), 2)}:${pad(Math.floor((totalSeconds % 3_600) / 60), 2)}`
+    + `:${pad(totalSeconds % 60, 2)}:${pad(frames, qcFrameFieldWidth(usable.fps))}`;
 }
 
 /**

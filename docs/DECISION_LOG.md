@@ -731,6 +731,34 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-081 — Seis piezas en paralelo, y lo que costó juntarlas
+
+**Fecha:** 23 de agosto de 2026. **Estado:** los módulos existen y están probados; **ninguno de los tres formatos nuevos está cableado a la exportación todavía**, y eso es deuda declarada, no un olvido.
+
+**Lo construido**, un agente por archivo, con auditoría posterior de cuatro lentes distintas:
+
+- **P1-20, el compositor deja de separar el CJK con espacios.** `wrapWords` unía los tokens con `join(" ")` sin mirar la escritura, así que un cue chino o japonés salía `字 字 字 字`. Además de tipografía incorrecta, inflaba el recuento de caracteres por línea de la propia salida: 21 tokens de dos caracteres medían 62 en vez de 42, y el compositor partía en dos un cue que cabía en una.
+- **P1-16, tres formatos de entrega**: TTML 1.0 e iTT, EBU-STL (binario, con tabla ISO 6937 de verdad) y ASS/SSA sin estilos avanzados. Los tres declaran en su cabecera qué subconjunto cubren y qué dejan fuera.
+- **P1-06, exportar la pista de audio original** sin recodificar, con la diferencia entre copiar y extraer un canal **visible en el tipo**: extraer un canal obliga a rehacer el audio y la función lo dice en vez de dejar creer que se conservó el original.
+
+**El coreano casi se rompe, y es el mejor argumento de la tanda.** El camino obvio era reutilizar la lista de escrituras que ya existía para el control de calidad —Han, Hiragana, Katakana, **Hangul**, Thai…— y unir sin espacio todo lo que estuviera en ella. El hangul está ahí porque el coreano parte líneas entre sílabas, pero el coreano **sí** separa palabras con espacio (띄어쓰기). Pegarlo habría roto uno de los tres idiomas que este trabajo salvaba, con la suite en verde.
+
+**Lo que cazó la auditoría, y que ninguna suite veía:**
+
+1. **`pnpm test` no ejecutaba ni una de las 63 pruebas nuevas.** El guion enumera archivos a mano y a los agentes se les prohibió tocar la configuración. Cuatro auditores independientes lo encontraron. Es el mismo defecto que D-076: código escrito, probado, y que nadie llama.
+2. **El cambio del CJK rompía la validación del estudio.** `validateQcCues` comparaba `qcCollapsedText(lines.join(" "))` con el texto del cue, y desde P1-20 el texto ya no lleva esos espacios: un cue chino o japonés de dos líneas lanzaba «Las líneas del subtítulo 1 no coinciden con su texto» **a todo usuario de esos idiomas**. El agente del compositor no podía ver ese archivo. Es exactamente el fallo que el paralelismo introduce.
+3. **TTML truncaba los códigos de tiempo y EBU-STL los redondeaba.** El mismo trabajo exportado a los dos formatos colocaba el mismo cue en fotogramas distintos. Ahora comparten `deliveryFramesFromMs`.
+4. **STL era el único que no partía los saltos de línea internos de una línea**, que llegan de una edición a mano o de un SRT ajeno: TTML los pintaba en dos filas, ASS también, y STL las fundía con un `?` en medio.
+
+**Y dos correcciones al integrador, que valen más que los arreglos:**
+
+- Iba a cambiar `minGapForFrameRate` porque a 24 fps entrega 83 ms y dos fotogramas son 83,33. **Su comentario dice que redondear al alza se consideró y se descartó**, para no comer duración de cue. Era una decisión tomada. No se tocó: la prueba de consistencia **congela la limitación con su motivo** en vez de esconderla o cambiarla por cuenta propia.
+- Se escribió una prueba afirmando que redondear conserva la separación mejor que truncar. **Falló.** A 24 fps con 21 ms de desplazamiento, truncar deja dos fotogramas y redondear deja uno; con otro par ocurre al revés. Ninguna de las dos formas domina. La razón real para redondear es otra —acota el error de cada tiempo a medio fotograma en vez de a uno entero— y es lo que la prueba comprueba ahora. Escribir la prueba para que pasara habría dejado una creencia falsa documentada como verdad.
+
+**`tests/delivery-consistency.test.ts` es la pieza que sólo puede escribir quien integra.** Compara los cuatro formatos entre sí, que es lo que ningún agente podía hacer desde dentro de su archivo. Ahí vive también una diferencia deliberada que se decidió **no** uniformar: un cue de duración cero lo escriben SRT, TTML y ASS, y EBU-STL **aborta la entrega nombrando el cue**. Abortar es lo correcto en un formato de emisión, y obligar a los cuatro a coincidir habría significado volver permisivo al más estricto.
+
+**Lo que queda vivo de la auditoría:** 12 hallazgos medios y 10 bajos sin tocar, ninguno bloqueante — el desplazamiento TCP/TCF del STL, el campo MNC de dos dígitos que aborta ante una línea de más de 99 caracteres, U+FFFE en TTML, y la puntuación CJK cuando llega como token suelto.
+
 ## D-080 — El modelo de transcripción es restringido, y hay un campo para el token donde tiene que estar
 
 **Fecha:** 23 de agosto de 2026. **Estado:** implementado y probado, incluida la mitad que de verdad importa.

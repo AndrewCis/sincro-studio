@@ -317,6 +317,10 @@ Desde el estudio también:
 - JSON temporizado;
 - QA de la edición.
 
+**Escritos pero todavía sin cablear** (P1-16, D-081): hay serializadores probados de **TTML 1.0 e iTT**, **EBU-STL** y **ASS/SSA**, cada uno declarando en su cabecera qué subconjunto de la especificación cubre. No están conectados a la exportación, así que **hoy el usuario no puede pedirlos**; están aquí para que nadie los dé por disponibles al leer que existen. Falta también abrirlos en una herramienta profesional de verdad, que es lo que pide la aceptación de P1-16.
+
+Y lo mismo con **exportar la pista de audio original** (P1-06): el núcleo copia la pista sin recodificar y declara en el tipo cuándo no pudo —extraer un canal suelto obliga a rehacer el audio—, pero no hay botón todavía.
+
 Destino:
 
 - junto al archivo fuente, usando exactamente su nombre base; o

@@ -16,6 +16,7 @@ import {
   isQcCode,
   isQcSeverity,
   isUsableFrameRate,
+  joinTokens,
   MIN_GAP_RANGE_MS,
   neutralizeQcControlCharacters,
   QC_CODES,
@@ -282,7 +283,21 @@ export function validateQcCues(value: unknown): DesktopStudioCue[] {
     // diciendo lo que le pasa: enterarse por «no coinciden» sería mandar a mirar el sitio que no es.
     const text = qcText(cue.text, `El texto del subtítulo ${index + 1} no es válido.`);
     if (lines.length === 0) throw new TypeError(`El subtítulo ${index + 1} no tiene líneas.`);
-    if (qcCollapsedText(lines.join(" ")) !== qcCollapsedText(text)) {
+    /**
+     * **Se unen con la misma regla con la que el compositor las escribió**, y por eso `joinTokens`
+     * en vez de `join(" ")`.
+     *
+     * Aquí ponía `lines.join(" ")`, que era correcto mientras el compositor unía todo con espacios.
+     * Desde P1-20 no lo hace: en chino y japonés une sin espacio, porque esas escrituras no separan
+     * palabras. Con la unión vieja, el `text` de un cue CJK de dos líneas nunca coincidía con sus
+     * líneas y esta comprobación lanzaba «no coinciden con su texto» **a todo usuario chino o
+     * japonés**, en el estudio y al abrir un SRT ajeno.
+     *
+     * Lo cazó la lente de consistencia de la tanda del 23 de agosto de 2026, y es el fallo que el
+     * paralelismo introduce: el agente que cambió el compositor no podía ver este archivo, y ninguna
+     * prueba de las que había mezclaba CJK con validación.
+     */
+    if (qcCollapsedText(joinTokens(lines)) !== qcCollapsedText(text)) {
       throw new TypeError(`Las líneas del subtítulo ${index + 1} no coinciden con su texto.`);
     }
     return {

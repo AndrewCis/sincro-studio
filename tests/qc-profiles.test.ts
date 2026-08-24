@@ -1183,3 +1183,40 @@ test("el formato de los códigos de tiempo lo decide la cadencia, no quien expor
   // Un valor fuera del juego sigue diciendo qué le pasa en vez de corregirse en silencio.
   assert.throws(() => validateQcExportRequest(exportRequest({ timecodeFormat: "inventado" })), /códigos de tiempo/);
 });
+
+test("un cue chino o japones de dos lineas pasa la validacion: se une como lo escribio el compositor", () => {
+  /**
+   * La regresion que esto cierra, cazada por la lente de consistencia de la tanda del 23 de agosto
+   * de 2026 y NO por la suite, que estaba entera en verde.
+   *
+   * `validateQcCues` comprobaba la coherencia con `lines.join(" ")`, que era correcto mientras el
+   * compositor unia todo con espacios. Desde P1-20 no lo hace: en chino y japones une sin espacio,
+   * porque esas escrituras no separan palabras. Con la union vieja, el `text` de un cue CJK de dos
+   * lineas jamas coincidia con sus lineas y la validacion lanzaba «no coinciden con su texto» a
+   * **todo usuario chino o japones**, en el estudio y al abrir un SRT ajeno.
+   *
+   * Es el fallo que el paralelismo introduce: quien cambio el compositor no podia ver este archivo.
+   */
+  const dosLineas = validateQcCues([
+    { startMs: 0, endMs: 3_000, text: "字字字字字字", lines: ["字字字", "字字字"] }
+  ]);
+  assert.equal(dosLineas.length, 1);
+  assert.deepEqual(dosLineas[0]?.lines, ["字字字", "字字字"]);
+
+  // Y el latino sigue exigiendo su espacio entre lineas, que es lo que siempre hizo.
+  const latino = validateQcCues([
+    { startMs: 0, endMs: 3_000, text: "Hola que tal", lines: ["Hola que", "tal"] }
+  ]);
+  assert.equal(latino.length, 1);
+
+  // Lo que NO puede pasar es que la comprobacion se haya vuelto permisiva: un texto que de verdad
+  // no corresponde con sus lineas tiene que seguir siendo rechazado, en las dos escrituras.
+  assert.throws(
+    () => validateQcCues([{ startMs: 0, endMs: 3_000, text: "字字字字", lines: ["字字字", "字字字"] }]),
+    /no coinciden con su texto/u
+  );
+  assert.throws(
+    () => validateQcCues([{ startMs: 0, endMs: 3_000, text: "Hola que tal", lines: ["Hola", "otra"] }]),
+    /no coinciden con su texto/u
+  );
+});

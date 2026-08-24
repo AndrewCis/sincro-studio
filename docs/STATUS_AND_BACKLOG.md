@@ -1,6 +1,6 @@
 # Estado y backlog completo
 
-Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control para continuar el proyecto.
+Corte del estado: **23 de agosto de 2026**, auditado contra el código y no contra el recuerdo (D-054). Este documento es la lista de control para continuar el proyecto.
 
 ## 1. Leyenda
 
@@ -21,12 +21,12 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Repositorio Git inicializado | ✅ | Línea base `baseline-0.0.1` creada el 1 de agosto de 2026 con la suite en verde. |
 | Lockfile y versiones Node | ✅ | pnpm lock, Node >=22, pnpm 10.12.4. |
 | TypeScript estricto | ✅ | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`. |
-| Pruebas TypeScript | ✅ | 316 tests el 10 de agosto de 2026 (1 saltada donde el sistema de archivos ignora `chmod`). |
-| Pruebas Python | ✅ | 73 tests el 9 de agosto de 2026. |
+| Pruebas TypeScript | ✅ | 731 pruebas el 24 de agosto de 2026, 730 en verde y 1 saltada donde el sistema de archivos ignora `chmod`. |
+| Pruebas Python | ✅ | 117 pruebas el 23 de agosto de 2026, repartidas en los tres bancos que ejecuta `pnpm test:python` (20 + 90 + 7). |
 | Build Electron/React de desarrollo | ✅ | `pnpm build` y `pnpm desktop:start`. |
 | CI en GitHub/otro proveedor | ⬜ | No hay workflow. |
 | Lint/format automatizado | ⬜ | No hay ESLint/Prettier/Ruff configurados. |
-| Versionado/release notes | ⬜ | Versión fija 0.0.1, sin tags ni changelog. |
+| Versionado/release notes | ⬜ | Versión fija 0.0.1 y sin changelog. El único tag es la línea base `baseline-0.0.1`; no hay tags de publicación. Desde el 23 de agosto de 2026 la versión al menos se enseña y viaja en lo que sale de la máquina (D-081). |
 | Fixtures/corpus versionado legalmente | 🧪 | Hay pruebas generadas y evidencia local, no corpus humano completo. |
 
 ### Multimedia e inputs
@@ -74,6 +74,8 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Reparar y eliminar modelos | ✅ | Plan y ejecución separados: sin `--confirm` no se borra nada, se conserva lo sano y una ruta fuera de la caché invalida el plan entero. `pnpm models`. |
 | UI de descarga, progreso y espacio | ✅ | Configuración → Modelos: estado por modelo, ubicación, espacio libre, descarga con progreso y cancelación, reparar y eliminar con confirmación. Traducida a los nueve idiomas. |
 | Bloqueo de trabajo sin modelos o sin espacio | ✅ | Se comprueba en main, no sólo en la interfaz: un trabajo puede arrancar desde la cola o desde el puente NLE. |
+| Instalar el motor local desde la aplicación | ✅ | Configuración › Modelos descarga CPython y las dependencias del worker con progreso por línea de pip, elige la variante de CUDA según el controlador y falla explícito si ninguna entra. Sólo puede reemplazar lo que instaló el motor (`sincro-runtime.json`). Medido con la red real el 21 de agosto de 2026: 3,80 GB, `cu130`, PyTorch importado de verdad al terminar. Ver D-076, D-077 y D-078. |
+| Token de Hugging Face en la interfaz | ✅ | El modelo de transcripción es un repositorio restringido y la descarga era siempre anónima. Campo en Configuración › Modelos guardado en Credential Manager, que nunca vuelve al renderer. Ver D-080. |
 | Benchmark real RTX 3070 10 min | ✅ | 4.614 MiB pico, 59 s. |
 | Benchmark real 35 min | ✅ | 2 de agosto de 2026: 434 cues, pico 5.234 MiB, SRT válido, ~7× tiempo real. Ver `TESTING_AND_VALIDATION.md`. |
 | Benchmark real 60–90 min | ⬜ | El material disponible llega a 35 min; la puerta de Fase 3 sigue abierta. |
@@ -137,7 +139,7 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Desplazar todos los tiempos | ✅ | Con límites. |
 | Undo/redo | ✅ | Hasta 100 estados. |
 | Explicación clara de avisos | ✅ | Medida, límite y recomendación. |
-| Separación mínima profesional entre cues | ⬜ | El contrato garantiza 1 ms y el compositor lo produce con habla continua; el estándar de entrega son ~80 ms. Medido: 43 de 78 pares por debajo en la muestra real en inglés, invisibles para el QA propio. Ver P1-18. |
+| Separación mínima profesional entre cues | ✅ | Cerrado el 9 de agosto de 2026. Es un tercer parámetro de recomposición junto a caracteres por línea y líneas por cue, con 80 ms de fábrica, y se abre recortando el final del cue anterior y nunca retrasando el inicio del siguiente. Antes: 43 de 78 pares clavados en 1 ms en la muestra real en inglés, invisibles para el QA propio. Con `--gap 1` la salida reproduce byte a byte lo ya entregado. Ver P1-18, P1-19 y D-029. |
 | Marcar aviso como revisado | ⬜ | No hay estado editorial persistente. |
 | Edición por palabra | ➖ | No requisito inicial. |
 | Proyecto persistente/versiones | ⬜ | Se guardan copias, no una entidad proyecto editable. |
@@ -168,15 +170,15 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Elemento | Estado | Observación |
 | --- | --- | --- |
 | SQLite WAL | ✅ | Esquema v1. |
-| Riesgo de `node:sqlite` | 🧪 | El runtime aún emite `ExperimentalWarning`; evaluar compatibilidad/alternativa antes de empaquetar. |
+| Riesgo de `node:sqlite` | 🧪 | La condición «evaluar antes de empaquetar» ya no aplica: se empaquetó igual y el NSIS lleva la cola dentro. Node 24.18 ya no emite `ExperimentalWarning` al cargarlo, comprobado el 23 de agosto de 2026; queda por comprobar el Node de Electron y sigue sin haber alternativa decidida si la API cambia. |
 | Restauración de running→pending | ✅ | Al abrir. |
 | Un trabajo a la vez | ✅ | Política GPU. |
 | Continúa tras un error | ✅ | Cola secuencial. |
 | Editar configuración por archivo | ✅ | Motor, pista/canal, idioma, traducción, outputs y layout. |
 | Detener cola | ✅ | Cancela activo y conserva pendientes. |
 | Reintentar fallo | 🧪 | Se puede devolver/editar a pendiente; falta UX dedicada de retry. |
-| Migraciones futuras | ⬜ | Sólo creación versión 1. |
-| Historial/log por trabajo | 🧪 | `run.json` y benchmark, no visor persistente completo. |
+| Migraciones futuras | ✅ | Versión de esquema, migraciones en orden y copia previa desde el 9 de agosto de 2026; el orden es bloqueo → copia → migración, y una copia que no llega a migrarse se descarta en vez de quedar huérfana. Ver P1-12 y D-031. |
+| Historial/log por trabajo | ✅ | Desde el 10 de agosto de 2026 cada trabajo escribe líneas JSON con sus etapas, checkpoints, reintentos de la política de memoria y el fallo final, con visor y exportación en Configuración › General y techo propio (1 MiB por trabajo, anillo de 50). Ver P1-12. |
 | Prioridades/agendamiento | ➖ | No requerido. |
 
 ### Exportación
@@ -192,10 +194,10 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Carpeta Sincro | ✅ | Destino predeterminado. |
 | Subtítulos blandos en copia | ✅ | Sin recodificar A/V. |
 | Original + traducción en copia | ✅ | Dos tracks cuando hay una traducción. |
-| Exportar audio original | ⬜ | Falta. |
+| Exportar audio original | 🧪 | Núcleo hecho (P1-06): `buildAudioExportPlan` copia la pista sin recodificar y **declara en el tipo** cuándo no pudo —extraer un canal suelto obliga a rehacer el audio—. Falta cablearlo a la interfaz. |
 | Múltiples idiomas en un trabajo | ⬜ | Falta contrato/UI/cola. |
-| TTML/iTT y EBU-STL | ⬜ | Reclasificados desde “evaluar” a requisito: son los formatos que exigen las plataformas grandes. Ver P1-16 y `PRODUCT_STRATEGY.md`. |
-| ASS/SSA | ⬜ | Entra con P1-16; sin estilos avanzados en la primera versión. |
+| TTML/iTT y EBU-STL | 🧪 | Serializadores escritos y probados (D-081), **sin cablear a la exportación** y sin abrirse todavía en una herramienta profesional, que es lo que pide la aceptación de P1-16. |
+| ASS/SSA | 🧪 | Serializador escrito y probado, sin estilos avanzados (D-081). **Sin cablear a la exportación.** |
 | MKS/IMSC | ➖ | Evaluar según usuarios/NLE. |
 | Subtítulos quemados | ➖ | Contradice “sin recodificar”; sólo como modo explícitamente separado, nunca por defecto. |
 | Perfiles de QC con nombre y reporte exportable | ✅ | Tres perfiles de fábrica, perfiles propios editables y persistentes, severidad por perfil, y reporte en CSV, JSON y PDF. Ver P1-14 y D-034. |
@@ -226,7 +228,7 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Detección/recomendación de diálogo | ✅ | Compartida. |
 | Restaurar pistas tras fallo | ✅ | `finally`. |
 | Offset desde cabezal | ✅ | Incluye drop-frame en Resolve. |
-| Resolve Workflow Integration | 🧪 | Instalable y validado; necesita prueba editorial final repetible. |
+| Resolve Workflow Integration | 🧪 | Instalable y validado. Desde el 20 de agosto de 2026 **viaja dentro del instalador** y se instala desde Configuración › General —no durante la instalación, porque el script exige el SDK de Resolve—; antes la integración entera era inalcanzable sin el repositorio (D-075). Necesita prueba editorial final repetible. |
 | Colocar el SRT en la pista de subtítulos | 🧪 | Colocación medida sobre Resolve Studio 20.2.1 y probada contra un doble en las seis hipótesis de inserción; coloca sobre la pista 1 aunque tenga trabajo del usuario y retira sólo lo suyo por identidad (D-039, D-041). Las marcas In/Out no se escriben nunca (D-044). **Elegir el fotograma es imposible con esta API** y está cerrado midiendo (D-045): caen al final de la timeline, y por eso existe el clon: cuando caen ahí, el plugin **clona la timeline con los cues ya en su sitio** editando el DRT y verificando cue por cue antes de limpiar el original, que queda de respaldo (D-050/D-051). Falta la pasada editorial repetible. |
 | Contrato de versión del puente NLE | ✅ | El plugin comprueba `contract` antes de renderizar; una app anterior se dice en una frase (D-042). |
 | Ventana ligada a Resolve | ✅ | No queda sobre otras apps; se ajusta al contenido en las dos direcciones y sólo la lista de pistas se desliza. |
@@ -234,7 +236,7 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Opciones de subtítulos en el panel | ✅ | Caracteres por línea, líneas por cue y separación mínima por el contrato 4, al mismo compositor que usa la aplicación; fuera de rango no se recorta en silencio (D-052 E). |
 | Precisión decidida desde el panel | ✅ | Desplegable más casilla de bajar la precisión, con la pregunta previa del `preflight` cuando de verdad hay algo que decidir (D-047, D-052 A). |
 | Premiere UXP 25.6+ | 🧪 | Bundle/validación estática; falta cargarlo en Premiere real. |
-| Insertar cues automáticamente | 🧪 | En Resolve sí: `AppendToTimeline` con el SRT crea un TimelineItem por cue (medido, 481 → 497). Lo que la API **no** permite es elegir dónde caen —ignora `trackIndex` y `recordFrame`— ni mover un elemento ya colocado, así que caen al final. La posición exacta se consigue **clonando la timeline** con los cues movidos dentro del DRT (D-050/D-051), no con otra llamada de la API. En Premiere sigue siendo importar al bin. |
+| Insertar cues automáticamente | 🧪 | En Resolve sí: `AppendToTimeline` con el SRT crea un TimelineItem por cue (medido, 481 → 497). Lo que la API **no** permite es elegir dónde cae **un clip de subtítulo** —ignora `trackIndex` y `recordFrame`— ni mover un elemento ya colocado, así que caen al final. La posición exacta de los cues nativos se consigue **clonando la timeline** con ellos movidos dentro del DRT (D-050/D-051), no con otra llamada de la API. La prohibición no vale para un clip de **vídeo**: con un rótulo Text+ `recordFrame` sí manda desde este mismo puente, medido con desvío cero y sin ripple (D-072, D-073). Ver P1-23. En Premiere sigue siendo importar al bin. |
 | Final Cut Pro/FCPXML | ➖ | Requiere macOS. |
 | Avid | ➖ | Empezar por SRT/AAF si se prioriza. |
 
@@ -243,22 +245,22 @@ Corte del estado: **1 de agosto de 2026**. Este documento es la lista de control
 | Elemento | Estado | Observación |
 | --- | --- | --- |
 | Icono | ✅ | ICO y lanzador. |
-| FFmpeg distribuible (LGPL) | 🧪 | Mecanismo de sidecar y detección de licencia listos y probados; los binarios LGPL todavía no existen. El binario actual es GPL-3.0 y sólo sirve para desarrollo. Ver P0-09 y D-025. |
+| FFmpeg distribuible (LGPL) | ✅ | Los binarios existen: FFmpeg y ffprobe `n7.1.1` compilados desde fuente en `sidecars/ffmpeg/win32-x64/`, con `--disable-gpl --disable-version3 --disable-nonfree` y enlazado estático, comprobado el 23 de agosto de 2026 sobre el propio binario. `resolveMediaBinary` los prioriza y el paquete no lleva `ffmpeg-static`. Falta la variante `darwin-arm64`, que espera a MAC-1. Ver P0-09 y D-025. |
 | Lanzador local | 🧪 | Depende del repo/build/dependencias. |
-| Instalador autónomo | ⬜ | Bloqueador principal. |
-| Firma de código | ⬜ | Bloqueador de confianza en Windows. |
-| Python/FFmpeg incluidos | ⬜ | El usuario actual necesita entorno de desarrollo. |
-| Modelos descargables postinstalación | ⬜ | Diseño del blueprint, no producto actual. |
-| Updater | ⬜ | Falta. |
-| Desinstalador/limpieza seleccionable | ⬜ | Falta. |
+| Instalador autónomo | 🧪 | `pnpm package` produce `Sincro Studio Setup 0.0.1.exe`, 113 MB. Desde el 23 de agosto de 2026 una instalación **puede transcribir**, y antes no (D-079, D-080). Falta la firma y el recorrido pulsado a mano en un Windows limpio de verdad. Ver P0-02. |
+| Firma de código | ⬜ | Bloqueador de confianza en Windows: hace falta un certificado. Hasta entonces SmartScreen avisa. |
+| Python/FFmpeg incluidos | 🧪 | FFmpeg y ffprobe viajan dentro del instalador como sidecars. Python **no**: con torch serían casi 4 GB, así que se descarga desde Configuración › Modelos después de instalar. El usuario final ya no necesita entorno de desarrollo, pero sí una descarga inicial de unos 10 GB —3,8 de motor y ~6 de modelos obligatorios— y quedan sin medir la conexión cortada, el equipo sin tarjeta NVIDIA y el controlador viejo que obligue a bajar a `cu118`. |
+| Modelos descargables postinstalación | ✅ | Es el producto actual, no el diseño del blueprint: Configuración › Modelos con estado por modelo, descarga reanudable con `sha256`, cancelación, reparar, eliminar y campo para el token de Hugging Face. Ver P0-03 y D-080. |
+| Updater | ⬜ | Falta. No hay `autoUpdater` ni canal de publicación. |
+| Desinstalador/limpieza seleccionable | 🧪 | El NSIS instala y desinstala por usuario, sin pedir administrador, y `deleteAppDataOnUninstall: false` conserva subtítulos, cola y modelos a propósito. Lo que no existe es la limpieza **seleccionable al desinstalar**: la selección vive dentro de la aplicación, en Configuración › Disco (P1-11), y quien desinstala no pasa por ahí. |
 | Diagnóstico redactado | ✅ | Exportable JSON. |
 | Logs estructurados/visor | ✅ | Registro JSONL por trabajo, redactado al escribir, con visor y exportación en Configuración › General desde el 10 de agosto de 2026. La cabecera de lo exportado lleva la versión (D-081). Ver P1-12. |
 | Crash reporting opt-in | ➖ | No existe; decidir con política de privacidad. |
 | Telemetría | ➖ | No existe; no añadir sin consentimiento/diseño. |
-| Clean-machine E2E | ⬜ | Puerta de salida Fase 6. |
-| CSP/dependency audit/SBOM | ⬜ | Requerido antes de beta. |
-| Política y UI de limpieza de caché | ⬜ | Riesgo para archivos largos/modelos. |
-| Windows x64 | 🧪 | Desarrollo objetivo; falta instalador limpio. |
+| Clean-machine E2E | 🧪 | Puerta de salida Fase 6, con la parte automatizable ya hecha: `pnpm verify:package` da 20/20 sobre el paquete construido. No es una instalación limpia completa —el propio informe enumera lo que no cubre— y sigue faltando la VM sin Node, Python ni FFmpeg. Ver P0-06 y D-075. |
+| CSP/dependency audit/SBOM | ✅ | Auditoría cerrada el 2 de agosto de 2026: control de navegación en `window-security.ts`, CSP con `base-uri` y `form-action` declarados, `pnpm audit --prod` sin vulnerabilidades y `pnpm legal` generando `dist-legal/sbom.json` y `THIRD-PARTY-NOTICES.md` desde el árbol real de producción, que viaja dentro del instalador. Ver P0-07. |
+| Política y UI de limpieza de caché | ✅ | Configuración › Disco con uso por categoría, plan previo con recuento y bytes, confirmación explícita y caducidad automática apagada de fábrica. Lo que está en uso por un trabajo vivo no se ofrece ni marcando la casilla. Ver P1-11 y D-032/D-033. |
+| Windows x64 | 🧪 | Es la plataforma de desarrollo y ya tiene instalador; lo que falta es la firma y una instalación limpia pulsada a mano de punta a punta. |
 | macOS Apple Silicon | 🧪 | **No hay versión de Mac todavía.** MAC-0 (portabilidad estructural) está completo y ningún contrato asume ya CUDA, pero nada se ha ejecutado en hardware Apple: MPS no está medido y no existe empaquetado arm64. Es un carril planificado, no una versión parcial: portabilidad estructural ahora, spike temprano y motor MPS después de estabilizar contratos. Ver `MACOS_APPLE_SILICON_PLAN.md`. |
 | Intel Mac/Linux | ➖ | No son objetivos del primer port. |
 
@@ -373,6 +375,8 @@ la puntuación como defecto dominante. Sin referencia humana: no hay WER. Detall
 
 El propio informe termina enumerando lo que **no** cubre, para que nadie lo lea como una instalación limpia completa.
 
+**Corregido el 20 de agosto de 2026** (D-075), y es la clase de fallo que esta comprobación existe para no tener: la propia comprobación tenía dos. `--user-data-dir` se ignoraba, así que desde el 2 de agosto llevaba ejecutando el paquete **contra los datos reales del usuario** en vez de contra un perfil vacío; y no se leía lo que la aplicación decía al morir. Con los dos arreglados da 20/20.
+
 
 **Motivo:** valida la distribución, no sólo el repo.  
 **Recorrido:** instalar → onboarding/modelos → importar → pista/canal → transcribir → traducir opcional → revisar → exportar → abrir SRT/copia en herramienta externa → reiniciar y reabrir cola.  
@@ -390,7 +394,7 @@ El propio informe termina enumerando lo que **no** cubre, para que nadie lo lea 
 
 **Riesgos residuales declarados, no disimulados:** yt-dlp resuelve y sigue redirecciones que no pasan por el filtro de redes privadas; y no se resuelve `realpath` antes de comparar contra las rutas aprobadas.
 
-**Falta:** el certificado de firma de código, y la retención automática de checkpoints y artefactos (P1-11).
+**Falta:** el certificado de firma de código. La retención automática de checkpoints y artefactos, que aquí quedó anotada como pendiente, se cerró con P1-11 el 10 de agosto de 2026.
 
 #### P0-08 — Licencia comercial de los modelos — ✅ completado el 1 de agosto de 2026
 
@@ -664,17 +668,19 @@ Sin añadir nuevas funciones visibles, el orden más seguro es:
 
 ~~1. P0-08 licencia comercial de los modelos.~~ Hecho: los modelos están limpios; apareció P0-09 en su lugar.  
 ~~2. P0-01 línea base Git.~~ Hecho: `baseline-0.0.1`.  
-~~3. P0-00 portabilidad estructural Apple Silicon.~~ Hecho.
+~~3. P0-00 portabilidad estructural Apple Silicon.~~ Hecho.  
+~~4. P0-09 sustituir FFmpeg por una compilación LGPL.~~ Hecho el 2 de agosto de 2026: `n7.1.1` sin `--enable-gpl` en `sidecars/ffmpeg/win32-x64/`. Falta la variante `darwin-arm64`, que espera a MAC-1.  
+~~5. Diseñar P0-02 y P0-03 juntos: paquete base pequeño + modelos descargables reutilizables en ambas plataformas.~~ Hecho, y en ese orden: P0-03 completo el 2 de agosto de 2026, y el instalador NSIS de 113 MB descarga después su motor (3,80 GB) y sus modelos. **De P0-02 sigue faltando la firma de código**, que no depende de diseño sino de un certificado.
 
-1. P0-09 sustituir FFmpeg por una compilación LGPL. Bloquea la distribución comercial y conviene resolverlo antes de diseñar el instalador, no después.
-2. Diseñar P0-02 y P0-03 juntos: paquete base pequeño + modelos descargables reutilizables en ambas plataformas.
-5. Ejecutar MAC-1 en cuanto exista acceso a un Mac Apple Silicon.
-6. MAC-2 motor local MPS. Es la puerta que confirma o tumba el posicionamiento comercial; no publicar el titular “nativo en Mac” antes de cerrarla.
-7. P0-05 escenarios de recuperación antes de una prueba larga cara y antes de cobrar.
-8. P0-04 corpus y benchmarks reales; MAC-2 usa el mismo corpus al portar modelos.
-9. P0-06 clean-machine E2E y P0-07 seguridad/firma por plataforma.
-10. P1-13 a P1-17, que son las funciones que definen el producto vendible.
-11. Luego el resto de P1 y MAC-3 según la estabilidad y el feedback de beta.
+El orden que queda, sin tocar prioridades:
+
+1. Ejecutar MAC-1 en cuanto exista acceso a un Mac Apple Silicon.
+2. MAC-2 motor local MPS. Es la puerta que confirma o tumba el posicionamiento comercial; no publicar el titular “nativo en Mac” antes de cerrarla.
+3. P0-05 escenarios de recuperación antes de una prueba larga cara y antes de cobrar.
+4. P0-04 corpus y benchmarks reales; MAC-2 usa el mismo corpus al portar modelos.
+5. P0-06 clean-machine E2E y P0-07 seguridad/firma por plataforma.
+6. P1-13 a P1-17, que son las funciones que definen el producto vendible.
+7. Luego el resto de P1 y MAC-3 según la estabilidad y el feedback de beta.
 
 ## 5. Definición de terminado para cualquier tarea
 
@@ -701,12 +707,12 @@ Tiene además un efecto colateral que conviene entender: como la salida propia s
 
 ### Anotado el 18 de agosto de 2026, a petición del usuario
 
-Lista corta de lo que quedó pendiente mientras se arreglaba el plugin de Resolve, por orden de lo que más desbloquea. No está empezado ninguno.
+Lista corta de lo que quedó pendiente mientras se arreglaba el plugin de Resolve, por orden de lo que más desbloquea. Ninguno estaba empezado ese día. Los dos primeros ya están cerrados; se dejan tachados y no borrados, porque lo que se pensó entonces explica por qué se priorizó así.
 
-1. **P0-08 · Licencia comercial de los modelos.** Es leer y decidir, cuesta poco y bloquea el precio: sin saber bajo qué licencia se puede vender lo que producen Cohere y Qwen no hay tarifa ni beta. Es el único de la lista que bloquea decisiones de negocio.
-2. **Instalador autónomo.** `Sincro Studio.exe` depende de `dist`, `node_modules`, Electron y el Python del repositorio. Mientras siga así no se le puede dar a nadie, ni a un tester. Es la distancia real entre «funciona en el equipo de desarrollo» y «producto».
-3. **Matriz de duraciones real (2/10/60/90 min, OOM, recuperación).** Es la puerta de la fase 0 y sigue abierta: hay 10 min reales y un MP4 sintético de 61, pero no una hora real de punta a punta.
-4. **P1-20 · El compositor separa los caracteres CJK con espacios** (`字 字 字`). Tipografía incorrecta en chino, japonés y coreano.
+~~1. **P0-08 · Licencia comercial de los modelos.** Es leer y decidir, cuesta poco y bloquea el precio: sin saber bajo qué licencia se puede vender lo que producen Cohere y Qwen no hay tarifa ni beta. Es el único de la lista que bloquea decisiones de negocio.~~ **Ya estaba hecho al escribirse esta lista**, y ése es el aviso: P0-08 se cerró el 1 de agosto de 2026 y los cinco modelos permiten uso comercial y redistribución (`MODEL_AND_BINARY_LICENSES.md`). El bloqueador de esa familia era el FFmpeg GPL, y es P0-09, cerrado el 2 de agosto.
+~~2. **Instalador autónomo.** `Sincro Studio.exe` depende de `dist`, `node_modules`, Electron y el Python del repositorio. Mientras siga así no se le puede dar a nadie, ni a un tester. Es la distancia real entre «funciona en el equipo de desarrollo» y «producto».~~ **Hecho:** `pnpm package` produce un NSIS de 113 MB que no depende del repositorio, y desde el 23 de agosto de 2026 una instalación puede transcribir de verdad (D-079, D-080). El lanzador de la raíz sigue siendo lo que era, pero ya no es el único camino. Falta la firma de código.
+3. **Matriz de duraciones real (2/10/60/90 min, OOM, recuperación).** Es la puerta de la fase 0 y **sigue abierta**: no hay una hora real de punta a punta, sólo un MP4 sintético de 61 min. La lista se quedó corta al escribirse en un detalle que conviene no perder: el material real medido no son 10 min sino 35 —curso de chocolatería, 2 de agosto de 2026, 434 cues— y hay además 6,5 min reales en inglés. Lo que falta son 60 y 90 y el audio difícil, no el punto de partida.
+4. ~~**P1-20 · El compositor separa los caracteres CJK con espacios** (`字 字 字`). Tipografía incorrecta en chino, japonés y coreano.~~ Hecho el 23 de agosto de 2026 (D-081). Y el coreano resultó ser la excepción: el hangul parte líneas entre sílabas pero **sí** separa palabras con espacio, así que pegarlo habría roto uno de los tres idiomas que el arreglo salvaba.
 5. **Riesgo de retención de artefactos.** El SRT que entrega el plugin vive en `artifacts\<uuid>\`, una carpeta con política de caducidad. Está apagada de fábrica, pero encenderla rompería el clip que quedó en el proyecto. La Ruta B lo reduce a la mitad: los cues del **clon** van embebidos en la timeline y no dependen del archivo. Lo que sigue apuntando a `artifacts\` es el clip SRT que queda importado en el Media Pool, porque colocar exige importarlo y el plugin no lo retira.
 
 #### P1-21 — Colocación exacta del subtítulo: plan de workaround (18 de agosto de 2026)
@@ -783,7 +789,9 @@ Hoy el panel sólo elige idioma, motor y precisión; el resto de la composición
 
 **Sin verificar todavía, y hace falta el usuario:** el icono visible en su bandeja de notificaciones, que el motor muera al cerrar él Resolve, y una pasada completa con las opciones del panel puestas.
 
-#### P1-23 — Dos formas de colocar: subtítulos nativos y/o rótulos Text+ (decidido el 18 de agosto de 2026; SIN EJECUTAR, se mide antes)
+#### P1-23 — Dos formas de colocar: subtítulos nativos y/o rótulos Text+ — 🧪 los rótulos se colocan con desvío cero y sin ripple; lo que no entra es el TEXTO
+
+**Decidido el 18 de agosto de 2026 y ejecutado desde entonces.** Lo de abajo es el registro completo, en orden, incluidas las conclusiones que se cayeron por el camino. Para el estado de hoy sin leerlo entero, el resumen está al final.
 
 **Lo que abrió esto:** AutoSubs, el plugin más usado del nicho ([tmoroney/auto-subs](https://github.com/tmoroney/auto-subs), MIT). Leído su `autosubs_core.lua`: **no usa la pista de subtítulos**. Coloca rótulos **Text+ en una pista de vídeo** con `mediaPool:AppendToTimeline({{ mediaPoolItem = plantilla, mediaType = 1, startFrame = 0, endFrame = dur, recordFrame = posición, trackIndex = n }})` —y ahí `recordFrame` **sí manda**— y luego inyecta el texto de cada cue por Fusion: `GetFusionCompByIndex(1)` → `FindToolByID("TextPlus")` → `SetInput("StyledText", texto)`.
 
@@ -815,9 +823,25 @@ Hoy el panel sólo elige idioma, motor y precisión; el resto de la composición
 
 **Selector «Cómo colocar» en el panel, hecho el 19 de agosto de 2026** (D-061): pista de subtítulos —con el aviso de que la timeline se sustituye por una copia— o rótulos Text+ *(en pruebas)*. El modo viaja en la petición y el panel dice al terminar si los rótulos no estaban disponibles. **Lo que queda para que los rótulos sean reales:** (1) confirmar que se les puede escribir el texto —la sonda del panel ya lo intenta sola en «Sincro test», y `scripts/resolve-fusion-probe.py` sigue disponible como segunda vía desde `Workspace > Scripts`—; (2) empaquetar una plantilla Text+ que se pueda importar al Media Pool, porque un rótulo insertado no tiene `MediaPoolItem`; (3) colocarlos en bloque con `AppendToTimeline` y `recordFrame`, que para un clip de vídeo sí manda.
 
-**Estado al 20 de agosto de 2026.** El modo rótulos **transcribe y no coloca nada**: deja el SRT en el Media Pool y no toca la timeline. El aviso del desplegable lo prometía al revés —decía «esta pasada colocará subtítulos»— y por eso el usuario lo reportó como que no transcribía; corregido, con prueba que lo sujeta (D-065). Las sondas ahora corren **antes** de la salida temprana del modo, distinguen «este clip no tiene composición» de «el puente no trae el método», y llaman en vez de enumerar. **Falta una pasada del usuario** en «Sincro test» con un Text+ en una pista de vídeo: eso es lo único que separa la vía de estar construida o enterrada.
+**Estado intermedio del 20 de agosto de 2026, superado ese mismo día** —se conserva porque explica de dónde salió el motor de rótulos. El modo rótulos **transcribía y no colocaba nada**: dejaba el SRT en el Media Pool y no tocaba la timeline. El aviso del desplegable lo prometía al revés —decía «esta pasada colocará subtítulos»— y por eso el usuario lo reportó como que no transcribía; corregido, con prueba que lo sujeta (D-065). Las sondas ahora corren **antes** de la salida temprana del modo, distinguen «este clip no tiene composición» de «el puente no trae el método», y llaman en vez de enumerar. Faltaba entonces **una pasada del usuario** en «Sincro test» con un Text+ en una pista de vídeo, que era lo único que separaba la vía de estar construida o enterrada. Esa pasada se hizo: ver el cierre de este item.
 
-**Medido el 20 de agosto de 2026** (D-066): `resolve.Fusion()` **no** es la puerta —no trae `GetCurrentComp` ni `GetCompList`—, pero `GetFusionCompCount` y `GetFusionCompByIndex` **sí existen sobre el `TimelineItem`** y contestan (cero, y el `errorCode:6` de Resolve, sobre clips que no son rótulos). Se entra por el clip, como AutoSubs, no por `Fusion()`. Con el Text+ ya puesto (D-067): la **composición de Fusion llega entera** —`AddTool`, `FindTool`, `FindToolByID`, `GetToolList`, `Execute`— y `FindToolByID("TextPlus")` devuelve la herramienta. Falla sólo el último palmo: `SetInput` no responde sobre ella. **Y el segundo camino escribió** (D-068): `herramienta.StyledText = texto` deja el texto puesto, comprobado releyendo y medido dos veces. La entrada de Fusion es una **propiedad**, no una llamada; preguntar por `SetInput` era preguntar mal. La vía de los rótulos Text+ es construible desde el panel, y **el motor está construido** (D-070): `plugins/shared/nle-rotulos.cjs`, con 12 pruebas propias en `tests/resolve-rotulos.test.ts`. Coloca cada cue en su fotograma sobre una pista de vídeo nueva llamada `Sincro · Rótulos`, sin copiar la timeline y sin tocar nada del usuario; el **primer rótulo es la sonda** —se relee dónde cayó y si falla se retira todo—; la tanda anterior se retira antes de poner la nueva; y el texto va por la propiedad, entre `Lock` y `Unlock`, uno por rótulo. **Implementado y probado automáticamente; falta la primera pasada con Resolve delante.** Revisado contra el código de AutoSubs el 20 de agosto de 2026 (D-072): el `clipInfo` lleva rango —`startFrame: 0`, `endFrame` en fotogramas de la plantilla—, los huecos de menos de un segundo se cierran para que el rótulo no parpadee, la pista de destino se desbloquea antes de colocar y se vuelve a bloquear, la herramienta de texto se busca primero por el nombre `Template`, y el repintado de la timeline se fuerza moviendo el cabezal en vez de con `Lock`/`Unlock`.
+**Medido el 20 de agosto de 2026** (D-066): `resolve.Fusion()` **no** es la puerta —no trae `GetCurrentComp` ni `GetCompList`—, pero `GetFusionCompCount` y `GetFusionCompByIndex` **sí existen sobre el `TimelineItem`** y contestan (cero, y el `errorCode:6` de Resolve, sobre clips que no son rótulos). Se entra por el clip, como AutoSubs, no por `Fusion()`. Con el Text+ ya puesto (D-067): la **composición de Fusion llega entera** —`AddTool`, `FindTool`, `FindToolByID`, `GetToolList`, `Execute`— y `FindToolByID("TextPlus")` devuelve la herramienta. Falla sólo el último palmo: `SetInput` no responde sobre ella. **Y el segundo camino pareció escribir** (D-068): `herramienta.StyledText = texto` daba el texto por puesto al releerlo. **Eso resultó ser un falso positivo y D-068 quedó anulado en su conclusión** (D-073): se releía **el mismo objeto** al que se acababa de escribir, y si el puente entrega un envoltorio de JavaScript eso coincide siempre, haya llegado a Fusion o no; releyendo sobre una herramienta pedida de nuevo a la composición, la escritura da negativo. Lo que sí se conserva de D-068 es el método: la entrada de Fusion es una **propiedad**, no una llamada, y preguntar por `SetInput` era preguntar mal. La vía de los rótulos Text+ es construible desde el panel, y **el motor está construido** (D-070): `plugins/shared/nle-rotulos.cjs`, con 12 pruebas propias en `tests/resolve-rotulos.test.ts`. Coloca cada cue en su fotograma sobre una pista de vídeo nueva llamada `Sincro · Rótulos`, sin copiar la timeline y sin tocar nada del usuario; el **primer rótulo es la sonda** —se relee dónde cayó y si falla se retira todo—; la tanda anterior se retira antes de poner la nueva; y el texto se intenta por la propiedad, uno por rótulo. Revisado contra el código de AutoSubs el 20 de agosto de 2026 (D-072): el `clipInfo` lleva rango —`startFrame: 0`, `endFrame` en fotogramas de la plantilla—, los huecos de menos de un segundo se cierran para que el rótulo no parpadee, la pista de destino se desbloquea antes de colocar y se vuelve a bloquear, la herramienta de texto se busca primero por el nombre `Template`, y el repintado de la timeline se fuerza moviendo el cabezal en vez de con `Lock`/`Unlock`.
+
+**Cierre: lo medido en la máquina del usuario el 20 de agosto de 2026** (D-073). La pasada con Resolve delante ocurrió, y separa limpiamente lo que funciona de lo que no:
+
+```text
+SONDA · dónde cayó el primer rótulo · pedido: 7416 · cayoEn: 7416 · desvío: 0 · "en su sitio"
+SONDA · ¿se movió el primero al llegar el segundo? · primeroSigueIgual: true
+ROTULOS · todos colocados · {"colocados":57,"pedidos":57,"pista":4}
+```
+
+**La colocación está resuelta:** `recordFrame` manda desde el Workflow Integration con desvío cero, no ripplea, ninguna otra pista se movió, y el `clipInfo` **con rango** no mató a Resolve —lo que confirma que la lápida del SIGABRT valía sólo para el clip de subtítulo—. Es exactamente lo que el usuario pidió: sin clonar la timeline y sin mover nada suyo.
+
+**Lo que sigue abierto es el texto, y hay que decirlo sin adornos: `escritos: 0` en todas las pasadas.** La herramienta se encuentra —`FindTool("Template")`, `FindToolByID("TextPlus")`— y el valor no llega a Fusion. Medidas en negativo: la propiedad `herramienta.StyledText`, `SetInput` (no existe sobre esa herramienta), `comp.Execute` (`Parse - Unknown object type detected for key:result`) y la relectura por `SetData`/`GetData`. Quedan dos puertas abiertas en el código y **sin medir todavía**, las que toman ruta de archivo en vez de cadena: `comp.RunScript` y `comp.ExecuteFile`. Que `GetData` tampoco devuelva nada apunta a que el guion muere antes de ejecutarse, y entonces ninguna de las tres serviría. **La vía que queda si las seis fallan** es la de AutoSubs: empaquetar la plantilla como `.drb` con el texto resuelto por una macro e importarla con `ImportFolderFromFile`; ellos escriben con `SetInput` porque corren como script de Resolve, que es otro contexto.
+
+Dos correcciones de comportamiento salieron de la misma pasada: **no se devuelve al usuario a la página Deliver** —el render la abre, así que leerla como «donde estaba» se realimenta pasada a pasada— y **se avisa cuando no hay marcas In/Out**, porque una pasada suya empezó en el cabezal (fotograma 8174) con el material empezando en el 7416, los rótulos cayeron exactos setecientos cincuenta fotogramas más tarde y él lo vivió como un fallo de los rótulos.
+
+**Resumen del estado de las dos vías:** la de subtítulos nativos coloca y consigue el fotograma clonando la timeline (P1-21); la de rótulos Text+ coloca al fotograma en la timeline del usuario sin clonar nada, **pero los rótulos salen sin texto**, así que todavía no se le puede ofrecer como forma de entregar. El selector del panel ya existe y marca esa opción *(en pruebas)*.
 
 **Idea guardada, a revisar (pedida por el usuario):** cuando la vía sea el clon, acercarlo a «no se movió nada» con dos llamadas que la API sí tiene y el plugin hoy no usa: `Project.SetCurrentTimeline(clon)` para dejarlo dentro, y `Timeline.SetName()` para **intercambiar los nombres** —primero la original pasa a «X · sin subtítulos», que libera el nombre, y entonces el clon puede llamarse «X»—. Renombrar la timeline del usuario es meter mano en su proyecto: opcional, apagado de fábrica y anunciado. Y antes hay que comprobar qué sobrevive al viaje DRT (etalonaje, Fusion, marcadores, banderas), porque en cuanto el clon pasa a ser «la» timeline ese riesgo deja de estar amortiguado.
 

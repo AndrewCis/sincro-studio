@@ -7,11 +7,13 @@ import {
   FRAME_RATE_RANGE,
   isMinGapMode,
   isUsableFrameRate,
+  joinTokens,
   MIN_GAP_RANGE_MS,
   minGapForFrameRate,
   parseSrt,
   readingCharacterCount,
   resolveMinGap,
+  serializeSrt,
   subtitleReadingSpeed,
   validateCues,
   wrapWords
@@ -492,4 +494,171 @@ test("componer a 24 fps abre los dos fotogramas que con 80 ms se quedaban cortos
     .map((cue, index) => cue.startMs - a80.cues[index]!.endMs)
     .filter((separacion) => separacion < 83);
   assert.ok(cortas.length > 0, "sin este trabajo, entregar a 24 fps con 80 ms deja pares cortos");
+});
+
+// ---------------------------------------------------------------------------
+// P1-20 · lo que se escribe seguido no se separa con espacios
+//
+// El alineador devuelve tokens y el compositor los unía siempre con `join(" ")`, así que un cue
+// chino salía «字 字 字 字». No es cosmético: es ortografía incorrecta en tres de los nueve idiomas
+// de la interfaz —un cliente japonés devuelve la entrega antes de leerla— y además inflaba la
+// longitud de la línea con espacios que nunca se escriben, de modo que el corte por ancho dejaba
+// fuera texto que cabía. Sin estas pruebas el defecto vuelve entero en la primera refactorización
+// del compositor, y en latino nadie lo notaría porque ahí no cambia nada.
+// ---------------------------------------------------------------------------
+
+/** Chino continuo: el material donde cada frontera entre tokens se escribe pegada. */
+const CHINO_TOKENS = ["今天", "天气", "很好", "我们", "一起", "去", "公园", "散步"];
+const chino: WordTiming[] = Array.from({ length: 48 }, (_, index) => ({
+  text: CHINO_TOKENS[index % CHINO_TOKENS.length]!,
+  startMs: index * 380,
+  endMs: index * 380 + 360
+}));
+
+/** Coreano: escritura que parte la línea entre sílabas pero separa las palabras con espacio. */
+const COREANO_TOKENS = ["안녕하세요", "여러분", "오늘은", "날씨가", "좋습니다"];
+const coreano: WordTiming[] = Array.from({ length: 30 }, (_, index) => ({
+  text: COREANO_TOKENS[index % COREANO_TOKENS.length]!,
+  startMs: index * 420,
+  endMs: index * 420 + 400
+}));
+
+test("dos tokens chinos contiguos se escriben pegados", () => {
+  assert.deepEqual(wrapWords(["今天", "天气", "很好"], 42, 2), ["今天天气很好"]);
+  assert.deepEqual(wrapWords(["中文", "字幕"], 42, 1), ["中文字幕"]);
+});
+
+test("el japonés se une sin espacios y la puntuación no los devuelve", () => {
+  assert.deepEqual(wrapWords(["今日", "は", "いい", "天気", "です"], 42, 2), ["今日はいい天気です"]);
+  // 。 y 「」 son `Script=Common`, y la prolongación katakana ー es letra pero también `Common`:
+  // mirar el último carácter a secas dejaría «世界。 今日» y «コーヒー を», que es el espacio en la
+  // palabra katakana más corriente que existe. Por eso el borde salta lo que no declara escritura.
+  assert.deepEqual(wrapWords(["世界。", "今日"], 42, 2), ["世界。今日"]);
+  assert.deepEqual(wrapWords(["こんにちは", "「世界」"], 42, 2), ["こんにちは「世界」"]);
+  assert.deepEqual(wrapWords(["コーヒー", "を", "飲む"], 42, 2), ["コーヒーを飲む"]);
+});
+
+test("el coreano conserva sus espacios: el hangul separa las palabras", () => {
+  // La trampa del arreglo, y el motivo de que exista `SPACED_WORD_SCRIPTS`. El hangul está en la
+  // detección de escrituras del control de calidad porque el coreano PARTE la línea entre sílabas,
+  // pero sí separa sus palabras con espacio (띄어쓰기). Unir sus tokens como los chinos habría roto
+  // uno de los tres idiomas que este trabajo salva, con la suite en verde.
+  assert.deepEqual(wrapWords(["안녕하세요", "여러분", "오늘은"], 42, 2), ["안녕하세요 여러분 오늘은"]);
+  const result = composeSubtitles(coreano, { mediaDurationMs: 20_000 });
+  assert.ok(result.cues.length > 0);
+  for (const cue of result.cues) {
+    assert.equal(cue.text, cue.words.map((word) => word.text).join(" "), "el coreano perdió sus espacios");
+    assert.equal(cue.lines.join(" "), cue.text);
+  }
+});
+
+test("la mezcla de latino y CJK conserva los espacios del tramo latino", () => {
+  // Sólo se pegan las fronteras donde las DOS escrituras escriben seguido. Pegarlo todo daría
+  // «Hola世界otra vez», que no es una palabra en ninguna de las dos escrituras; separarlo todo es el
+  // defecto que este trabajo arregla. En medio, el espacio corriente: es lo que hace el gremio y lo
+  // único que no pierde información, porque un SRT no sabe expresar el cuarto de cuadratín japonés.
+  assert.deepEqual(wrapWords(["Hola", "世界", "otra", "vez"], 42, 2), ["Hola 世界 otra vez"]);
+  assert.deepEqual(wrapWords(["世界", "Netflix", "字幕"], 42, 2), ["世界 Netflix 字幕"]);
+  // Limitación conocida, escrita aquí para que se sepa que es una decisión y no un descuido: una
+  // cifra no declara escritura, así que se une con espacio y sale «東京 2026 年» donde el chino
+  // escribiría «東京2026年». Es el lado conservador: un espacio de más se ve y se corrige a mano;
+  // dos palabras de idiomas distintos pegadas, no.
+  assert.deepEqual(wrapWords(["東京", "2026", "年"], 42, 2), ["東京 2026 年"]);
+});
+
+test("una línea china ya no cuenta los espacios que nadie escribe", () => {
+  // 21 tokens de dos caracteres son exactamente los 42 del perfil predeterminado: la línea entera.
+  const tokens = Array.from({ length: 21 }, () => "字幕");
+  const lines = wrapWords(tokens, DEFAULT_SUBTITLE_CONFIG.maxCharactersPerLine, 2);
+  assert.deepEqual(lines, ["字幕".repeat(21)]);
+  assert.equal(lines?.[0]?.length, DEFAULT_SUBTITLE_CONFIG.maxCharactersPerLine);
+  // Y éste es el número que medía el compositor viejo sobre los mismos tokens: 62 caracteres, 20 de
+  // ellos inventados. Con él, un cue que cabe en una línea se partía en dos y el recuento que el
+  // informe publica se iba casi un 50 % por encima de lo que el archivo escribe de verdad.
+  assert.equal(tokens.join(" ").length, 62);
+  // El corte sigue existiendo y sigue decidiéndose por ancho: 22 tokens son 44 caracteres y ya no
+  // caben en una línea, así que se reparten en dos sin que ningún espacio intervenga.
+  const dosLineas = wrapWords(Array.from({ length: 22 }, () => "字幕"), 42, 2);
+  assert.equal(dosLineas?.length, 2);
+  assert.deepEqual(dosLineas?.map((line) => line.length), [22, 22]);
+  assert.equal(dosLineas?.join(""), "字幕".repeat(22));
+});
+
+test("un cue chino compuesto cabe en el límite que el informe publica", () => {
+  const result = composeSubtitles(chino, { mediaDurationMs: 25_000 });
+  assert.ok(result.cues.length > 0);
+  for (const cue of result.cues) {
+    for (const line of cue.lines) {
+      assert.ok(line.length <= DEFAULT_SUBTITLE_CONFIG.maxCharactersPerLine, `línea de ${line.length}: ${line}`);
+      assert.equal(line.includes(" "), false, line);
+    }
+    // El texto del cue se une con la misma regla que sus líneas: si no, el control de calidad y el
+    // informe medirían unos espacios que ninguna línea del archivo escribe.
+    assert.equal(cue.text, cue.lines.join(""));
+  }
+  assert.equal(result.warnings.some((warning) => warning.code === "line_too_long"), false);
+});
+
+test("el latino puro compone exactamente como antes", () => {
+  // La comprobación fuerte son las pruebas de arriba: los tiempos capturados de `baseline-0.0.1` y
+  // los cortes de línea ya fijados fallarían si la unión de tokens se apartara de `join(" ")` en
+  // latino. Aquí queda escrita la propiedad concreta que las sostiene, para que el día que falle se
+  // sepa qué se rompió y no sólo que algún número cambió.
+  const result = composeSubtitles(words, { mediaDurationMs: 20_000 });
+  assert.ok(result.cues.length > 0);
+  for (const cue of result.cues) {
+    assert.equal(cue.text, cue.words.map((word) => word.text).join(" "));
+    assert.equal(cue.lines.join(" "), cue.text);
+  }
+  assert.deepEqual(wrapWords(["uno", "dos", "tres"], 15, 2), ["uno dos tres"]);
+});
+
+test("el recuento de lectura da lo mismo que daba: nunca contó los espacios", () => {
+  // Requisito explícito del arreglo. En latino los números no se mueven, y en CJK tampoco: es lo
+  // que permite quitar los espacios sin alterar una sola velocidad de lectura ya medida ni cambiar
+  // el veredicto del control de calidad sobre un archivo que ya se entregó.
+  assert.equal(readingCharacterCount("Hola, mundo!"), 9);
+  assert.equal(subtitleReadingSpeed("Hola, mundo!", 1_000), 9);
+  assert.equal(readingCharacterCount("字 字 字 字"), readingCharacterCount("字字字字"));
+  assert.equal(readingCharacterCount("字字字字"), 4);
+  assert.equal(subtitleReadingSpeed("字 字 字 字", 1_000), subtitleReadingSpeed("字字字字", 1_000));
+});
+
+test("un SRT entregado antes de este cambio se relee y se reescribe carácter a carácter", () => {
+  // Es la razón por la que esto NO necesita una bandera de compatibilidad como el `--gap 1` de
+  // P1-18: aquel cambio movía tiempos que una entrega ya había fijado, y el valor viejo seguía
+  // siendo una opción editorial legítima. Éste sólo cambia lo que se COMPONE de nuevo; un archivo
+  // con los espacios viejos conserva sus líneas al pasar por el estudio, por el control de calidad
+  // o por una exportación, y se mide exactamente igual que se medía.
+  const antiguo = "1\r\n00:00:01,000 --> 00:00:03,000\r\n字 字 字 字\r\n";
+  const cues = parseSrt(antiguo);
+  assert.deepEqual(cues[0]?.lines, ["字 字 字 字"]);
+  assert.equal(serializeSrt(cues), antiguo);
+  assert.equal(readingCharacterCount(cues[0]!.text), 4);
+  assert.equal(validateCues(cues, DEFAULT_SUBTITLE_CONFIG).some((warning) => warning.code === "line_too_long"), false);
+});
+
+test("la regla de unión es una sola y se puede usar desde fuera del paquete", () => {
+  // `joinTokens` se exporta para que ningún otro camino —el estudio rehace las líneas de un cue
+  // editado a mano— vuelva a unir con `join(" ")`. Si la regla se implementa dos veces, el mismo cue
+  // acaba escrito de dos maneras según por dónde haya pasado, y eso no lo detecta ninguna prueba de
+  // este paquete. Aquí queda fijado el contrato que ese cableado va a consumir.
+  assert.equal(joinTokens([]), "");
+  assert.equal(joinTokens(["solo"]), "solo");
+  assert.equal(joinTokens(["uno", "dos"]), "uno dos");
+  assert.equal(joinTokens(["今日", "は"]), "今日は");
+  assert.equal(joinTokens(["Hola", "世界", "otra"]), "Hola 世界 otra");
+  // Fuera del plano básico: se recorre por puntos de código, así que un ideograma extendido —aquí
+  // U+20BB7— no se parte por la mitad ni pierde su escritura al mirarlo desde el borde.
+  assert.equal(joinTokens(["𠮷野", "家"]), "𠮷野家");
+});
+
+test("un cue releído no gana un espacio que el archivo no tiene", () => {
+  // Las dos líneas de un cue japonés son una frase partida por ancho, no dos palabras: unirlas con
+  // un espacio metía en el informe y en el NLE un carácter que el archivo no lleva.
+  const japones = parseSrt("1\r\n00:00:01,000 --> 00:00:03,000\r\n今日は\r\nいい天気です\r\n");
+  assert.equal(japones[0]?.text, "今日はいい天気です");
+  // Y el latino conserva el espacio entre líneas, que ahí sí separa dos palabras.
+  const latino = parseSrt("1\r\n00:00:01,000 --> 00:00:03,000\r\nPrimera línea\r\nsegunda línea\r\n");
+  assert.equal(latino[0]?.text, "Primera línea segunda línea");
 });
