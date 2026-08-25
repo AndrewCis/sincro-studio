@@ -752,6 +752,18 @@ El canal 3 salió a 29 Hz de ruido. No era la extracción: seis canales en FFmpe
 
 **Y verificado en la aplicación viva** con el medio de muestra —estéreo a 23,976 fps— cargado: al elegir el canal derecho el aviso cambia al de «archivo nuevo en PCM» y al volver a la mezcla vuelve al de «se conserva intacto». En la misma pantalla se ve la otra mitad funcionando: a 23,976 el **iTT queda habilitado** y el **EBU-STL apagado** con su motivo, que es exactamente lo que la cadencia manda.
 
+**Con un 5.1 de verdad dentro de la aplicación**, el 25 de agosto de 2026. Se fabricó un MP4 con seis canales a 25 fps y se inspeccionó **con `inspectMedia` del propio producto**, de modo que la interfaz recibió el dato exacto que le daría el puente; lo único simulado fue el transporte. El selector nombra los seis desde la disposición —`FL`, `FR`, `FC`, `LFE`, `BL`, `BR`—, elegir el cuarto cambia el aviso, y a 25 fps **los cuatro formatos profesionales quedan habilitados**, incluido el EBU-STL, que hasta entonces sólo se había visto apagado.
+
+Y el recorrido entero, exportando de verdad ese canal:
+
+```text
+archivos entregados: programa 5.1 - audio.wav · programa 5.1.srt · programa 5.1.stl
+audioReencoded: true
+audio: pcm_s16le · 1 canal · 48000 Hz     ← el muestreo original se conserva
+frecuencia medida: 61 Hz                  ← el LFE lleva 60: salió el canal pedido
+stl: 1152 bytes                           ← 1024 de GSI + 128 de un TTI
+```
+
 **Dos detalles pequeños con consecuencias:**
 
 - El archivo lleva el sufijo ` - audio`. Sin él, exportar el audio de un `.m4a` **junto al medio original** produciría el nombre del propio medio, y la exportación se negaría a pisarlo (invariante 7) abortando la entrega entera.
