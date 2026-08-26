@@ -228,7 +228,14 @@ export interface DesktopJobResult {
   transcriptionFragmentsWithoutPrecision?: number;
 }
 
-export type DesktopQueueStatus = "pending" | "running" | "completed" | "failed";
+/**
+ * Estados de un elemento de la cola.
+ *
+ * `paused` es distinto de `pending` en una cosa que importa: **tiene trabajo hecho detrás**. Los dos
+ * se pueden ejecutar, pero sólo uno dice que hubo una pasada anterior que dejó bloques terminados en
+ * el disco, y eso es lo que el usuario necesita ver al volver a abrir la aplicación.
+ */
+export type DesktopQueueStatus = "pending" | "running" | "paused" | "completed" | "failed";
 
 export interface DesktopQueueItemRecord {
   id: string;

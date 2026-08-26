@@ -21,7 +21,7 @@ import { validateStartLocalJobRequest } from "./validation.js";
 
 const MAXIMUM_QUEUE_ITEMS = 1_000;
 const MAXIMUM_JSON_BYTES = 10 * 1024 * 1024;
-const QUEUE_STATUSES = new Set<DesktopQueueStatus>(["pending", "running", "completed", "failed"]);
+const QUEUE_STATUSES = new Set<DesktopQueueStatus>(["pending", "running", "paused", "completed", "failed"]);
 
 interface QueueRow {
   id: string;

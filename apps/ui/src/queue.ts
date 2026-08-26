@@ -6,7 +6,7 @@ import type {
   StartLocalJobRequest
 } from "../../desktop/src/contracts.js";
 
-export type ExportQueueStatus = "pending" | "running" | "completed" | "failed";
+export type ExportQueueStatus = "pending" | "running" | "paused" | "completed" | "failed";
 
 /** Los tres campos de una petición que deciden con qué separación se compone. */
 export type MinGapRequestFields = Pick<StartLocalJobRequest, "minGapMs" | "minGapMode" | "projectFrameRate">;
@@ -115,7 +115,7 @@ export function exportQueueCounts(items: readonly ExportQueueItem[]): Record<Exp
   return items.reduce<Record<ExportQueueStatus, number>>((counts, item) => {
     counts[item.status] += 1;
     return counts;
-  }, { pending: 0, running: 0, completed: 0, failed: 0 });
+  }, { pending: 0, running: 0, paused: 0, completed: 0, failed: 0 });
 }
 
 export interface SequentialQueueHooks {

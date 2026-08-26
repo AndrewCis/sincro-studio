@@ -181,7 +181,7 @@ test("la cola ejecuta un archivo a la vez, continúa tras errores y se puede det
       sourcePath: `G:\\media\\${id}.mp4`
     })
   );
-  assert.deepEqual(exportQueueCounts(items), { pending: 3, running: 0, completed: 0, failed: 0 });
+  assert.deepEqual(exportQueueCounts(items), { pending: 3, running: 0, paused: 0, completed: 0, failed: 0 });
 
   let active = 0;
   let maximumActive = 0;
@@ -792,4 +792,111 @@ test("las casillas de formatos profesionales dependen del SRT y de la cadencia",
   // proyecto ya pago dos veces (D-076 y D-081).
   assert.ok(app.includes("exportAudio,"), "la peticion tiene que llevar la pista de audio");
   assert.ok(app.includes("exportCopy.audioChannelHint"), "y avisar de que un canal suelto se recodifica");
+});
+
+/** El medio al que apunta `validRequest`, para que petición e inspección se correspondan. */
+const inspeccionDeCola = {
+  path: "G:\\media\\programa.mp4",
+  filename: "programa.mp4",
+  sizeBytes: 1_000,
+  durationMs: 60_000,
+  formatName: "mov,mp4",
+  audioTracks: [{
+    audioOrdinal: 0, codec: "aac", channels: 2, channelLayout: "stereo",
+    sampleRate: 48_000, language: "es", title: "", isDefault: true
+  }],
+  sourceType: "file" as const,
+  sourceUrl: null,
+  frameRate: 25
+};
+
+test("pausar no marca fallo ni descarta, y el elemento sigue siendo ejecutable", () => {
+  /**
+   * La aceptacion de P1-01, comprobada sobre las funciones puras de la cola.
+   *
+   * `paused` no es un adorno de `pending`: los dos se pueden ejecutar, pero solo uno dice que hay
+   * trabajo hecho detras. Esa distincion es la que sobrevive a cerrar la aplicacion y la que le dice
+   * al usuario que iniciar la cola no va a repetir una hora de transcripcion.
+   */
+  const item = createExportQueueItem("uno", inspeccionDeCola, validRequest);
+  const pausado = { ...item, status: "paused" as const };
+
+  // No es un fallo: no lleva mensaje de error y no tiene resultado.
+  assert.equal(pausado.error, "");
+  assert.equal(pausado.result, null);
+
+  // Y cuenta como pausado, no como pendiente ni como fallido.
+  const cuentas = exportQueueCounts([item, pausado]);
+  assert.equal(cuentas.pending, 1);
+  assert.equal(cuentas.paused, 1);
+  assert.equal(cuentas.failed, 0);
+
+  /**
+   * Editar un pausado lo devuelve a pendiente, y eso es correcto: cambiar la peticion invalida los
+   * bloques ya calculados —se transcribio con otros ajustes— asi que seguir donde se quedo mezclaria
+   * dos trabajos distintos en un mismo archivo.
+   */
+  const editado = replaceExportQueueItemRequest(pausado, { ...validRequest, charactersPerLine: 30 });
+  assert.equal(editado.status, "pending");
+});
+
+test("la cola ejecuta los pausados igual que los pendientes", async () => {
+  // Reanudar es volver a darle a empezar: si el motor de la cola se saltara los pausados, el usuario
+  // veria el boton activo y no pasaria nada.
+  const ejecutados: string[] = [];
+  const items = [
+    { ...createExportQueueItem("a", inspeccionDeCola, validRequest), status: "paused" as const },
+    createExportQueueItem("b", inspeccionDeCola, validRequest)
+  ];
+  await runSequentialExportQueue(items, async (item) => {
+    ejecutados.push(item.id);
+    return { jobId: item.id } as never;
+  });
+  assert.deepEqual(ejecutados, ["a", "b"]);
+});
+
+test("una pausa sobrevive a cerrar la aplicacion; un trabajo a medias no", async () => {
+  /**
+   * La otra mitad de la aceptacion de P1-01, y la que de verdad cuesta: **sobrevivir a un reinicio**.
+   *
+   * Son dos reglas distintas y por eso van juntas en una prueba:
+   *
+   * · `running` vuelve a `pending` al abrir, porque un trabajo que estaba corriendo cuando el
+   *   proceso murio no esta corriendo ahora: dejarlo en `running` seria una fila que nadie mueve.
+   * · `paused` se queda `paused`, porque el usuario lo pidio. Devolverlo a `pending` no perderia
+   *   trabajo --los checkpoints siguen ahi-- pero si perderia la informacion de que hubo una pasada
+   *   anterior, que es justo lo que se mira al volver a abrir la aplicacion al dia siguiente.
+   */
+  const root = await mkdtemp(join(tmpdir(), "sincro-pausa-"));
+  try {
+    const opciones = { artifactRoot: join(root, "artifacts"), fallbackOutputRoot: join(root, "output") };
+    const ruta = join(root, "queue.sqlite");
+    const inspeccion = { ...inspeccionDeCola, path: join(root, "programa.mp4") };
+    const peticion = { ...validRequest, sourcePath: inspeccion.path };
+
+    const primera = new DesktopJobStore(ruta, opciones);
+    primera.saveQueue([
+      { id: "pausado", inspection: inspeccion, request: peticion, status: "paused", result: null, error: "" },
+      { id: "corriendo", inspection: inspeccion, request: peticion, status: "running", result: null, error: "" },
+      { id: "pendiente", inspection: inspeccion, request: peticion, status: "pending", result: null, error: "" }
+    ]);
+    primera.close();
+
+    // Se abre de cero, como al arrancar la aplicacion al dia siguiente.
+    const segunda = new DesktopJobStore(ruta, opciones);
+    const recuperada = segunda.loadQueue();
+    segunda.close();
+
+    assert.deepEqual(
+      recuperada.map((item) => [item.id, item.status]),
+      [["pausado", "paused"], ["corriendo", "pending"], ["pendiente", "pending"]]
+    );
+    // Y no se convirtio en un fallo por el camino: sin mensaje de error, como lo guardo el usuario.
+    assert.equal(recuperada.find((item) => item.id === "pausado")?.error, "");
+  } finally {
+    // El borrado se perdona: en Windows el `.sqlite` sigue retenido un instante después de cerrarlo
+    // —esta prueba abre DOS almacenes sobre el mismo archivo— y un temporal que sobreviva no invalida
+    // lo que se acaba de medir. Fallar aquí escondería el resultado detrás de un EBUSY.
+    await rm(root, { recursive: true, force: true }).catch(() => undefined);
+  }
 });

@@ -731,6 +731,31 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-085 — La pausa real es un estado, no un botón: P1-01
+
+**Fecha:** 26 de agosto de 2026. **Estado:** implementado, probado y verificado en la aplicación viva.
+
+**El mecanismo ya estaba; lo que faltaba era el estado.** Detener la cola ya abortaba de forma cooperativa y los checkpoints ya sobrevivían (invariante 10), pero el elemento volvía a `pending`, indistinguible de uno que nunca se había tocado. Al abrir la aplicación al día siguiente, nada decía cuál llevaba media hora de transcripción hecha.
+
+Así que la pausa se implementa como **un estado nuevo, `paused`**, y no como una acción más:
+
+- **Los dos se pueden ejecutar**, `pending` y `paused`. La cola corre ambos, así que reanudar es volver a darle a empezar y los checkpoints hacen que siga donde se quedó. Un botón «Reanudar» aparte sería un clic más para lo mismo.
+- **Lo que cambia es lo que dice**: `paused` significa «tiene trabajo hecho detrás». Va en cacao y no en el gris de pendiente, y lleva su explicación en el `title`, porque «En pausa» a secas no responde la pregunta que se hace el usuario: ¿hay que volver a empezar?
+- **Y sobrevive al reinicio.** `loadQueue` devuelve `running` a `pending` —un trabajo que corría cuando el proceso murió no está corriendo ahora— pero deja `paused` como está, porque lo pidió el usuario.
+
+**El botón «Detener cola» pasa a llamarse «Pausar»** en los nueve idiomas. No es cosmética: ahora conserva estado, y seguir llamándolo «detener» describiría peor lo que hace.
+
+**Y una migración de esquema de verdad, que es donde estaba el trabajo.** La tabla `queue_items` declara los estados en un `CHECK`, y SQLite no sabe alterar una restricción: la migración 2 **reconstruye la tabla** —crear, copiar columna a columna, borrar, renombrar— que es el procedimiento que documenta el propio SQLite. El índice se recrea al final, porque `DROP TABLE` se lleva por delante los suyos. La copia es explícita y no `SELECT *`: con `*`, una columna añadida más adelante se copiaría en un orden que la tabla nueva no declara y SQLite lo aceptaría en silencio.
+
+**Lo caro no fue la migración sino lo que destapó.** Las pruebas de mecánica de migraciones construían sus registros sintéticos **encima del real** con la versión escrita a mano (`[...JOB_STORE_MIGRATIONS, { version: 2, … }]`). En cuanto el registro real llegó a 2, la sintética pasó a ser un duplicado y **catorce pruebas se cayeron a la vez** por algo que no tenía nada que ver con ellas. Se despegaron de los números: las sintéticas se calculan como `JOB_STORE_SCHEMA_VERSION + 1`, y las aserciones hablan del esquema en vez de literales. Lo que esas pruebas miden es el mecanismo —copia previa, orden, bloqueo, idempotencia—, no un número.
+
+**Dos cosas que el arreglo enseñó por el camino:**
+
+- **El `EBUSY` tapaba los errores de verdad.** Si una aserción reventaba antes de cerrar el almacén, el borrado del temporal fallaba en Windows y ese error sustituía al que había que leer. Media hora persiguiendo bloqueos de archivo que no existían. Ahora el borrado se perdona en las catorce limpiezas.
+- **Me pasé al sustituir.** El reemplazo masivo de `fromVersion: 1` tocó también los casos de **adopción de una base sin versionar**, donde `fromVersion` sí es 1 porque es lo que la base era. Lo cazaron las propias pruebas al volver a correrlas.
+
+**Verificado en la aplicación viva**, con un puente falso que deja abortar el trabajo: `Procesando 0%` → «Pausar» → `En pausa`, la cabecera contando `En pausa: 1`, la insignia con su clase, su color y su explicación.
+
 ## D-084 — Cerrar lo que quedaba vivo de la auditoría, y una decisión vieja que cayó de paso
 
 **Fecha:** 25 de agosto de 2026. **Estado:** los cinco hallazgos comprobados uno a uno antes de tocar nada, arreglados y con prueba.

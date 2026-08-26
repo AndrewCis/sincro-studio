@@ -185,9 +185,22 @@ function idsGuardados(path: string): string[] {
   }
 }
 
+/**
+ * Las migraciones sintéticas van SIEMPRE detrás de la última real, calculadas y no escritas a mano.
+ *
+ * Escritas a mano, chocaban con el registro de verdad en cuanto éste crecía: al añadir la migración
+ * 2 del estado `paused` (P1-01), la sintética «versión 2» pasó a ser un duplicado y catorce pruebas
+ * de mecánica de migraciones se cayeron a la vez por algo que no tenía nada que ver con ellas.
+ *
+ * Lo que estas pruebas miden es el MECANISMO —copia previa, orden, bloqueo, idempotencia—, no un
+ * número concreto de esquema, así que el número no debería aparecer en ninguna de ellas.
+ */
+const PRIMERA_SINTETICA = JOB_STORE_SCHEMA_VERSION + 1;
+const SEGUNDA_SINTETICA = JOB_STORE_SCHEMA_VERSION + 2;
+
 /** Migración 2 de mentira, pero con SQL real: añade una columna sin tocar las filas. */
 const migracionDosBuena: JobStoreMigration = {
-  version: 2,
+  version: PRIMERA_SINTETICA,
   description: "Prioridad por trabajo",
   apply(database) {
     database.exec("ALTER TABLE queue_items ADD COLUMN priority INTEGER NOT NULL DEFAULT 0");
@@ -196,7 +209,7 @@ const migracionDosBuena: JobStoreMigration = {
 
 /** Migración 2 que hace algo válido y después revienta: prueba el rollback parcial. */
 const migracionDosRota: JobStoreMigration = {
-  version: 2,
+  version: PRIMERA_SINTETICA,
   description: "Prioridad por trabajo",
   apply(database) {
     database.exec("ALTER TABLE queue_items ADD COLUMN priority INTEGER NOT NULL DEFAULT 0");
@@ -207,7 +220,7 @@ const migracionDosRota: JobStoreMigration = {
 
 /** Migración 3 que revienta después de una 2 que sí funciona. */
 const migracionTresRota: JobStoreMigration = {
-  version: 3,
+  version: SEGUNDA_SINTETICA,
   description: "Índice por prioridad",
   apply(database) {
     database.exec("CREATE INDEX queue_items_priority ON queue_items(priority)");
@@ -226,7 +239,7 @@ test("una base recién creada queda en la versión actual del esquema", async ()
     assert.deepEqual(store.migration, {
       fromVersion: 0,
       toVersion: JOB_STORE_SCHEMA_VERSION,
-      applied: [1],
+      applied: JOB_STORE_MIGRATIONS.map((migracion) => migracion.version),
       backupPath: null,
       adoptedLegacySchema: false
     });
@@ -236,7 +249,9 @@ test("una base recién creada queda en la versión actual del esquema", async ()
     assert.equal(versionEnDisco(escenario.databasePath), JOB_STORE_SCHEMA_VERSION);
     assert.ok(tablas(escenario.databasePath).includes("queue_items"));
   } finally {
-    await rm(escenario.root, { recursive: true, force: true });
+    // El borrado se perdona: si una asercion revienta antes de cerrar el almacen, Windows retiene el
+    // .sqlite y el EBUSY sustituiria al error de verdad, que es el que hay que leer.
+    await rm(escenario.root, { recursive: true, force: true }).catch(() => undefined);
   }
 });
 
@@ -246,20 +261,20 @@ test("migrar desde la versión 1 conserva la cola y los resultados", async () =>
     const primera = new DesktopJobStore(escenario.databasePath, escenario.options);
     primera.saveQueue(escenario.records);
     primera.close();
-    assert.equal(versionEnDisco(escenario.databasePath), 1);
+    assert.equal(versionEnDisco(escenario.databasePath), JOB_STORE_SCHEMA_VERSION);
 
     const segunda = new DesktopJobStore(escenario.databasePath, { ...escenario.options, migrations: REGISTRO_V2 });
-    assert.equal(segunda.migration.fromVersion, 1);
-    assert.equal(segunda.migration.toVersion, 2);
-    assert.deepEqual(segunda.migration.applied, [2]);
+    assert.equal(segunda.migration.fromVersion, JOB_STORE_SCHEMA_VERSION);
+    assert.equal(segunda.migration.toVersion, PRIMERA_SINTETICA);
+    assert.deepEqual(segunda.migration.applied, [PRIMERA_SINTETICA]);
 
     // La copia de seguridad existe antes de que la migración toque nada. El nombre lleva
     // la versión de origen porque el usuario tiene que poder identificar a qué punto
     // vuelve si algo sale mal.
     const copia = segunda.migration.backupPath;
     assert.ok(copia !== null && existsSync(copia), "la migración debe dejar una copia en disco");
-    assert.ok(copia.startsWith(`${escenario.databasePath}.v1-`) && copia.endsWith(".backup"), copia);
-    assert.equal(versionEnDisco(copia), 1, "la copia conserva el esquema anterior");
+    assert.ok(copia.startsWith(`${escenario.databasePath}.v${JOB_STORE_SCHEMA_VERSION}-`) && copia.endsWith(".backup"), copia);
+    assert.equal(versionEnDisco(copia), JOB_STORE_SCHEMA_VERSION, "la copia conserva el esquema anterior");
     assert.deepEqual(idsGuardados(copia), ["completo", "pendiente"]);
 
     const restaurada = segunda.loadQueue();
@@ -276,10 +291,12 @@ test("migrar desde la versión 1 conserva la cola y los resultados", async () =>
     assert.deepEqual(segunda.loadQueue().map((item) => item.id), ["pendiente", "completo"]);
     segunda.close();
 
-    assert.equal(versionEnDisco(escenario.databasePath), 2);
+    assert.equal(versionEnDisco(escenario.databasePath), PRIMERA_SINTETICA);
     assert.ok(columnas(escenario.databasePath, "queue_items").includes("priority"));
   } finally {
-    await rm(escenario.root, { recursive: true, force: true });
+    // El borrado se perdona: si una asercion revienta antes de cerrar el almacen, Windows retiene el
+    // .sqlite y el EBUSY sustituiria al error de verdad, que es el que hay que leer.
+    await rm(escenario.root, { recursive: true, force: true }).catch(() => undefined);
   }
 });
 
@@ -295,7 +312,7 @@ test("una migración que falla deja la base intacta y dice dónde está la copia
       () => new DesktopJobStore(escenario.databasePath, { ...escenario.options, migrations: REGISTRO_V2_ROTO }),
       (error: unknown) => {
         assert.ok(error instanceof JobStoreMigrationError);
-        assert.equal(error.version, 2);
+        assert.equal(error.version, PRIMERA_SINTETICA);
         copia = error.backupPath;
         assert.ok(copia !== null, "una base con datos siempre se respalda antes de migrar");
         // El mensaje tiene que llevar la ruta —sin ella el usuario no recupera nada— pero
@@ -307,7 +324,7 @@ test("una migración que falla deja la base intacta y dice dónde está la copia
 
     // La base quedó exactamente como estaba: versión anterior, sin la columna nueva y
     // sin la tabla que la migración alcanzó a crear antes de reventar.
-    assert.equal(versionEnDisco(escenario.databasePath), 1);
+    assert.equal(versionEnDisco(escenario.databasePath), JOB_STORE_SCHEMA_VERSION);
     assert.equal(columnas(escenario.databasePath, "queue_items").includes("priority"), false);
     assert.equal(tablas(escenario.databasePath).includes("migracion_a_medias"), false);
 
@@ -320,10 +337,12 @@ test("una migración que falla deja la base intacta y dice dónde está la copia
 
     // La copia es localizable y utilizable, no un archivo vacío.
     assert.ok(copia !== null && existsSync(copia));
-    assert.equal(versionEnDisco(copia), 1);
+    assert.equal(versionEnDisco(copia), JOB_STORE_SCHEMA_VERSION);
     assert.deepEqual(idsGuardados(copia), ["completo", "pendiente"]);
   } finally {
-    await rm(escenario.root, { recursive: true, force: true });
+    // El borrado se perdona: si una asercion revienta antes de cerrar el almacen, Windows retiene el
+    // .sqlite y el EBUSY sustituiria al error de verdad, que es el que hay que leer.
+    await rm(escenario.root, { recursive: true, force: true }).catch(() => undefined);
   }
 });
 
@@ -339,7 +358,7 @@ test("si falla la segunda de dos migraciones, la copia sigue siendo el camino de
       () => new DesktopJobStore(escenario.databasePath, { ...escenario.options, migrations: REGISTRO_V3_ROTO }),
       (error: unknown) => {
         assert.ok(error instanceof JobStoreMigrationError);
-        assert.equal(error.version, 3, "debe señalar la migración que falló, no la primera");
+        assert.equal(error.version, SEGUNDA_SINTETICA, "debe señalar la migración que falló, no la primera");
         copia = error.backupPath;
         assert.ok(copia !== null && error.message.includes(redactDiagnosticString(copia)));
         return true;
@@ -349,7 +368,7 @@ test("si falla la segunda de dos migraciones, la copia sigue siendo el camino de
     // Cada migración va en su propia transacción: la 2 se quedó aplicada y la 3 no dejó
     // rastro. La base queda en un estado coherente que el código sabe leer, y la copia
     // —tomada antes de todo— es lo que devuelve al punto de partida si hiciera falta.
-    assert.equal(versionEnDisco(escenario.databasePath), 2);
+    assert.equal(versionEnDisco(escenario.databasePath), PRIMERA_SINTETICA);
     assert.ok(columnas(escenario.databasePath, "queue_items").includes("priority"));
     assert.equal(indices(escenario.databasePath, "queue_items").includes("queue_items_priority"), false);
     assert.deepEqual(idsGuardados(escenario.databasePath), ["completo", "pendiente"]);
@@ -362,10 +381,12 @@ test("si falla la segunda de dos migraciones, la copia sigue siendo el camino de
     reabierta.close();
 
     assert.ok(copia !== null && existsSync(copia));
-    assert.equal(versionEnDisco(copia), 1);
+    assert.equal(versionEnDisco(copia), JOB_STORE_SCHEMA_VERSION);
     assert.deepEqual(idsGuardados(copia), ["completo", "pendiente"]);
   } finally {
-    await rm(escenario.root, { recursive: true, force: true });
+    // El borrado se perdona: si una asercion revienta antes de cerrar el almacen, Windows retiene el
+    // .sqlite y el EBUSY sustituiria al error de verdad, que es el que hay que leer.
+    await rm(escenario.root, { recursive: true, force: true }).catch(() => undefined);
   }
 });
 
@@ -380,7 +401,7 @@ test("si no se puede guardar la copia, no se migra nada", async () => {
     // forma reproducible de que la copia sea imposible. El caso real es otro —disco
     // lleno, carpeta sin permiso—, pero el corredor debe reaccionar igual.
     const instante = new Date("2026-08-08T12:00:00.000Z");
-    const base = `${archivoDeLaBase(escenario.databasePath)}.v1-${instante.toISOString().replace(/[:.]/gu, "-")}`;
+    const base = `${archivoDeLaBase(escenario.databasePath)}.v${JOB_STORE_SCHEMA_VERSION}-${instante.toISOString().replace(/[:.]/gu, "-")}`;
     for (let attempt = 1; attempt <= 100; attempt += 1) {
       writeFileSync(attempt === 1 ? `${base}.backup` : `${base}-${attempt}.backup`, "ocupado");
     }
@@ -394,7 +415,7 @@ test("si no se puede guardar la copia, no se migra nada", async () => {
       }),
       (error: unknown) => {
         assert.ok(error instanceof JobStoreBackupError);
-        assert.equal(error.fromVersion, 1);
+        assert.equal(error.fromVersion, JOB_STORE_SCHEMA_VERSION);
         assert.ok(
           error.message.includes(redactDiagnosticString(error.backupPath)),
           "el error debe decir dónde se intentó copiar"
@@ -405,7 +426,7 @@ test("si no se puede guardar la copia, no se migra nada", async () => {
     );
 
     // Ni esquema tocado, ni copia a medias, ni cola perdida.
-    assert.equal(versionEnDisco(escenario.databasePath), 1);
+    assert.equal(versionEnDisco(escenario.databasePath), JOB_STORE_SCHEMA_VERSION);
     assert.equal(columnas(escenario.databasePath, "queue_items").includes("priority"), false);
     assert.equal(readdirSync(escenario.root).filter((nombre) => nombre.endsWith(".backup")).length, copiasAntes);
 
@@ -413,7 +434,9 @@ test("si no se puede guardar la copia, no se migra nada", async () => {
     assert.deepEqual(recuperada.loadQueue().map((item) => item.id), ["completo", "pendiente"]);
     recuperada.close();
   } finally {
-    await rm(escenario.root, { recursive: true, force: true });
+    // El borrado se perdona: si una asercion revienta antes de cerrar el almacen, Windows retiene el
+    // .sqlite y el EBUSY sustituiria al error de verdad, que es el que hay que leer.
+    await rm(escenario.root, { recursive: true, force: true }).catch(() => undefined);
   }
 });
 
@@ -447,7 +470,7 @@ test("con la base bloqueada por otra instancia no se migra ni se deja copia suel
           // Sin este contrato el usuario recibe un «database is locked» pelado que no dice
           // en qué versión quedó su cola ni si hay algo que recuperar.
           assert.ok(error instanceof JobStoreLockError, `debe ser un error del módulo y no el crudo de SQLite: ${String(error)}`);
-          assert.equal(error.fromVersion, 1);
+          assert.equal(error.fromVersion, JOB_STORE_SCHEMA_VERSION);
           assert.equal(error.backupPath, null, "no se llegó a copiar nada, así que no hay copia que nombrar");
           assert.match(error.message, /No se migró nada/u);
           return true;
@@ -462,7 +485,7 @@ test("con la base bloqueada por otra instancia no se migra ni se deja copia suel
         assert.throws(() => new DesktopJobStore(escenario.databasePath, opcionesBloqueadas));
       }
       assert.deepEqual(readdirSync(escenario.root).filter((nombre) => nombre.endsWith(".backup")), []);
-      assert.equal(versionEnDisco(escenario.databasePath), 1);
+      assert.equal(versionEnDisco(escenario.databasePath), JOB_STORE_SCHEMA_VERSION);
       assert.equal(columnas(escenario.databasePath, "queue_items").includes("priority"), false);
     } finally {
       try {
@@ -476,12 +499,14 @@ test("con la base bloqueada por otra instancia no se migra ni se deja copia suel
     // Soltado el bloqueo, la migración normal ocurre: el rechazo era del momento, no del
     // código. Sin esta parte, la prueba pasaría también con un corredor que nunca migra.
     const segunda = new DesktopJobStore(escenario.databasePath, { ...escenario.options, migrations: REGISTRO_V2 });
-    assert.deepEqual(segunda.migration.applied, [2]);
+    assert.deepEqual(segunda.migration.applied, [PRIMERA_SINTETICA]);
     assert.ok(segunda.migration.backupPath !== null && existsSync(segunda.migration.backupPath));
     assert.deepEqual(segunda.loadQueue().map((item) => item.id), ["completo", "pendiente"]);
     segunda.close();
   } finally {
-    await rm(escenario.root, { recursive: true, force: true });
+    // El borrado se perdona: si una asercion revienta antes de cerrar el almacen, Windows retiene el
+    // .sqlite y el EBUSY sustituiria al error de verdad, que es el que hay que leer.
+    await rm(escenario.root, { recursive: true, force: true }).catch(() => undefined);
   }
 });
 
@@ -493,7 +518,7 @@ test("perder el bloqueo después de copiar descarta la copia en vez de dejarla h
     primera.close();
 
     const instante = new Date("2026-08-08T12:00:00.000Z");
-    const copiaEsperada = `${archivoDeLaBase(escenario.databasePath)}.v1-${instante.toISOString().replace(/[:.]/gu, "-")}.backup`;
+    const copiaEsperada = `${archivoDeLaBase(escenario.databasePath)}.v${JOB_STORE_SCHEMA_VERSION}-${instante.toISOString().replace(/[:.]/gu, "-")}.backup`;
     const otraInstancia = new DatabaseSync(escenario.databasePath);
     try {
       // El reloj se consulta para nombrar la copia, o sea exactamente entre el sondeo del
@@ -532,12 +557,14 @@ test("perder el bloqueo después de copiar descarta la copia en vez de dejarla h
       otraInstancia.close();
     }
 
-    assert.equal(versionEnDisco(escenario.databasePath), 1);
+    assert.equal(versionEnDisco(escenario.databasePath), JOB_STORE_SCHEMA_VERSION);
     const recuperada = new DesktopJobStore(escenario.databasePath, escenario.options);
     assert.deepEqual(recuperada.loadQueue().map((item) => item.id), ["completo", "pendiente"]);
     recuperada.close();
   } finally {
-    await rm(escenario.root, { recursive: true, force: true });
+    // El borrado se perdona: si una asercion revienta antes de cerrar el almacen, Windows retiene el
+    // .sqlite y el EBUSY sustituiria al error de verdad, que es el que hay que leer.
+    await rm(escenario.root, { recursive: true, force: true }).catch(() => undefined);
   }
 });
 
@@ -567,7 +594,7 @@ test("si la escritura de la copia falla, el error crudo de SQLite no escapa", as
       }),
       (error: unknown) => {
         assert.ok(error instanceof JobStoreBackupError, `el error de SQLite no debe escapar sin envolver: ${String(error)}`);
-        assert.equal(error.fromVersion, 1);
+        assert.equal(error.fromVersion, JOB_STORE_SCHEMA_VERSION);
         assert.match(error.message, /No se migró nada/u);
         assert.ok(error.cause instanceof Error, "la causa original se conserva para diagnosticar");
         return true;
@@ -575,14 +602,16 @@ test("si la escritura de la copia falla, el error crudo de SQLite no escapa", as
     );
 
     // Sin copia no se migra: esquema intacto, nada a medias en la carpeta y cola legible.
-    assert.equal(versionEnDisco(escenario.databasePath), 1);
+    assert.equal(versionEnDisco(escenario.databasePath), JOB_STORE_SCHEMA_VERSION);
     assert.equal(columnas(escenario.databasePath, "queue_items").includes("priority"), false);
     assert.deepEqual(readdirSync(escenario.root).filter((nombre) => nombre.endsWith(".backup")), []);
     const recuperada = new DesktopJobStore(escenario.databasePath, escenario.options);
     assert.deepEqual(recuperada.loadQueue().map((item) => item.id), ["completo", "pendiente"]);
     recuperada.close();
   } finally {
-    await rm(escenario.root, { recursive: true, force: true });
+    // El borrado se perdona: si una asercion revienta antes de cerrar el almacen, Windows retiene el
+    // .sqlite y el EBUSY sustituiria al error de verdad, que es el que hay que leer.
+    await rm(escenario.root, { recursive: true, force: true }).catch(() => undefined);
   }
 });
 
@@ -603,16 +632,22 @@ test("una cabecera con user_version imposible se cura sola en vez de matar el ar
     const adoptada = new DesktopJobStore(escenario.databasePath, escenario.options);
     assert.equal(adoptada.migration.fromVersion, 1);
     assert.equal(adoptada.migration.adoptedLegacySchema, true);
-    assert.deepEqual(adoptada.migration.applied, []);
+    assert.deepEqual(
+      adoptada.migration.applied,
+      JOB_STORE_MIGRATIONS.filter((migracion) => migracion.version > 1).map((migracion) => migracion.version),
+      "tras adoptar como 1 corren las migraciones reales que falten"
+    );
     const items = adoptada.loadQueue();
     assert.deepEqual(items.map((item) => item.id), ["completo", "pendiente"]);
     assert.equal(items[0]?.result?.elapsedMs, 12_345, "los resultados no se recrean desde cero");
     adoptada.close();
 
     // Y la cabecera queda arreglada, no rota otra vez para el siguiente arranque.
-    assert.equal(versionEnDisco(escenario.databasePath), 1);
+    assert.equal(versionEnDisco(escenario.databasePath), JOB_STORE_SCHEMA_VERSION);
   } finally {
-    await rm(escenario.root, { recursive: true, force: true });
+    // El borrado se perdona: si una asercion revienta antes de cerrar el almacen, Windows retiene el
+    // .sqlite y el EBUSY sustituiria al error de verdad, que es el que hay que leer.
+    await rm(escenario.root, { recursive: true, force: true }).catch(() => undefined);
   }
 });
 
@@ -650,13 +685,13 @@ test("una base más nueva que el código se rechaza sin degradarla", async () =>
     const futura = new DesktopJobStore(escenario.databasePath, { ...escenario.options, migrations: REGISTRO_V2 });
     futura.saveQueue(escenario.records);
     futura.close();
-    assert.equal(versionEnDisco(escenario.databasePath), 2);
+    assert.equal(versionEnDisco(escenario.databasePath), PRIMERA_SINTETICA);
 
     assert.throws(
       () => new DesktopJobStore(escenario.databasePath, escenario.options),
       (error: unknown) => {
         assert.ok(error instanceof JobStoreVersionError);
-        assert.equal(error.storedVersion, 2);
+        assert.equal(error.storedVersion, PRIMERA_SINTETICA);
         assert.equal(error.supportedVersion, JOB_STORE_SCHEMA_VERSION);
         assert.match(error.message, /más nuevo/u);
         return true;
@@ -665,13 +700,15 @@ test("una base más nueva que el código se rechaza sin degradarla", async () =>
 
     // Rechazar significa no tocar: ni versión degradada, ni columnas perdidas, ni cola
     // vaciada. Y el archivo no quedó bloqueado por un handle abierto al fallar.
-    assert.equal(versionEnDisco(escenario.databasePath), 2);
+    assert.equal(versionEnDisco(escenario.databasePath), PRIMERA_SINTETICA);
     assert.ok(columnas(escenario.databasePath, "queue_items").includes("priority"));
     const otraVez = new DesktopJobStore(escenario.databasePath, { ...escenario.options, migrations: REGISTRO_V2 });
     assert.deepEqual(otraVez.loadQueue().map((item) => item.id), ["completo", "pendiente"]);
     otraVez.close();
   } finally {
-    await rm(escenario.root, { recursive: true, force: true });
+    // El borrado se perdona: si una asercion revienta antes de cerrar el almacen, Windows retiene el
+    // .sqlite y el EBUSY sustituiria al error de verdad, que es el que hay que leer.
+    await rm(escenario.root, { recursive: true, force: true }).catch(() => undefined);
   }
 });
 
@@ -683,14 +720,14 @@ test("migrar dos veces es idempotente y no vuelve a copiar", async () => {
     primera.close();
 
     const segunda = new DesktopJobStore(escenario.databasePath, { ...escenario.options, migrations: REGISTRO_V2 });
-    assert.deepEqual(segunda.migration.applied, [2]);
+    assert.deepEqual(segunda.migration.applied, [PRIMERA_SINTETICA]);
     const copia = segunda.migration.backupPath;
     segunda.close();
 
     const tercera = new DesktopJobStore(escenario.databasePath, { ...escenario.options, migrations: REGISTRO_V2 });
     assert.deepEqual(tercera.migration, {
-      fromVersion: 2,
-      toVersion: 2,
+      fromVersion: PRIMERA_SINTETICA,
+      toVersion: PRIMERA_SINTETICA,
       applied: [],
       backupPath: null,
       adoptedLegacySchema: false
@@ -698,10 +735,12 @@ test("migrar dos veces es idempotente y no vuelve a copiar", async () => {
     assert.deepEqual(tercera.loadQueue().map((item) => item.id), ["completo", "pendiente"]);
     tercera.close();
 
-    assert.equal(versionEnDisco(escenario.databasePath), 2);
+    assert.equal(versionEnDisco(escenario.databasePath), PRIMERA_SINTETICA);
     assert.ok(copia !== null && existsSync(copia), "la copia de la primera migración no se borra sola");
   } finally {
-    await rm(escenario.root, { recursive: true, force: true });
+    // El borrado se perdona: si una asercion revienta antes de cerrar el almacen, Windows retiene el
+    // .sqlite y el EBUSY sustituiria al error de verdad, que es el que hay que leer.
+    await rm(escenario.root, { recursive: true, force: true }).catch(() => undefined);
   }
 });
 
@@ -717,23 +756,37 @@ test("una base sin user_version se adopta como versión 1 en vez de recrearse", 
     cruda.exec("PRAGMA user_version = 0");
     cruda.close();
 
+    /**
+     * **Se adopta como 1 y a partir de ahí corren las migraciones reales que falten**, que hoy es la
+     * 2. Antes no faltaba ninguna y el informe salía vacío; ahora hay trabajo detrás de la adopción y
+     * eso trae dos consecuencias visibles que conviene fijar: se hace **copia de seguridad** —hay
+     * datos del usuario y se va a tocar el esquema— y `toVersion` es la del código, no la adoptada.
+     */
     const adoptada = new DesktopJobStore(escenario.databasePath, escenario.options);
-    assert.deepEqual(adoptada.migration, {
-      fromVersion: 1,
-      toVersion: 1,
-      applied: [],
-      backupPath: null,
-      adoptedLegacySchema: true
-    });
+    const pendientesTrasAdoptar = JOB_STORE_MIGRATIONS
+      .filter((migracion) => migracion.version > 1)
+      .map((migracion) => migracion.version);
+    assert.deepEqual(
+      { ...adoptada.migration, backupPath: adoptada.migration.backupPath === null ? null : "(hay copia)" },
+      {
+        fromVersion: 1,
+        toVersion: JOB_STORE_SCHEMA_VERSION,
+        applied: pendientesTrasAdoptar,
+        backupPath: pendientesTrasAdoptar.length > 0 ? "(hay copia)" : null,
+        adoptedLegacySchema: true
+      }
+    );
     const items = adoptada.loadQueue();
     assert.deepEqual(items.map((item) => item.id), ["completo", "pendiente"]);
     assert.equal(items[0]?.result?.elapsedMs, 12_345, "los resultados no se recrean desde cero");
     adoptada.close();
 
     // La adopción queda escrita para no volver a deducirla en cada arranque.
-    assert.equal(versionEnDisco(escenario.databasePath), 1);
+    assert.equal(versionEnDisco(escenario.databasePath), JOB_STORE_SCHEMA_VERSION);
   } finally {
-    await rm(escenario.root, { recursive: true, force: true });
+    // El borrado se perdona: si una asercion revienta antes de cerrar el almacen, Windows retiene el
+    // .sqlite y el EBUSY sustituiria al error de verdad, que es el que hay que leer.
+    await rm(escenario.root, { recursive: true, force: true }).catch(() => undefined);
   }
 });
 
@@ -749,16 +802,24 @@ test("una base sin user_version migra sobre sus datos, no sobre una tabla nueva"
     cruda.close();
 
     const segunda = new DesktopJobStore(escenario.databasePath, { ...escenario.options, migrations: REGISTRO_V2 });
-    assert.equal(segunda.migration.fromVersion, 1);
+    assert.equal(segunda.migration.fromVersion, 1, "una base sin versionar se adopta como 1");
     assert.equal(segunda.migration.adoptedLegacySchema, true);
-    assert.deepEqual(segunda.migration.applied, [2]);
+    // Tras adoptar como 1 corre TODO lo que falte: las migraciones reales por encima de la 1 y
+    // además la sintética de esta prueba. Enumerarlas derivándolas evita que la siguiente migración
+    // real vuelva a tumbar esto.
+    assert.deepEqual(segunda.migration.applied, [
+      ...JOB_STORE_MIGRATIONS.filter((migracion) => migracion.version > 1).map((migracion) => migracion.version),
+      PRIMERA_SINTETICA
+    ]);
     assert.deepEqual(segunda.loadQueue().map((item) => item.id), ["completo", "pendiente"]);
     assert.ok(segunda.migration.backupPath !== null && existsSync(segunda.migration.backupPath));
     segunda.close();
 
-    assert.equal(versionEnDisco(escenario.databasePath), 2);
+    assert.equal(versionEnDisco(escenario.databasePath), PRIMERA_SINTETICA);
   } finally {
-    await rm(escenario.root, { recursive: true, force: true });
+    // El borrado se perdona: si una asercion revienta antes de cerrar el almacen, Windows retiene el
+    // .sqlite y el EBUSY sustituiria al error de verdad, que es el que hay que leer.
+    await rm(escenario.root, { recursive: true, force: true }).catch(() => undefined);
   }
 });
 
@@ -784,13 +845,15 @@ test("una base vacía que falla al migrar no inventa una copia de seguridad", as
     assert.equal(versionEnDisco(escenario.databasePath), 0);
     assert.deepEqual(tablas(escenario.databasePath), []);
   } finally {
-    await rm(escenario.root, { recursive: true, force: true });
+    // El borrado se perdona: si una asercion revienta antes de cerrar el almacen, Windows retiene el
+    // .sqlite y el EBUSY sustituiria al error de verdad, que es el que hay que leer.
+    await rm(escenario.root, { recursive: true, force: true }).catch(() => undefined);
   }
 });
 
 test("una base en memoria migra sin intentar copiarse a disco", () => {
   const store = new DesktopJobStore(":memory:");
-  assert.deepEqual(store.migration.applied, [1]);
+  assert.deepEqual(store.migration.applied, JOB_STORE_MIGRATIONS.map((migracion) => migracion.version));
   assert.equal(store.migration.backupPath, null);
   assert.deepEqual(store.loadQueue(), []);
   store.close();

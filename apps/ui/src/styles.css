@@ -138,6 +138,9 @@ svg { width: 20px; height: 20px; }
 .queue-status { min-width: 76px; color: #7d847d; font-size: 8px; font-weight: 750; text-align: right; text-transform: uppercase; letter-spacing: .55px; }
 .queue-item.running .queue-status, .queue-item.completed .queue-status { color: var(--green); }
 .queue-item.failed .queue-status { color: #965c50; }
+/* En pausa va en cacao y no en el gris de «pendiente»: los dos se pueden ejecutar, pero sólo uno
+   tiene trabajo hecho detrás, y ésa es la diferencia que el usuario necesita ver de un vistazo. */
+.queue-status.paused { color: var(--cocoa); }
 .queue-item-actions { display: flex; gap: 5px; }
 .queue-item-actions button { width: 29px; height: 29px; display: grid; place-items: center; border: 1px solid #d9d8d1; border-radius: 7px; color: #687168; background: #f8f7f2; }
 .queue-item-actions button:hover:not(:disabled) { color: var(--green); border-color: #9db3a4; }

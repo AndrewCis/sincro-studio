@@ -1434,7 +1434,12 @@ export function App() {
 
   async function runQueue(): Promise<void> {
     if (!window.sincro || queueRunning) return;
-    const pendingItems = queue.filter((item) => item.status === "pending");
+    /**
+     * Se corren los pendientes **y los pausados**: reanudar es volver a darle a empezar, y los
+     * checkpoints hacen que un pausado siga donde lo dejó en vez de repetir lo hecho. Pedir un botón
+     * aparte de «reanudar» sería un clic más para lo mismo.
+     */
+    const pendingItems = queue.filter((item) => item.status === "pending" || item.status === "paused");
     if (pendingItems.length === 0) return;
 
     // Se pregunta una sola vez y antes de empezar, no en mitad de la tanda: interrumpir una cola de
@@ -1495,7 +1500,9 @@ export function App() {
             entry.id === item.id
               ? {
                 ...entry,
-                status: stopped ? "pending" : "failed",
+                // Pausar no es fallar ni descartar (P1-01): el elemento queda pausado, que dice que
+                // tiene trabajo hecho detrás, y eso sobrevive a cerrar la aplicación.
+                status: stopped ? "paused" : "failed",
                 progress: null,
                 error: stopped ? "" : errorMessage(caught)
               }
@@ -1781,7 +1788,8 @@ export function App() {
   const usesSubtitleLayout = exportSrt || effectiveEmbedSubtitles;
   const outputFormat = outputFormatForDeliverables(exportSrt, exportText);
   const queueCounts = exportQueueCounts(queue);
-  const runnableQueueCount = queueCounts.pending;
+  // Los pausados tambien se pueden correr, asi que cuentan para saber si hay algo que iniciar.
+  const runnableQueueCount = queueCounts.pending + queueCounts.paused;
   const exportPresetMatchesSelection =
     (exportPreset === "subtitles" && exportSrt && !exportText && !effectiveEmbedSubtitles) ||
     (exportPreset === "files" && exportSrt && exportText && !effectiveEmbedSubtitles) ||
@@ -1854,7 +1862,7 @@ export function App() {
 
         {queue.length > 0 && <section className="queue-card" aria-label={queueCopy.title}>
           <header>
-            <div className="queue-heading"><span className="queue-icon"><Icon name="upload"/></span><div><h2>{queueCopy.title}</h2><p>{queue.length} {queue.length === 1 ? queueCopy.file : queueCopy.files} · {queueCopy.pending}: {queueCounts.pending} · {queueCopy.completed}: {queueCounts.completed}{queueCounts.failed > 0 ? ` · ${queueCopy.failed}: ${queueCounts.failed}` : ""}</p></div></div>
+            <div className="queue-heading"><span className="queue-icon"><Icon name="upload"/></span><div><h2>{queueCopy.title}</h2><p>{queue.length} {queue.length === 1 ? queueCopy.file : queueCopy.files} · {queueCopy.pending}: {queueCounts.pending}{queueCounts.paused > 0 ? ` · ${queueCopy.paused}: ${queueCounts.paused}` : ""} · {queueCopy.completed}: {queueCounts.completed}{queueCounts.failed > 0 ? ` · ${queueCopy.failed}: ${queueCounts.failed}` : ""}</p></div></div>
             <div className="queue-toolbar">
               <button className="secondary-button" type="button" onClick={() => { void chooseQueueMedia(); }} disabled={isBusy}><Icon name="folder"/> {queueCopy.addFiles}</button>
               {queueCounts.completed > 0 && <button className="secondary-button" type="button" onClick={clearCompletedQueueItems} disabled={queueRunning}>{queueCopy.clearCompleted}</button>}
@@ -1895,7 +1903,19 @@ export function App() {
                 })()}
                 {item.error && <p title={item.error}>{item.error}</p>}
               </div>
-              <span className="queue-status">{item.status === "pending" ? queueCopy.pending : item.status === "running" ? `${queueCopy.running} ${Math.round((item.progress?.fraction ?? 0) * 100)}%` : item.status === "completed" ? queueCopy.completed : queueCopy.failed}</span>
+              {/**
+                * La insignia del pausado lleva `title` y las otras no, y es a propósito: «En pausa»
+                * a secas no dice si hay que volver a empezar. El texto explica que iniciar la cola
+                * sigue donde se quedó, que es justo lo que el usuario se pregunta al volver.
+                */}
+              <span
+                className={`queue-status${item.status === "paused" ? " paused" : ""}`}
+                {...(item.status === "paused" ? { title: queueCopy.pausedHint } : {})}
+              >{item.status === "pending" ? queueCopy.pending
+                : item.status === "paused" ? queueCopy.paused
+                : item.status === "running" ? `${queueCopy.running} ${Math.round((item.progress?.fraction ?? 0) * 100)}%`
+                : item.status === "completed" ? queueCopy.completed
+                : queueCopy.failed}</span>
               <div className="queue-item-actions">
                 {item.status === "completed" && item.result && <button type="button" onClick={() => window.sincro?.openOutput(item.result!.outputDirectory)} title={queueCopy.openFolder}><Icon name="folder"/></button>}
                 {item.status === "completed" && item.result && <button type="button" onClick={() => { void openSubtitleStudio({ inspection: item.inspection, request: item.request, result: item.result! }); }} disabled={isBusy} title={studioCopy.review}><Icon name="edit"/></button>}

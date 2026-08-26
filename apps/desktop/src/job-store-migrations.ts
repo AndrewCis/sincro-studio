@@ -57,6 +57,50 @@ export const JOB_STORE_MIGRATIONS: readonly JobStoreMigration[] = [
         CREATE INDEX IF NOT EXISTS queue_items_position ON queue_items(position);
       `);
     }
+  },
+  {
+    version: 2,
+    description: "Cola de trabajos: el estado admite «paused» (P1-01)",
+    apply(database) {
+      /**
+       * **La tabla se reconstruye porque SQLite no sabe alterar un `CHECK`.** No hay
+       * `ALTER TABLE … ALTER CONSTRAINT`: la única forma admitida es crear la tabla nueva, copiar,
+       * borrar la vieja y renombrar. Es el procedimiento que documenta el propio SQLite.
+       *
+       * Lo delicado no es la copia sino **el orden**: el índice se recrea al final, porque
+       * `DROP TABLE` se lleva por delante los índices de la tabla que borra y dejarlo antes daría un
+       * índice que apunta a una tabla que ya no existe.
+       *
+       * La copia es explícita columna a columna y no `SELECT *`: si mañana se añade una columna en
+       * otra migración, un `*` la copiaría en un orden que la tabla nueva no declara, y SQLite lo
+       * aceptaría en silencio poniendo cada valor en la columna de al lado.
+       *
+       * Se apoya en la maquinaria de siempre: la migración corre dentro de la transacción y con la
+       * copia de seguridad que `migrateJobStore` hace antes de tocar nada, así que una interrupción
+       * a mitad deja la base anterior intacta.
+       */
+      database.exec(`
+        CREATE TABLE queue_items_v2 (
+          id TEXT PRIMARY KEY NOT NULL,
+          position INTEGER NOT NULL,
+          inspection_json TEXT NOT NULL,
+          request_json TEXT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'paused', 'completed', 'failed')),
+          result_json TEXT,
+          error TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        INSERT INTO queue_items_v2 (
+          id, position, inspection_json, request_json, status, result_json, error, created_at, updated_at
+        )
+        SELECT id, position, inspection_json, request_json, status, result_json, error, created_at, updated_at
+        FROM queue_items;
+        DROP TABLE queue_items;
+        ALTER TABLE queue_items_v2 RENAME TO queue_items;
+        CREATE INDEX IF NOT EXISTS queue_items_position ON queue_items(position);
+      `);
+    }
   }
 ];
 

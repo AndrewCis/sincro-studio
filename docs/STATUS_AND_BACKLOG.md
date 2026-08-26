@@ -21,7 +21,7 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 | Repositorio Git inicializado | ✅ | Línea base `baseline-0.0.1` creada el 1 de agosto de 2026 con la suite en verde. |
 | Lockfile y versiones Node | ✅ | pnpm lock, Node >=22, pnpm 10.12.4. |
 | TypeScript estricto | ✅ | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`. |
-| Pruebas TypeScript | ✅ | 743 pruebas el 25 de agosto de 2026, 742 en verde y 1 saltada donde el sistema de archivos ignora `chmod`. |
+| Pruebas TypeScript | ✅ | 746 pruebas el 26 de agosto de 2026, 745 en verde y 1 saltada donde el sistema de archivos ignora `chmod`. |
 | Pruebas Python | ✅ | 117 pruebas el 23 de agosto de 2026, repartidas en los tres bancos que ejecuta `pnpm test:python` (20 + 90 + 7). |
 | Build Electron/React de desarrollo | ✅ | `pnpm build` y `pnpm desktop:start`. |
 | CI en GitHub/otro proveedor | ⬜ | No hay workflow. |
@@ -441,9 +441,9 @@ Tres problemas encontrados y resueltos durante el build, todos de los que explot
 
 ### P1 — Completar el producto después de estabilizar distribución
 
-#### P1-01 — Pausa real
+#### P1-01 — Pausa real — ✅ completado el 26 de agosto de 2026
 
-Agregar estado `paused`, detener de forma cooperativa al próximo checkpoint, diferenciar pausa/cancelación y reanudar desde cola. Aceptación: pausar no marca fallo ni descarta el elemento y sobrevive a reinicio.
+Estado `paused` en la cola y en SQLite (migración 2, D-085). Pausar no marca fallo ni descarta: el elemento queda pausado, dice que tiene trabajo hecho detrás y **sobrevive a cerrar la aplicación**; iniciar la cola lo reanuda desde sus checkpoints. El botón «Detener cola» pasó a llamarse «Pausar», que es lo que hace.
 
 #### P1-02 — Política automática de OOM para ASR — ✅ completado el 9 de agosto de 2026
 
