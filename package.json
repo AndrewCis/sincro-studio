@@ -18,6 +18,7 @@
     "verify:package": "tsx scripts/clean-machine-check.ts",
     "verify:engine": "tsx scripts/engine-install-check.ts",
     "verify:installed": "tsx scripts/installed-transcription-check.ts",
+    "verify:glossary": "tsx scripts/translation-glossary-check.ts",
     "ffmpeg:verify": "tsx scripts/verify-ffmpeg-sidecar.ts",
     "ffmpeg:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-ffmpeg-sidecar.ps1",
     "inspect": "tsx apps/cli/src/index.ts inspect",

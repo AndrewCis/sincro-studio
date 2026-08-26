@@ -43,6 +43,13 @@ export interface LocalTranslationRequest {
   sourceLanguage: TranslationLanguage;
   targetLanguage: TranslationLanguage;
   artifactDirectory: string;
+  /**
+   * Términos que no se traducen: nombres propios, marcas, títulos. Salen del glosario del proyecto.
+   *
+   * El worker los sustituye por una marca antes de traducir y los devuelve después, porque ningún
+   * traductor distingue un nombre propio de una palabra común. Ver D-087.
+   */
+  protectedTerms?: string[];
   profile?: LocalTranslationProfile;
   signal?: AbortSignal;
   onProgress?: (event: TranslationProgress) => void;
@@ -57,6 +64,18 @@ export interface LocalTranslationResult {
   profile: LocalTranslationProfile;
   fallbackReason: string | null;
   resumedItems: number;
+  /** Cuántos términos se mandaron proteger. */
+  protectedTerms?: number;
+  /** Cuántas marcas se pusieron en total. Cero con un glosario vacío. */
+  protectedMarks?: number;
+  /**
+   * Cuántos cues hubo que traducir otra vez sin marcas porque el modelo perdió alguna.
+   *
+   * Es la medida de lo bien que está funcionando la protección, y por eso sube hasta la interfaz en
+   * vez de quedarse en el worker: un número alto significa que ese par de idiomas o ese modelo no
+   * respeta las marcas, y el usuario tiene derecho a saber que sus términos no se protegieron.
+   */
+  retriedCues?: number;
 }
 
 export interface LocalTranslationProviderOptions {
@@ -267,6 +286,7 @@ export class LocalTranslationProvider {
     child.stdin.end(`${JSON.stringify({
       type: "translate",
       texts: request.texts,
+      protected_terms: request.protectedTerms ?? [],
       source_language: request.sourceLanguage,
       target_language: request.targetLanguage,
       output_dir: resolve(request.artifactDirectory),

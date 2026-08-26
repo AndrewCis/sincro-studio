@@ -731,6 +731,66 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-087 — Al traductor no se le pide que respete un término: se le esconde
+
+**Fecha:** 26 de agosto de 2026. **Estado:** implementado, con dieciocho pruebas nuevas y verificado con los modelos de verdad en la GPU (`pnpm verify:glossary`).
+
+**El glosario significa otra cosa al traducir.** En la transcripción un término es un reemplazo, y ya está hecho antes de llegar aquí. En la traducción lo que se quiere de él es que **no se traduzca**: «Sincro Studio» no es «Estudio Sincronizado». Por eso viaja el lado derecho de cada entrada y no el izquierdo: el izquierdo es lo que el motor oyó mal y ya no está en el texto.
+
+**Primero se midió si hacía falta.** Un porcentaje de supervivencia sin línea base no dice nada. Con nombres extranjeros —«Cohere», «DaVinci Resolve»— M2M100 ya los deja en paz el 93 % de las veces, y proteger habría sido una función que no arregla nada. Pero ése es el caso fácil. El caso real es el nombre propio que **parece una palabra común**, y ahí, sin proteger:
+
+| motor | es→en | es→fr | es→ja |
+| --- | --- | --- | --- |
+| M2M100 418M | 7 % | 0 % | 0 % |
+| Hy-MT2 1.8B | 93 % | 93 % | **0 %** |
+
+«Casa Grande» sale como *Maison Grande* y como 大家. Y la fila de Hy-MT2 enseña lo que no se habría adivinado: el motor LLM respeta bastante bien los nombres **mientras no cambie el sistema de escritura**, y al pasar a japonés pierde todos igual que el otro.
+
+**Se esconde el término, no se pide que lo respete.** La vía evidente sería decírselo en el prompt, y sólo valdría para el LLM: M2M100 no lee instrucciones. Y con el LLM sería una petición, no una garantía. Marcar funciona igual en los dos: el término se sustituye por una marca antes de traducir y vuelve a su sitio después. El modelo no puede traducir lo que no ve.
+
+**Cuál es la marca también se midió, y ninguna intuición acertaba.** Ocho formas contra M2M100, español a inglés, francés y japonés:
+
+| marca | es→en | es→fr | es→ja |
+| --- | --- | --- | --- |
+| `Z0Z` | **100 %** | **100 %** | **100 %** |
+| `<x0>` | 86 % | 86 % | 57 % |
+| `__0__` | 57 % | 71 % | 0 % |
+| `#0#` | 43 % | 57 % | 43 % |
+| `[[0]]` | — | 21 % | — |
+| `⟦0⟧` | — | 0 % | — |
+
+`[[0]]` era mi elección por defecto antes de medir, y el modelo se come un corchete de cada lado. El unicode `⟦0⟧` desaparece entero: el tokenizador no tiene esos caracteres. **Gana la marca que no se parece a la puntuación de ningún idioma**, porque la puntuación es justamente lo que un traductor reescribe al cambiar de sistema de escritura. Sobre Hy-MT2, `Z0Z` también da 100 % en los tres.
+
+**La regla que hace segura la función: una marca visible en un subtítulo es peor que un término sin proteger.** Así que la restauración se comprueba, y si alguna marca no volvió, ese cue se traduce otra vez **sin marcas**. El peor caso de esta función es el resultado que habría salido sin ella, nunca un `Z0Z` en pantalla.
+
+**El reintento vive en el worker de Python, y ésa fue la decisión de arquitectura.** Marcar y restaurar son texto puro y habrían quedado mejor en TypeScript, donde se prueban sin GPU. Pero el reintento necesita el modelo cargado: hacerlo desde fuera significaría un segundo proceso y una segunda carga —decenas de segundos— para rehacer un puñado de cues. Lo que sí se queda en TypeScript es **qué** se protege (`glossaryTranslationTerms`), que es la decisión de producto; el worker sólo sabe de marcas.
+
+Dos consecuencias de esa decisión que había que atender:
+
+- **El checkpoint tiene que conocer los términos.** Su identidad se calcula sobre los textos sin marcar, así que sin añadirlos, cambiar el glosario y relanzar recuperaría una traducción hecha sin proteger nada y el usuario vería que su cambio no hizo efecto. Se suman a la identidad **sólo cuando existen**, para que los checkpoints anteriores a esta función sigan valiendo.
+- **El reintento va dentro del lote, no al final.** Lo que se escribe en el checkpoint tiene que ser ya definitivo: si los reintentos quedaran pendientes para el final, reanudar en medio devolvería la traducción incompleta como buena.
+
+**Un término se protege escribiéndolo a los dos lados**: «Sincro Studio → Sincro Studio» no cambia la transcripción y sí protege la traducción. No se añadió sintaxis nueva para eso —una línea sin separador seguiría queriendo decir «no te entendí»— y la ayuda de la interfaz lo explica en los nueve idiomas.
+
+### Y por el camino apareció un fallo que llevaba tiempo ahí
+
+**El perfil de compatibilidad no podía funcionar.** En `worker.py`, `backend` era el motor de traducción (`m2m100` / `hy-mt2`) y tres líneas después `backend = select_backend(...)` lo pisaba con el acelerador (`cuda` / `cpu`). La comparación que elige el cargador, `if backend == "m2m100"`, miraba «cuda» y **nunca era cierta**: M2M100 se cargaba con el cargador del LLM y moría con un error de configuración de `transformers` que no menciona nada de esto. Afecta al perfil de compatibilidad y a cualquier par de idiomas que Hy-MT2 no admita, que es justo cuando el selector recurre a M2M100.
+
+Ninguna prueba lo veía porque toda la suite usa un worker falso, y el fallo sólo existe cuando el modelo se carga de verdad. Lo encontró la primera ejecución de `pnpm verify:glossary`, que es exactamente para lo que se escribió esa comprobación. Arreglado separando los nombres: el acelerador pasa a llamarse `compute_backend`, como en la petición.
+
+### Lo verificado, y con qué
+
+`pnpm verify:glossary` traduce las mismas frases dos veces, con y sin glosario, y enseña las dos. Con M2M100 y los modelos reales:
+
+```text
+es→en  sin glosario   14 %  ·  con glosario  100 %
+es→fr  sin glosario    0 %  ·  con glosario  100 %
+```
+
+Cero reintentos y ninguna marca en el resultado. Vive fuera de la suite, junto a `verify:engine` y `verify:installed`, por lo de siempre: tarda y necesita GPU.
+
+**Y se cerró de paso una inconsistencia del glosario:** Azure recibe la misma petición que el motor local, glosario incluido, y no lo aplicaba. El mismo material daba términos distintos según qué motor se hubiera elegido. Ahora aplica y registra igual. **Sin ejecutar contra Azure de verdad**, que cuesta dinero y necesita permiso.
+
 ## D-086 — El glosario sustituye palabras, no reescribe frases: por qué eso no rompe el invariante 6
 
 **Fecha:** 26 de agosto de 2026. **Estado:** implementado, probado con once pruebas y verificado en la aplicación viva. Cubre la mitad de glosario de P1-04; la persistencia de proyecto y la recomposición no destructiva siguen pendientes.

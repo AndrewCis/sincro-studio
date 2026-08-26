@@ -34,13 +34,12 @@ import { joinTokens } from "./index.js";
  * se pueda partir entre dos líneas**, porque el compositor reparte tokens y ahora es un token: para
  * un nombre propio eso es justo lo que se quiere.
  *
- * ## Lo que este módulo NO hace todavía
+ * ## Y en la traducción significa otra cosa
  *
- * **Pasarle el glosario al traductor**, que P1-04 también pide. Es otra cosa: en la transcripción el
- * glosario es un reemplazo ya hecho, y en la traducción sería una instrucción sobre cómo tratar un
- * término —normalmente «no lo traduzcas»—, y el worker de traducción no admite terminología hoy.
- * Escribir aquí una función para eso sin nadie que la llame sería justo el patrón que este proyecto
- * ya ha pagado tres veces (D-076, D-081, D-083).
+ * El mismo glosario sirve para traducir, pero no como reemplazo: allí un término quiere decir «no
+ * traduzcas esto». `glossaryTranslationTerms` es la traducción de un concepto al otro, y D-087
+ * explica el mecanismo —marcar antes de traducir y restaurar después— y por qué es lo único que
+ * funciona con los dos motores.
  */
 
 export interface GlossaryEntry {
@@ -214,6 +213,34 @@ export function applyGlossary(
       .filter((entry) => counts.has(entry.from))
       .map((entry) => ({ from: entry.from, to: entry.to, count: counts.get(entry.from)! }))
   };
+}
+
+/**
+ * Qué términos del glosario viajan al traductor, y por qué son los de la derecha.
+ *
+ * Al traducir, el glosario ya no reemplaza nada: el reemplazo se hizo antes, sobre la transcripción.
+ * Lo que queda es la grafía que el usuario eligió, y lo que se quiere de ella es que **no se
+ * traduzca**: «Sincro Studio» no es «Estudio Sincronizado» ni «Casa Grande» es «Maison Grande».
+ *
+ * De ahí que viaje el `to` y no el `from`: el `from` es lo que el motor oyó mal y ya no está en el
+ * texto. Las entradas que borran —`to` vacío— no aportan nada, porque su término desapareció.
+ *
+ * **Un término se protege escribiéndolo a los dos lados.** «Sincro Studio → Sincro Studio» no cambia
+ * la transcripción y sí protege la traducción. No hace falta sintaxis nueva para eso, y añadirla
+ * habría cambiado el significado de las líneas sin separador, que hoy se avisan como ilegibles.
+ */
+export function glossaryTranslationTerms(entries: readonly GlossaryEntry[]): string[] {
+  const terms: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    const term = entry.to.trim();
+    if (term.length === 0) continue;
+    const key = term.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    terms.push(term);
+  }
+  return terms;
 }
 
 /** El texto que produciría el glosario sobre una línea suelta, para la vista previa de la interfaz. */

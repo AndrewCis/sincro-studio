@@ -17,6 +17,9 @@ import type { OutputFormat } from "./contracts.js";
 
 export interface DesktopTranslationResult {
   targetLanguage: TranslationLanguage;
+  /** Cuántos términos del glosario se protegieron y cuántos cues hubo que rehacer sin marcas. */
+  protectedTerms: number;
+  retriedCues: number;
   srtPath: string | null;
   textPath: string | null;
   elapsedMs: number;
@@ -36,6 +39,11 @@ export interface RunDesktopTranslationOptions {
   translationProfile?: LocalTranslationProfile;
   sourceComposition: CompositionResult;
   subtitleConfig: SubtitleConfig;
+  /**
+   * Los términos del glosario que no se traducen. Vienen ya derivados —el `to` de cada entrada— para
+   * que este módulo no tenga que saber cómo está escrito un glosario. Ver `glossaryTranslationTerms`.
+   */
+  protectedTerms?: string[];
   outputFormat: OutputFormat;
   forceSrt?: boolean;
   outputDirectory: string;
@@ -73,6 +81,7 @@ export async function runDesktopTranslation(
   ]);
   const translated = await provider.translate({
     texts: options.sourceComposition.cues.map((cue) => cue.text),
+    ...(options.protectedTerms?.length ? { protectedTerms: options.protectedTerms } : {}),
     sourceLanguage,
     targetLanguage: options.targetLanguage,
     profile: options.translationProfile ?? "auto",
@@ -98,6 +107,11 @@ export async function runDesktopTranslation(
       resumedItems: translated.resumedItems,
       sourceCueCount: options.sourceComposition.cues.length,
       translatedCueCount: output.composition.cues.length,
+      // El archivo que acompaña la entrega tiene que poder responder «¿se respetaron mis términos?»
+      // meses después. Un reintento alto significa que en ese par de idiomas no se respetaron.
+      protectedTerms: translated.protectedTerms ?? 0,
+      protectedMarks: translated.protectedMarks ?? 0,
+      retriedCues: translated.retriedCues ?? 0,
       warnings: output.composition.warnings
     }, null, 2)}\n`, "utf8")
   ];
@@ -106,6 +120,8 @@ export async function runDesktopTranslation(
   await Promise.all(writes);
   return {
     targetLanguage: options.targetLanguage,
+    protectedTerms: translated.protectedTerms ?? 0,
+    retriedCues: translated.retriedCues ?? 0,
     srtPath,
     textPath,
     elapsedMs: translated.elapsedMs,

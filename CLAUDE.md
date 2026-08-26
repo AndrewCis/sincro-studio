@@ -95,15 +95,18 @@ pnpm test:python
 pnpm build
 ```
 
-Las dos comprobaciones caras, que no viven en la suite porque tardan y bajan gigas:
+Las comprobaciones caras, que no viven en la suite porque tardan, bajan gigas o necesitan la GPU:
 
 ```powershell
 pnpm verify:package     # sobre el paquete construido
 pnpm verify:engine      # instala el motor de verdad en una carpeta temporal (~3,8 GB)
 pnpm verify:installed   # transcribe con la disposición de una instalación, no la del repositorio
+pnpm verify:glossary    # traduce con y sin glosario y compara: ¿se respetan los términos?
 ```
 
-La última existe porque **toda la suite corre desde el repositorio**, y hay una clase de fallo que sólo aparece cuando el directorio de trabajo no es el proyecto. Costó que la aplicación instalada no pudiera transcribir en absoluto sin que ninguna prueba se enterara (D-079).
+`verify:installed` existe porque **toda la suite corre desde el repositorio**, y hay una clase de fallo que sólo aparece cuando el directorio de trabajo no es el proyecto. Costó que la aplicación instalada no pudiera transcribir en absoluto sin que ninguna prueba se enterara (D-079).
+
+`verify:glossary` existe por la misma razón vista desde otro lado: la suite traduce con un worker falso, así que nada que ocurra al cargar un modelo de verdad se ve. Su primera ejecución destapó que el perfil de compatibilidad llevaba tiempo sin poder arrancar (D-087).
 
 Abrir la compilación de desarrollo:
 

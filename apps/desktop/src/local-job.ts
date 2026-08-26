@@ -28,7 +28,10 @@ import {
   type LocalProviderOptions
 } from "../../../packages/providers/src/index.js";
 import { composeSubtitles } from "../../../packages/subtitle-core/src/index.js";
-import { applyGlossary } from "../../../packages/subtitle-core/src/glossary.js";
+import {
+  applyGlossary,
+  glossaryTranslationTerms
+} from "../../../packages/subtitle-core/src/glossary.js";
 import type {
   DesktopJobProgress,
   DesktopJobResult,
@@ -344,6 +347,14 @@ export async function runLocalDesktopJob(
   if (textPath) outputWrites.push(writeFile(textPath, transcriptToPlainText(result), "utf8"));
   await Promise.all(outputWrites);
 
+  /**
+   * El mismo glosario, con el otro significado.
+   *
+   * En la transcripción un término es un reemplazo; al traducir es «no traduzcas esto». Sin él,
+   * «Casa Grande» sale como «Maison Grande»: medido, no supuesto —ver D-087—. Viaja el lado derecho
+   * de cada entrada, que es la grafía que el usuario eligió y la que aparece en el texto compuesto.
+   */
+  const protectedTerms = glossaryTranslationTerms(request.glossary ?? []);
   const translation = await runDesktopTranslation({
     providerName: "local",
     locale: request.locale,
@@ -351,6 +362,7 @@ export async function runLocalDesktopJob(
     translationProfile: request.translationProfile ?? "auto",
     sourceComposition: composition,
     subtitleConfig: config,
+    ...(protectedTerms.length > 0 ? { protectedTerms } : {}),
     outputFormat: request.outputFormat,
     forceSrt: request.exportSettings.embedSubtitles,
     outputDirectory,
@@ -362,6 +374,29 @@ export async function runLocalDesktopJob(
       event.detail ?? "Traduciendo subtítulos localmente"
     )
   });
+
+  /**
+   * Y se dice qué pasó con los términos al traducir, por la misma razón que se dice qué cambió al
+   * transcribir: un reemplazo que nadie ve no se distingue de un modelo decidiendo por su cuenta.
+   *
+   * El número que de verdad importa es el de reintentos. Cero significa que todos los términos
+   * volvieron marcados; un número alto, que ese modelo o ese par de idiomas no respeta las marcas y
+   * que lo entregado es lo que habría salido sin proteger nada.
+   */
+  if (translation && translation.protectedTerms > 0) {
+    log.record({
+      stage: "translating",
+      event: "glossary_protected",
+      detail: translation.retriedCues === 0
+        ? `${translation.protectedTerms} términos protegidos sin incidencias`
+        : `${translation.protectedTerms} términos protegidos; ${translation.retriedCues} cues traducidos otra vez sin marcas`,
+      data: {
+        terms: translation.protectedTerms,
+        retriedCues: translation.retriedCues,
+        target: translation.targetLanguage
+      }
+    });
+  }
 
   report("verifying", 0.98, "Validando tiempos, líneas y solapamientos");
   const benchmark = buildBenchmarkReport({

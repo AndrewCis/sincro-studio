@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access } from "node:fs/promises";
+import { access, readdir } from "node:fs/promises";
 import { constants } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
@@ -174,14 +174,33 @@ test("clasifica correctamente la caché real de este equipo", async (context) =>
     return;
   }
   const states = await inspectModelCatalog(cacheRoot);
-  const byId = new Map(states.map((state) => [state.descriptor.id, state]));
+  assert.ok(states.length > 0, "el catálogo no puede estar vacío");
 
-  // Cohere y Hy-MT2 7B están completos aunque al 7B le falte la documentación del manifiesto.
-  assert.equal(byId.get("transcription-cohere")?.status, "ready");
-  assert.equal(byId.get("translation-quality")?.status, "ready");
-
-  // M2M100 sólo tiene vocabulario y configuración: nunca se descargaron sus pesos.
-  const compatibility = byId.get("translation-compatibility");
-  assert.equal(compatibility?.status, "incomplete");
-  assert.match(compatibility?.detail ?? "", /pesos/u);
+  /**
+   * Lo que se comprueba es que el veredicto **coincida con el disco**, no cuál es.
+   *
+   * Antes esta prueba afirmaba que a M2M100 le faltaban los pesos, que era verdad el día que se
+   * escribió y dejó de serlo en cuanto alguien los descargó. Un hecho del entorno cambia sin que
+   * cambie el código: convertirlo en aserción sólo garantiza un rojo que no significa nada.
+   */
+  for (const state of states) {
+    if (state.status === "missing") continue;
+    const snapshot = join(repositoryCacheDirectory(cacheRoot, state.descriptor.repository), "snapshots");
+    let weights = false;
+    try {
+      for (const revision of await readdir(snapshot)) {
+        const files = await readdir(join(snapshot, revision));
+        if (files.some((name) => isWeightFile(name))) weights = true;
+      }
+    } catch {
+      weights = false;
+    }
+    if (state.status === "ready") {
+      assert.ok(weights, `${state.descriptor.id} se declara listo sin un archivo de pesos en disco`);
+    } else {
+      assert.ok(!weights, `${state.descriptor.id} se declara incompleto teniendo pesos`);
+      // Incompleto sin decir qué falta es lo mismo que no decir nada.
+      assert.notEqual((state.detail ?? "").trim(), "", `${state.descriptor.id} no explica qué le falta`);
+    }
+  }
 });

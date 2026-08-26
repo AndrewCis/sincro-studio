@@ -322,6 +322,20 @@ La tarifa configurada por el usuario se usa como estimación. No representa una 
 
 El worker agrupa cues con contexto, pero la unidad de integridad son IDs. Un resultado sólo es válido si conserva exactamente esos IDs. Los bloques válidos quedan reanudables.
 
+### Términos protegidos
+
+La petición lleva `protected_terms`: los términos del glosario que no se traducen. `glossaryTranslationTerms` los deriva del lado derecho de cada entrada —qué se protege es decisión de producto y vive en TypeScript—; el worker sólo sabe de marcas.
+
+El mecanismo es esconder, no pedir: cada aparición se sustituye por una marca antes de traducir y vuelve después. Vale para los dos motores, y para M2M100 es la única vía porque no lee instrucciones. Tres reglas lo sostienen:
+
+- **La marca lleva número de aparición, no de término.** Con una marca compartida, perder una de dos apariciones iguales sería indetectable.
+- **Si una marca no vuelve, ese cue se traduce otra vez sin marcas.** Una marca visible en un subtítulo es peor que un término sin proteger. El reintento va **dentro del lote**, antes de escribir el checkpoint, o reanudar devolvería como buena una traducción a medio reparar.
+- **Los términos entran en la identidad del checkpoint**, y sólo cuando existen. Sin eso, cambiar el glosario recuperaría una traducción hecha sin proteger; añadiéndolos siempre, los checkpoints anteriores a esta función dejarían de valer.
+
+Qué marca se usa está medido, no elegido a ojo: ver D-087. `pnpm verify:glossary` lo comprueba con los modelos reales y no vive en la suite porque carga modelos y usa la GPU.
+
+En `worker.py`, **`backend` es el motor de traducción y `compute_backend` el acelerador**. Compartieron nombre y el segundo pisaba al primero, con lo que M2M100 no se cargaba nunca (D-087). No volver a juntarlos.
+
 La traducción no hereda marcas por palabra. `translation-core` reparte una traducción larga en una o más partes dentro del intervalo del cue original, ponderadas por longitud, y vuelve a ejecutar las reglas de líneas/QA —incluida la separación mínima entre partes, con el mismo criterio que el compositor de origen: ver §8.
 
 La salida traducida es hermana, no sustituta:

@@ -135,6 +135,7 @@ export type JobLogEventName =
   // pero solo si se puede ver que hizo. Un reemplazo que no deja rastro es indistinguible de un
   // modelo opinando por su cuenta.
   | "glossary_applied"
+  | "glossary_protected"
   | "memory_retry"
   // Los dos peldaños que no son reintentos: bajar los bits cambia el texto que se entrega, y
   // arrancar con menos memoria de la que pide la precisión explica por qué el trabajo tardó el

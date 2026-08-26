@@ -11,6 +11,10 @@ import {
 import { inspectMedia, prepareAudioClip, selectAudioChannel, selectAudioTrack } from "../../../packages/media-core/src/index.js";
 import { AzureBatchProvider, type AzureBatchOptions } from "../../../packages/providers/src/index.js";
 import { transcriptToPlainText } from "../../../packages/provider-contracts/src/index.js";
+import {
+  applyGlossary,
+  glossaryTranslationTerms
+} from "../../../packages/subtitle-core/src/glossary.js";
 import { composeSubtitles } from "../../../packages/subtitle-core/src/index.js";
 import type { DesktopJobProgress, DesktopJobResult, DesktopStage, StartLocalJobRequest } from "./contracts.js";
 import { NULL_JOB_LOG, type JobLogSink } from "./job-log.js";
@@ -153,7 +157,19 @@ export async function runAzureDesktopJob(
   // Invariante 4: el compositor y sus parámetros son los mismos para Azure y para la ruta local, así
   // que el armado del `config` es literalmente la misma función y la cadencia sale del mismo medio.
   const config = subtitleConfigForJob(request, inspection, durationMs);
-  const composition = composeSubtitles(result.words, config);
+  // El glosario es del proyecto, no del motor: si se aplicara sólo en la ruta local, el mismo
+  // material daría términos distintos según qué motor se eligió aquella tarde. Se aplica igual y se
+  // registra igual que en `local-job.ts`.
+  const glosario = applyGlossary(result.words, request.glossary ?? []);
+  for (const cambio of glosario.changes) {
+    log.record({
+      stage: "composing",
+      event: "glossary_applied",
+      detail: `«${cambio.from}» → «${cambio.to}» ${cambio.count} ${cambio.count === 1 ? "vez" : "veces"}`,
+      data: { from: cambio.from, to: cambio.to, count: cambio.count }
+    });
+  }
+  const composition = composeSubtitles(glosario.words, config);
   const srtPath = request.outputFormat === "text" && !request.exportSettings.embedSubtitles
     ? null
     : join(outputDirectory, "azure.srt");
@@ -175,6 +191,7 @@ export async function runAzureDesktopJob(
   if (textPath) outputWrites.push(writeFile(textPath, transcriptToPlainText(result), "utf8"));
   await Promise.all(outputWrites);
 
+  const protectedTerms = glossaryTranslationTerms(request.glossary ?? []);
   const translation = await runDesktopTranslation({
     providerName: "azure",
     locale: request.locale,
@@ -182,6 +199,7 @@ export async function runAzureDesktopJob(
     translationProfile: request.translationProfile ?? "auto",
     sourceComposition: composition,
     subtitleConfig: config,
+    ...(protectedTerms.length > 0 ? { protectedTerms } : {}),
     outputFormat: request.outputFormat,
     forceSrt: request.exportSettings.embedSubtitles,
     outputDirectory,

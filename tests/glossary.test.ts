@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   applyGlossary,
   formatGlossary,
+  glossaryTranslationTerms,
   parseGlossary,
   previewGlossary,
   MAXIMUM_GLOSSARY_ENTRIES,
@@ -165,4 +166,33 @@ test("el tope de entradas se declara en vez de llenarse en silencio", () => {
   assert.equal(entries.length, MAXIMUM_GLOSSARY_ENTRIES);
   assert.equal(problems.length, 5);
   assert.equal(problems[0]?.reason, "too_many");
+});
+
+/**
+ * El glosario visto desde la traducción: allí un término no reemplaza nada, sólo dice «no traduzcas
+ * esto». Lo que viaja es el lado derecho, y estas pruebas fijan por qué.
+ */
+test("al traductor viaja el término escrito, no el que el motor oyó mal", () => {
+  const { entries } = parseGlossary("coeur → Cohere");
+  assert.deepEqual(glossaryTranslationTerms(entries), ["Cohere"]);
+});
+
+test("una entrada que borra no aporta término que proteger", () => {
+  const { entries } = parseGlossary("eh →");
+  assert.deepEqual(glossaryTranslationTerms(entries), []);
+});
+
+test("un término se protege escribiéndolo a los dos lados", () => {
+  // No hace falta sintaxis nueva: la entrada identidad no toca la transcripción y sí protege.
+  const { entries } = parseGlossary("Sincro Studio → Sincro Studio");
+  assert.deepEqual(glossaryTranslationTerms(entries), ["Sincro Studio"]);
+});
+
+test("dos entradas que apuntan al mismo término lo mandan una sola vez", () => {
+  const { entries } = parseGlossary("coeur → Cohere\ncojere → cohere");
+  assert.deepEqual(glossaryTranslationTerms(entries), ["Cohere"]);
+});
+
+test("un glosario vacío no manda términos, y eso deja la traducción exactamente como estaba", () => {
+  assert.deepEqual(glossaryTranslationTerms([]), []);
 });

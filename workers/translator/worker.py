@@ -14,6 +14,12 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from checkpoints import recovered_translations, source_digest  # noqa: E402
+from terminology import (  # noqa: E402
+    digest_identity,
+    mask_terms,
+    normalise_terms,
+    restore_terms,
+)
 from hy_mt2 import (  # noqa: E402
     build_plain_prompt,
     build_structured_prompt,
@@ -200,6 +206,27 @@ def translate_hy_items(
         return [clean_plain_translation(plain)]
 
 
+def restore_batch(
+    produced: list[str],
+    indices: list[int],
+    marks_per_text: list[dict[str, str]],
+) -> tuple[list[str], list[int]]:
+    """Devuelve los textos con sus términos y los índices que hay que rehacer sin marcas.
+
+    Un cue al que le falta una marca se rehace entero en vez de quedarse con lo que volvió. Con
+    la marca perdida, ese término desapareció de la frase: restaurar las demás dejaría una
+    traducción a la que le falta una palabra, que es peor que una sin proteger.
+    """
+    restored: list[str] = []
+    retry: list[int] = []
+    for offset, index in enumerate(indices):
+        text, missing = restore_terms(produced[offset], marks_per_text[index])
+        if missing:
+            retry.append(index)
+        restored.append(text)
+    return restored, retry
+
+
 def translate(request: dict[str, Any]) -> dict[str, Any]:
     started = time.perf_counter()
     texts = request.get("texts")
@@ -227,15 +254,38 @@ def translate(request: dict[str, Any]) -> dict[str, Any]:
     if maximum_context_characters < 128 or maximum_context_characters > 50_000:
         raise ValueError("El tamaño del contexto de traducción no es válido.")
 
+    # Términos protegidos: el glosario del proyecto, que aquí significa «no traduzcas esto».
+    raw_terms = request.get("protected_terms", [])
+    if not isinstance(raw_terms, list):
+        raise ValueError("La lista de términos protegidos no es válida.")
+    protected_terms = normalise_terms(raw_terms)
+    # Se marca todo de una vez, incluido lo que servirá de contexto a Hy-MT2: si el contexto
+    # llevara los términos sin marcar, el modelo vería la palabra por un lado y la marca por
+    # otro, que es justo la señal contradictoria que se quiere evitar.
+    marks_per_text: list[dict[str, str]] = []
+    masked_texts: list[str] = []
+    for text in texts:
+        masked, marks = mask_terms(text, protected_terms)
+        masked_texts.append(masked)
+        marks_per_text.append(marks)
+    marks_applied = sum(len(marks) for marks in marks_per_text)
+    retried_cues = 0
+
     output_dir = Path(request["output_dir"]).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     checkpoint = output_dir / "translation-checkpoint.json"
-    digest_identity = (
+    digest_identity_value = (
         model_id
         if backend == "m2m100"
         else f"{model_id}|hy-mt2-context-v1|{context_cue_count}|{maximum_context_characters}"
     )
-    digest = source_digest(texts, source_language, target_language, digest_identity)
+    # Los términos entran en la identidad porque cambian lo que se produce. Sin esto, cambiar el
+    # glosario y relanzar recuperaría un checkpoint traducido sin proteger nada y el usuario
+    # vería que su cambio no hizo efecto. Cuando no hay términos la identidad no se toca, así que
+    # los checkpoints de antes de esta función siguen siendo válidos.
+    if protected_terms:
+        digest_identity_value = f"{digest_identity_value}|terms:{digest_identity(protected_terms)}"
+    digest = source_digest(texts, source_language, target_language, digest_identity_value)
     translations = recovered_translations(checkpoint, digest, len(texts))
     resumed_items = len(translations)
     if resumed_items:
@@ -250,30 +300,40 @@ def translate(request: dict[str, Any]) -> dict[str, Any]:
             "profile": profile,
             "fallbackReason": None,
             "resumedItems": resumed_items,
+            "protectedTerms": len(protected_terms),
+            # Cero marcas y cero reintentos porque esta ejecución no tradujo nada: el checkpoint
+            # ya venía protegido, y su identidad incluye los términos, así que no puede ser de
+            # otro glosario.
+            "protectedMarks": 0,
+            "retriedCues": 0,
         }
 
     progress("loading", None, f"Preparando {model_id}")
     import torch
 
+    # `backend` es el motor de traducción y `compute_backend` el acelerador. Tuvieron el mismo
+    # nombre y el segundo pisaba al primero, con lo que el cargador de M2M100 no se elegía nunca
+    # y el perfil de compatibilidad moría al arrancar. Son dos cosas: no vuelvan a compartir
+    # nombre.
     requested_backend = request.get("compute_backend")
-    backend = select_backend(requested_backend, available_backends(torch))
-    notice = backend_notice(requested_backend, backend)
+    compute_backend = select_backend(requested_backend, available_backends(torch))
+    notice = backend_notice(requested_backend, compute_backend)
     if notice:
         progress("loading", None, notice)
-    device = torch.device(device_string(backend))
+    device = torch.device(device_string(compute_backend))
     # Half precision is only assumed where it is known to help; CPU stays on float32.
-    dtype = torch.float32 if backend == "cpu" else torch.float16
-    release_memory(torch, backend)
+    dtype = torch.float32 if compute_backend == "cpu" else torch.float16
+    release_memory(torch, compute_backend)
 
     try:
         if backend == "m2m100":
             model, tokenizer = load_m2m100(model_id, device, dtype)
             tokenizer.src_lang = source_language
             target_token = tokenizer.get_lang_id(target_language)
-            for start in range(resumed_items, len(texts), batch_size):
-                batch = texts[start : start + batch_size]
+
+            def run_m2m(batch_texts: list[str]) -> list[str]:
                 inputs = tokenizer(
-                    batch, return_tensors="pt", padding=True, truncation=True, max_length=512
+                    batch_texts, return_tensors="pt", padding=True, truncation=True, max_length=512
                 )
                 inputs = {key: value.to(device) for key, value in inputs.items()}
                 with torch.inference_mode():
@@ -283,8 +343,25 @@ def translate(request: dict[str, Any]) -> dict[str, Any]:
                         max_new_tokens=256,
                         num_beams=3,
                     )
-                translated = tokenizer.batch_decode(generated, skip_special_tokens=True)
-                translations.extend(value.strip() for value in translated)
+                decoded = tokenizer.batch_decode(generated, skip_special_tokens=True)
+                return [value.strip() for value in decoded]
+
+            for start in range(resumed_items, len(texts), batch_size):
+                indices = list(range(start, min(start + batch_size, len(texts))))
+                restored, retry = restore_batch(
+                    run_m2m([masked_texts[index] for index in indices]),
+                    indices,
+                    marks_per_text,
+                )
+                # El reintento va aquí dentro y no al final a propósito: lo que se escribe en el
+                # checkpoint tiene que ser ya definitivo, o reanudar se saltaría los reintentos
+                # pendientes y devolvería la traducción incompleta como buena.
+                if retry:
+                    again = run_m2m([texts[index] for index in retry])
+                    for position, index in enumerate(retry):
+                        restored[index - start] = again[position]
+                    retried_cues += len(retry)
+                translations.extend(restored)
                 atomic_json(
                     checkpoint,
                     checkpoint_payload(
@@ -307,23 +384,34 @@ def translate(request: dict[str, Any]) -> dict[str, Any]:
             start = resumed_items
             while start < len(texts):
                 end = context_block_end(
-                    texts,
+                    masked_texts,
                     start,
                     context_cue_count,
                     maximum_context_characters,
                 )
-                items = [(index + 1, texts[index]) for index in range(start, end)]
-                context = subtitle_context(texts, start, end)
-                translations.extend(
-                    translate_hy_items(
+                indices = list(range(start, end))
+                produced = translate_hy_items(
+                    model,
+                    tokenizer,
+                    [(index + 1, masked_texts[index]) for index in indices],
+                    source_language,
+                    target_language,
+                    subtitle_context(masked_texts, start, end),
+                )
+                restored, retry = restore_batch(produced, indices, marks_per_text)
+                if retry:
+                    again = translate_hy_items(
                         model,
                         tokenizer,
-                        items,
+                        [(index + 1, texts[index]) for index in retry],
                         source_language,
                         target_language,
-                        context,
+                        subtitle_context(texts, start, end),
                     )
-                )
+                    for position, index in enumerate(retry):
+                        restored[index - start] = again[position]
+                    retried_cues += len(retry)
+                translations.extend(restored)
                 atomic_json(
                     checkpoint,
                     checkpoint_payload(
@@ -352,10 +440,10 @@ def translate(request: dict[str, Any]) -> dict[str, Any]:
             ) from error
         raise
 
-    peak_vram = peak_memory_mib(torch, backend)
+    peak_vram = peak_memory_mib(torch, compute_backend)
     del model, tokenizer
     gc.collect()
-    release_memory(torch, backend)
+    release_memory(torch, compute_backend)
     return {
         "translations": translations,
         "elapsedMs": (time.perf_counter() - started) * 1000,
@@ -365,6 +453,9 @@ def translate(request: dict[str, Any]) -> dict[str, Any]:
         "profile": profile,
         "fallbackReason": None,
         "resumedItems": resumed_items,
+        "protectedTerms": len(protected_terms),
+        "protectedMarks": marks_applied,
+        "retriedCues": retried_cues,
     }
 
 
