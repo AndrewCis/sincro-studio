@@ -731,6 +731,58 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-089 — «1 subtítulos»: la concordancia deja de depender de que alguien se acuerde
+
+**Fecha:** 26 de agosto de 2026. **Estado:** implementado, seis pruebas nuevas y comprobado en vivo en cinco idiomas.
+
+**Tres veces el mismo defecto en tres sitios distintos** —el glosario, la ficha de versión, la tarjeta de salud— quiere decir que el problema no era el descuido. Era que pegar un número a un sustantivo en plural **compilaba**. Un texto contado deja de ser una cadena: `CountedText` tiene `one` y `other`, y ponerlo directamente en el JSX es un error de tipos. La forma correcta ya no depende de la memoria de nadie.
+
+### `n === 1` es falso en dos de los nueve idiomas
+
+La solución evidente —un ternario— es incorrecta. Medido con `Intl.PluralRules`:
+
+| idioma | 0 | 1 | 2 |
+| --- | --- | --- | --- |
+| en · es · de · it | plural | singular | plural |
+| **fr · pt** | **singular** | singular | plural |
+| ja · ko · zh | una sola forma | | |
+
+En francés se escribe «0 sous-titre» y en portugués «0 arquivo». **La cabecera de la cola ya tenía ese ternario** (`queue.length === 1 ? file : files`) y se equivocaba justo ahí; no se veía porque la tarjeta no aparece con la cola vacía. Preguntarle a `Intl` cuesta lo mismo y no se equivoca.
+
+Sólo se distinguen `one` y `other` porque son las únicas categorías que usan estos nueve idiomas. Si algún día entra ruso, polaco o árabe, el sitio donde crecer es `plural.ts` y no cada pantalla.
+
+### Diez textos, y dos que además estaban sin traducir
+
+Convertidos: `cues`, `issues`, `manualEdits`, `projectRestored` y `conformOrphansHeading` del estudio; `charactersInCue`, `reviewPoints` y `channels` de la interfaz principal; `entries` del registro; y `file`/`files` de la cola, que se funden en uno.
+
+`conformOrphansHeading` no es un sustantivo sino **una frase entera que concuerda**: «1 subtítulo necesita tu criterio. No se colocó…» frente a «necesitan… No se colocaron…». Con `CountedText` eso sale gratis, porque las dos formas son textos completos y no una raíz con terminación.
+
+**Y por el camino se destapó otra cosa:** `manualEdits` y `conformOrphansHeading` **no estaban traducidos** en alemán, francés, italiano, portugués, japonés, coreano ni chino. Esos bloques hacen `...en` y sólo redefinen parte de las claves, así que se veían en inglés. Se traducen aquí porque ya se estaban tocando.
+
+### El hueco que el compilador no cierra
+
+El tipo cierra el JSX, pero **no las plantillas**: `${copy.issues}` compila y escribe «[object Object]» en pantalla. Ese es el único agujero, y lo tapa una prueba que recorre las fuentes de la interfaz buscando exactamente ese patrón.
+
+### Una prueba que escribí y retiré
+
+Escribí una que exigía que las dos formas fueran distintas en los idiomas con plural, para cazar el copiar y pegar. **Falló, y tenía razón ella:** en alemán *Zeichen* se escribe igual en singular y en plural, y en italiano *file* también. Repetir la forma no es sinónimo de descuido; muchas veces es la traducción correcta, y una prueba que lo prohíba obliga a escribir mal para pasar en verde. Distinguir «invariable» de «descuido» necesita un diccionario, no una aserción. Se retiró con el motivo escrito al lado, que es más útil que la prueba.
+
+### Comprobado en vivo
+
+```text
+es   1 subtítulo · 4 subtítulos · 0 archivos
+fr   1 sous-titre · 4 sous-titres · 0 fichier
+pt   1 legenda · 4 legendas · 0 arquivo
+de   1 Untertitel · 4 Untertitel · 0 Dateien
+ja   1 字幕 · 4 字幕 · 0 ファイル
+```
+
+Y en la aplicación: la tarjeta de salud dice «1 subtítulo · 0 puntos para revisar · 1 edición manual», la vista de fin «1 punto para revisar» y la barra del estudio «1 edición manual recuperada del proyecto».
+
+### Lo que queda pendiente, con su tamaño
+
+**Treinta y nueve de las setenta y tres claves del estudio, y once de las quince del registro de trabajo, no están traducidas en siete idiomas** y caen al inglés por el `...en`. No es este cambio ni se puede colar en él: son unas trescientas cincuenta cadenas. Queda medido y anotado.
+
 ## D-088 — Recomponer alrededor del trabajo manual, y guardarlo donde el usuario guarda su trabajo
 
 **Fecha:** 26 de agosto de 2026. **Estado:** implementado con treinta pruebas nuevas. Cierra P1-04.

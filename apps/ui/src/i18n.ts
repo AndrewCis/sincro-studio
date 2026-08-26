@@ -1,4 +1,5 @@
 import type { DesktopStage } from "../../desktop/src/contracts.js";
+import type { CountedText } from "./plural.js";
 
 export type UiLanguage = "en" | "es" | "de" | "fr" | "it" | "pt" | "ja" | "ko" | "zh";
 
@@ -58,7 +59,8 @@ export interface UiCopy {
   audioTrack: string;
   track: string;
   unlabeled: string;
-  channels: string;
+  /** Acompaña a un número: las dos formas, elegidas con `counted`. */
+  channels: CountedText;
   transcriptionEngine: string;
   thisComputer: string;
   privateNoCost: string;
@@ -94,7 +96,8 @@ export interface UiCopy {
   longWordHelp: string;
   realPreview: string;
   cue: string;
-  charactersInCue: string;
+  /** Acompaña a un número: las dos formas, elegidas con `counted`. */
+  charactersInCue: CountedText;
   perLine: string;
   upTo: string;
   localRoute: string;
@@ -112,7 +115,8 @@ export interface UiCopy {
   peakVram: string;
   outsideSpeech: string;
   cost: string;
-  reviewPoints: string;
+  /** Acompaña a un número: las dos formas, elegidas con `counted`. */
+  reviewPoints: CountedText;
   reviewHint: string;
   stepFailed: string;
   back: string;
@@ -141,7 +145,7 @@ const en: UiCopy = {
   createSubtitlesEyebrow: "Create subtitles", heroTitle: "From video to an edit-ready SRT.", heroIntro: "Process complete recordings of one hour or more in resumable blocks.",
   changeFile: "Change file", analyzingFile: "Analyzing file…", chooseMedia: "Choose a video or audio file", supportedFormats: "MP4, MOV, MKV, WAV and other FFmpeg-compatible formats.",
   chooseFile: "Choose file", noRecompress: "The video is read only; it is never recompressed.", selectedFile: "Selected file", audioTrack: "Audio language",
-  track: "Track", unlabeled: "Unlabeled", channels: "channels", transcriptionEngine: "Transcription engine", thisComputer: "This computer",
+  track: "Track", unlabeled: "Unlabeled", channels: { one: "channel", other: "channels" }, transcriptionEngine: "Transcription engine", thisComputer: "This computer",
   privateNoCost: "Private · no per-minute cost", active: "Active", cloudProcessing: "Cloud processing", comingSoon: "Coming soon", srtSettings: "SRT settings",
   audioLanguage: "Audio language", changeInSettings: "Change in Settings", sample: "Sample", quickTest: "Quick test · 2 min", validatedCut: "Validated cut · 10 min",
   charactersPerLine: "Characters per line", exactCharactersAria: "Exact characters per line", maxLinesPerCue: "Maximum lines per cue", line: "line", lines: "lines",
@@ -153,11 +157,11 @@ const en: UiCopy = {
   minGapFromMedia: "{ms} ms · two frames at the {fps} fps read from the file",
   minGapFromProject: "{ms} ms · two frames at the {fps} fps set for the project",
   frameRateUnknownWarning: "This file declares no frame rate, so 80 ms are used: two frames at 25 fps. If you deliver at another cadence, set the project frame rate.",
-  longWordHelp: "A word longer than the limit is always kept whole.", realPreview: "Real preview", cue: "Cue", charactersInCue: "characters in cue",
+  longWordHelp: "A word longer than the limit is always kept whole.", realPreview: "Real preview", cue: "Cue", charactersInCue: { one: "character in cue", other: "characters in cue" },
   perLine: "per line", upTo: "up to", localRoute: "Local route", createSubtitlesButton: "Create subtitles",
   webPreviewHint: "Web preview: open the Electron app to process.", processingLocally: "Processing on this computer", elapsed: "elapsed", cancel: "Cancel",
   processCompleted: "Process completed", srtReadySentence: "Your SRT is ready.", openFolder: "Open folder", totalTime: "Total time", subtitles: "Subtitles",
-  words: "Words", peakVram: "Peak VRAM", outsideSpeech: "Outside speech", cost: "Cost", reviewPoints: "points to review",
+  words: "Words", peakVram: "Peak VRAM", outsideSpeech: "Outside speech", cost: "Cost", reviewPoints: { one: "point to review", other: "points to review" },
   reviewHint: "These are reading-speed warnings; the SRT has no overlaps.", stepFailed: "This step could not be completed", back: "Back",
   preferences: "Preferences", closeSettings: "Close settings", interfaceLanguageHint: "Changes the Sincro Studio interface. Audio language remains independent.",
   audioLanguageHint: "Cohere transcribes and Qwen aligns using this language. Automatic detection is not used.", localProcessing: "Local processing",
@@ -178,7 +182,7 @@ const es: UiCopy = {
   createSubtitlesEyebrow: "Crear subtítulos", heroTitle: "Del video a un SRT listo para editar.", heroIntro: "Procesa grabaciones completas de una hora o más en bloques reanudables.",
   changeFile: "Cambiar archivo", analyzingFile: "Analizando el archivo…", chooseMedia: "Elige un video o audio", supportedFormats: "MP4, MOV, MKV, WAV y otros formatos compatibles con FFmpeg.",
   chooseFile: "Elegir archivo", noRecompress: "El video solo se lee; nunca se vuelve a comprimir.", selectedFile: "Archivo seleccionado", audioTrack: "Pista de audio",
-  track: "Pista", unlabeled: "Sin etiqueta", channels: "canales", transcriptionEngine: "Motor de transcripción", thisComputer: "Este equipo",
+  track: "Pista", unlabeled: "Sin etiqueta", channels: { one: "canal", other: "canales" }, transcriptionEngine: "Motor de transcripción", thisComputer: "Este equipo",
   privateNoCost: "Privado · sin coste por minuto", active: "Activo", cloudProcessing: "Procesamiento en la nube", comingSoon: "Próximamente", srtSettings: "Ajustes del SRT",
   audioLanguage: "Idioma del audio", changeInSettings: "Cambiar en Configuración", sample: "Muestra", quickTest: "Prueba rápida · 2 min", validatedCut: "Corte validado · 10 min",
   charactersPerLine: "Caracteres por línea", exactCharactersAria: "Valor exacto de caracteres por línea", maxLinesPerCue: "Líneas máximas por cue", line: "línea", lines: "líneas",
@@ -190,11 +194,11 @@ const es: UiCopy = {
   minGapFromMedia: "{ms} ms · dos fotogramas a los {fps} fps leídos del archivo",
   minGapFromProject: "{ms} ms · dos fotogramas a los {fps} fps fijados para el proyecto",
   frameRateUnknownWarning: "Este archivo no declara cadencia, así que se usan 80 ms: dos fotogramas a 25 fps. Si entregas a otra cadencia, fija la del proyecto.",
-  longWordHelp: "Una palabra más larga que el límite siempre se conserva completa.", realPreview: "Vista previa real", cue: "Cue", charactersInCue: "caracteres en el cue",
+  longWordHelp: "Una palabra más larga que el límite siempre se conserva completa.", realPreview: "Vista previa real", cue: "Cue", charactersInCue: { one: "carácter en el cue", other: "caracteres en el cue" },
   perLine: "por línea", upTo: "hasta", localRoute: "Ruta local", createSubtitlesButton: "Crear subtítulos",
   webPreviewHint: "Vista previa web: abre la aplicación Electron para procesar.", processingLocally: "Procesando en este equipo", elapsed: "transcurridos", cancel: "Cancelar",
   processCompleted: "Proceso completado", srtReadySentence: "Tu SRT está listo.", openFolder: "Abrir carpeta", totalTime: "Tiempo total", subtitles: "Subtítulos",
-  words: "Palabras", peakVram: "Pico VRAM", outsideSpeech: "Fuera de voz", cost: "Coste", reviewPoints: "puntos para revisar",
+  words: "Palabras", peakVram: "Pico VRAM", outsideSpeech: "Fuera de voz", cost: "Coste", reviewPoints: { one: "punto para revisar", other: "puntos para revisar" },
   reviewHint: "Son avisos de velocidad de lectura; el SRT no tiene solapamientos.", stepFailed: "No se pudo completar el paso", back: "Volver",
   preferences: "Preferencias", closeSettings: "Cerrar configuración", interfaceLanguageHint: "Cambia la interfaz de Sincro Studio. El idioma del audio permanece independiente.",
   audioLanguageHint: "Cohere transcribe y Qwen alinea usando este idioma. No se realiza detección automática.", localProcessing: "Procesamiento local",
@@ -215,7 +219,7 @@ const de: UiCopy = {
   createSubtitlesEyebrow: "Untertitel erstellen", heroTitle: "Vom Video zur schnittfertigen SRT-Datei.", heroIntro: "Verarbeite vollständige Aufnahmen von einer Stunde oder mehr in fortsetzbaren Blöcken.",
   changeFile: "Datei wechseln", analyzingFile: "Datei wird analysiert…", chooseMedia: "Video- oder Audiodatei auswählen", supportedFormats: "MP4, MOV, MKV, WAV und weitere FFmpeg-kompatible Formate.",
   chooseFile: "Datei auswählen", noRecompress: "Das Video wird nur gelesen und nie neu komprimiert.", selectedFile: "Ausgewählte Datei", audioTrack: "Audiospur",
-  track: "Spur", unlabeled: "Ohne Bezeichnung", channels: "Kanäle", transcriptionEngine: "Transkriptions-Engine", thisComputer: "Dieser Computer",
+  track: "Spur", unlabeled: "Ohne Bezeichnung", channels: { one: "Kanal", other: "Kanäle" }, transcriptionEngine: "Transkriptions-Engine", thisComputer: "Dieser Computer",
   privateNoCost: "Privat · keine Kosten pro Minute", active: "Aktiv", cloudProcessing: "Cloud-Verarbeitung", comingSoon: "Demnächst", srtSettings: "SRT-Einstellungen",
   audioLanguage: "Audiosprache", changeInSettings: "In Einstellungen ändern", sample: "Ausschnitt", quickTest: "Schnelltest · 2 Min.", validatedCut: "Validierter Ausschnitt · 10 Min.",
   charactersPerLine: "Zeichen pro Zeile", exactCharactersAria: "Exakte Zeichen pro Zeile", maxLinesPerCue: "Maximale Zeilen pro Cue", line: "Zeile", lines: "Zeilen",
@@ -227,11 +231,11 @@ const de: UiCopy = {
   minGapFromMedia: "{ms} ms · zwei Bilder bei den {fps} fps aus der Datei",
   minGapFromProject: "{ms} ms · zwei Bilder bei den {fps} fps des Projekts",
   frameRateUnknownWarning: "Diese Datei gibt keine Bildrate an, daher werden 80 ms verwendet: zwei Bilder bei 25 fps. Lege die Projekt-Bildrate fest, wenn du mit einer anderen Bildrate lieferst.",
-  longWordHelp: "Ein Wort, das länger als das Limit ist, bleibt immer vollständig.", realPreview: "Echte Vorschau", cue: "Cue", charactersInCue: "Zeichen im Cue",
+  longWordHelp: "Ein Wort, das länger als das Limit ist, bleibt immer vollständig.", realPreview: "Echte Vorschau", cue: "Cue", charactersInCue: { one: "Zeichen im Cue", other: "Zeichen im Cue" },
   perLine: "pro Zeile", upTo: "bis zu", localRoute: "Lokaler Ablauf", createSubtitlesButton: "Untertitel erstellen",
   webPreviewHint: "Web-Vorschau: Öffne zum Verarbeiten die Electron-App.", processingLocally: "Verarbeitung auf diesem Computer", elapsed: "vergangen", cancel: "Abbrechen",
   processCompleted: "Vorgang abgeschlossen", srtReadySentence: "Deine SRT-Datei ist bereit.", openFolder: "Ordner öffnen", totalTime: "Gesamtzeit", subtitles: "Untertitel",
-  words: "Wörter", peakVram: "VRAM-Spitze", outsideSpeech: "Außerhalb Sprache", cost: "Kosten", reviewPoints: "Punkte zur Prüfung",
+  words: "Wörter", peakVram: "VRAM-Spitze", outsideSpeech: "Außerhalb Sprache", cost: "Kosten", reviewPoints: { one: "Punkt zur Prüfung", other: "Punkte zur Prüfung" },
   reviewHint: "Dies sind Lesegeschwindigkeitswarnungen; die SRT enthält keine Überlappungen.", stepFailed: "Dieser Schritt konnte nicht abgeschlossen werden", back: "Zurück",
   preferences: "Präferenzen", closeSettings: "Einstellungen schließen", interfaceLanguageHint: "Ändert die Oberfläche von Sincro Studio. Die Audiosprache bleibt unabhängig.",
   audioLanguageHint: "Cohere transkribiert und Qwen richtet mit dieser Sprache aus. Es gibt keine automatische Erkennung.", localProcessing: "Lokale Verarbeitung",
@@ -252,7 +256,7 @@ const fr: UiCopy = {
   createSubtitlesEyebrow: "Créer des sous-titres", heroTitle: "De la vidéo à un SRT prêt au montage.", heroIntro: "Traitez des enregistrements complets d’une heure ou plus par blocs récupérables.",
   changeFile: "Changer de fichier", analyzingFile: "Analyse du fichier…", chooseMedia: "Choisir une vidéo ou un audio", supportedFormats: "MP4, MOV, MKV, WAV et autres formats compatibles FFmpeg.",
   chooseFile: "Choisir un fichier", noRecompress: "La vidéo est seulement lue, jamais recompressée.", selectedFile: "Fichier sélectionné", audioTrack: "Piste audio",
-  track: "Piste", unlabeled: "Sans étiquette", channels: "canaux", transcriptionEngine: "Moteur de transcription", thisComputer: "Cet ordinateur",
+  track: "Piste", unlabeled: "Sans étiquette", channels: { one: "canal", other: "canaux" }, transcriptionEngine: "Moteur de transcription", thisComputer: "Cet ordinateur",
   privateNoCost: "Privé · aucun coût par minute", active: "Actif", cloudProcessing: "Traitement dans le cloud", comingSoon: "Bientôt", srtSettings: "Paramètres SRT",
   audioLanguage: "Langue de l’audio", changeInSettings: "Modifier dans Paramètres", sample: "Extrait", quickTest: "Test rapide · 2 min", validatedCut: "Extrait validé · 10 min",
   charactersPerLine: "Caractères par ligne", exactCharactersAria: "Nombre exact de caractères par ligne", maxLinesPerCue: "Lignes maximales par cue", line: "ligne", lines: "lignes",
@@ -264,11 +268,11 @@ const fr: UiCopy = {
   minGapFromMedia: "{ms} ms · deux images aux {fps} ips lues dans le fichier",
   minGapFromProject: "{ms} ms · deux images aux {fps} ips fixées pour le projet",
   frameRateUnknownWarning: "Ce fichier ne déclare aucune cadence, donc 80 ms sont utilisées : deux images à 25 ips. Si vous livrez à une autre cadence, fixez celle du projet.",
-  longWordHelp: "Un mot plus long que la limite est toujours conservé en entier.", realPreview: "Aperçu réel", cue: "Cue", charactersInCue: "caractères dans le cue",
+  longWordHelp: "Un mot plus long que la limite est toujours conservé en entier.", realPreview: "Aperçu réel", cue: "Cue", charactersInCue: { one: "caractère dans le cue", other: "caractères dans le cue" },
   perLine: "par ligne", upTo: "jusqu’à", localRoute: "Parcours local", createSubtitlesButton: "Créer les sous-titres",
   webPreviewHint: "Aperçu web : ouvrez l’application Electron pour traiter.", processingLocally: "Traitement sur cet ordinateur", elapsed: "écoulées", cancel: "Annuler",
   processCompleted: "Traitement terminé", srtReadySentence: "Votre SRT est prêt.", openFolder: "Ouvrir le dossier", totalTime: "Temps total", subtitles: "Sous-titres",
-  words: "Mots", peakVram: "Pic VRAM", outsideSpeech: "Hors parole", cost: "Coût", reviewPoints: "points à vérifier",
+  words: "Mots", peakVram: "Pic VRAM", outsideSpeech: "Hors parole", cost: "Coût", reviewPoints: { one: "point à vérifier", other: "points à vérifier" },
   reviewHint: "Ce sont des alertes de vitesse de lecture ; le SRT ne comporte aucun chevauchement.", stepFailed: "Cette étape n’a pas pu être terminée", back: "Retour",
   preferences: "Préférences", closeSettings: "Fermer les paramètres", interfaceLanguageHint: "Modifie l’interface de Sincro Studio. La langue audio reste indépendante.",
   audioLanguageHint: "Cohere transcrit et Qwen aligne avec cette langue. La détection automatique n’est pas utilisée.", localProcessing: "Traitement local",
@@ -289,7 +293,7 @@ const it: UiCopy = {
   createSubtitlesEyebrow: "Crea sottotitoli", heroTitle: "Dal video a un SRT pronto per il montaggio.", heroIntro: "Elabora registrazioni complete di un’ora o più in blocchi ripristinabili.",
   changeFile: "Cambia file", analyzingFile: "Analisi del file…", chooseMedia: "Scegli un video o un audio", supportedFormats: "MP4, MOV, MKV, WAV e altri formati compatibili con FFmpeg.",
   chooseFile: "Scegli file", noRecompress: "Il video viene solo letto e non viene mai ricompresso.", selectedFile: "File selezionato", audioTrack: "Traccia audio",
-  track: "Traccia", unlabeled: "Senza etichetta", channels: "canali", transcriptionEngine: "Motore di trascrizione", thisComputer: "Questo computer",
+  track: "Traccia", unlabeled: "Senza etichetta", channels: { one: "canale", other: "canali" }, transcriptionEngine: "Motore di trascrizione", thisComputer: "Questo computer",
   privateNoCost: "Privato · nessun costo al minuto", active: "Attivo", cloudProcessing: "Elaborazione cloud", comingSoon: "Prossimamente", srtSettings: "Impostazioni SRT",
   audioLanguage: "Lingua dell’audio", changeInSettings: "Cambia in Impostazioni", sample: "Campione", quickTest: "Test rapido · 2 min", validatedCut: "Estratto validato · 10 min",
   charactersPerLine: "Caratteri per riga", exactCharactersAria: "Numero esatto di caratteri per riga", maxLinesPerCue: "Righe massime per cue", line: "riga", lines: "righe",
@@ -301,11 +305,11 @@ const it: UiCopy = {
   minGapFromMedia: "{ms} ms · due fotogrammi ai {fps} fps letti dal file",
   minGapFromProject: "{ms} ms · due fotogrammi ai {fps} fps impostati per il progetto",
   frameRateUnknownWarning: "Questo file non dichiara un frame rate, quindi si usano 80 ms: due fotogrammi a 25 fps. Se consegni a un’altra cadenza, imposta quella del progetto.",
-  longWordHelp: "Una parola più lunga del limite viene sempre mantenuta intera.", realPreview: "Anteprima reale", cue: "Cue", charactersInCue: "caratteri nel cue",
+  longWordHelp: "Una parola più lunga del limite viene sempre mantenuta intera.", realPreview: "Anteprima reale", cue: "Cue", charactersInCue: { one: "carattere nel cue", other: "caratteri nel cue" },
   perLine: "per riga", upTo: "fino a", localRoute: "Percorso locale", createSubtitlesButton: "Crea sottotitoli",
   webPreviewHint: "Anteprima web: apri l’app Electron per elaborare.", processingLocally: "Elaborazione su questo computer", elapsed: "trascorsi", cancel: "Annulla",
   processCompleted: "Elaborazione completata", srtReadySentence: "Il tuo SRT è pronto.", openFolder: "Apri cartella", totalTime: "Tempo totale", subtitles: "Sottotitoli",
-  words: "Parole", peakVram: "Picco VRAM", outsideSpeech: "Fuori dal parlato", cost: "Costo", reviewPoints: "punti da rivedere",
+  words: "Parole", peakVram: "Picco VRAM", outsideSpeech: "Fuori dal parlato", cost: "Costo", reviewPoints: { one: "punto da rivedere", other: "punti da rivedere" },
   reviewHint: "Sono avvisi sulla velocità di lettura; il SRT non presenta sovrapposizioni.", stepFailed: "Non è stato possibile completare questo passaggio", back: "Indietro",
   preferences: "Preferenze", closeSettings: "Chiudi impostazioni", interfaceLanguageHint: "Cambia l’interfaccia di Sincro Studio. La lingua audio rimane indipendente.",
   audioLanguageHint: "Cohere trascrive e Qwen allinea usando questa lingua. Il rilevamento automatico non viene utilizzato.", localProcessing: "Elaborazione locale",
@@ -326,7 +330,7 @@ const pt: UiCopy = {
   createSubtitlesEyebrow: "Criar legendas", heroTitle: "Do vídeo a um SRT pronto para edição.", heroIntro: "Processe gravações completas de uma hora ou mais em blocos retomáveis.",
   changeFile: "Trocar arquivo", analyzingFile: "Analisando o arquivo…", chooseMedia: "Escolha um vídeo ou áudio", supportedFormats: "MP4, MOV, MKV, WAV e outros formatos compatíveis com FFmpeg.",
   chooseFile: "Escolher arquivo", noRecompress: "O vídeo é apenas lido; nunca é recomprimido.", selectedFile: "Arquivo selecionado", audioTrack: "Faixa de áudio",
-  track: "Faixa", unlabeled: "Sem rótulo", channels: "canais", transcriptionEngine: "Motor de transcrição", thisComputer: "Este computador",
+  track: "Faixa", unlabeled: "Sem rótulo", channels: { one: "canal", other: "canais" }, transcriptionEngine: "Motor de transcrição", thisComputer: "Este computador",
   privateNoCost: "Privado · sem custo por minuto", active: "Ativo", cloudProcessing: "Processamento na nuvem", comingSoon: "Em breve", srtSettings: "Configurações do SRT",
   audioLanguage: "Idioma do áudio", changeInSettings: "Alterar em Configurações", sample: "Amostra", quickTest: "Teste rápido · 2 min", validatedCut: "Trecho validado · 10 min",
   charactersPerLine: "Caracteres por linha", exactCharactersAria: "Número exato de caracteres por linha", maxLinesPerCue: "Máximo de linhas por cue", line: "linha", lines: "linhas",
@@ -338,11 +342,11 @@ const pt: UiCopy = {
   minGapFromMedia: "{ms} ms · dois quadros nos {fps} fps lidos do arquivo",
   minGapFromProject: "{ms} ms · dois quadros nos {fps} fps definidos para o projeto",
   frameRateUnknownWarning: "Este arquivo não declara taxa de quadros, então são usados 80 ms: dois quadros a 25 fps. Se entregar em outra cadência, defina a do projeto.",
-  longWordHelp: "Uma palavra maior que o limite é sempre mantida inteira.", realPreview: "Prévia real", cue: "Cue", charactersInCue: "caracteres no cue",
+  longWordHelp: "Uma palavra maior que o limite é sempre mantida inteira.", realPreview: "Prévia real", cue: "Cue", charactersInCue: { one: "caractere no cue", other: "caracteres no cue" },
   perLine: "por linha", upTo: "até", localRoute: "Rota local", createSubtitlesButton: "Criar legendas",
   webPreviewHint: "Prévia web: abra o aplicativo Electron para processar.", processingLocally: "Processando neste computador", elapsed: "decorridos", cancel: "Cancelar",
   processCompleted: "Processo concluído", srtReadySentence: "Seu SRT está pronto.", openFolder: "Abrir pasta", totalTime: "Tempo total", subtitles: "Legendas",
-  words: "Palavras", peakVram: "Pico de VRAM", outsideSpeech: "Fora da fala", cost: "Custo", reviewPoints: "pontos para revisar",
+  words: "Palavras", peakVram: "Pico de VRAM", outsideSpeech: "Fora da fala", cost: "Custo", reviewPoints: { one: "ponto para revisar", other: "pontos para revisar" },
   reviewHint: "São avisos de velocidade de leitura; o SRT não tem sobreposições.", stepFailed: "Não foi possível concluir esta etapa", back: "Voltar",
   preferences: "Preferências", closeSettings: "Fechar configurações", interfaceLanguageHint: "Altera a interface do Sincro Studio. O idioma do áudio permanece independente.",
   audioLanguageHint: "O Cohere transcreve e o Qwen alinha usando este idioma. A detecção automática não é usada.", localProcessing: "Processamento local",
@@ -363,7 +367,7 @@ const ja: UiCopy = {
   createSubtitlesEyebrow: "字幕を作成", heroTitle: "動画から編集可能なSRTへ。", heroIntro: "1時間以上の録画全体を再開可能なブロックで処理します。",
   changeFile: "ファイルを変更", analyzingFile: "ファイルを解析中…", chooseMedia: "動画または音声を選択", supportedFormats: "MP4、MOV、MKV、WAVなど、FFmpeg対応形式。",
   chooseFile: "ファイルを選択", noRecompress: "動画は読み取りのみで、再圧縮されません。", selectedFile: "選択したファイル", audioTrack: "音声トラック",
-  track: "トラック", unlabeled: "ラベルなし", channels: "チャンネル", transcriptionEngine: "文字起こしエンジン", thisComputer: "このコンピューター",
+  track: "トラック", unlabeled: "ラベルなし", channels: { one: "チャンネル", other: "チャンネル" }, transcriptionEngine: "文字起こしエンジン", thisComputer: "このコンピューター",
   privateNoCost: "非公開 · 1分あたりの費用なし", active: "有効", cloudProcessing: "クラウド処理", comingSoon: "近日公開", srtSettings: "SRT設定",
   audioLanguage: "音声言語", changeInSettings: "設定で変更", sample: "サンプル", quickTest: "クイックテスト · 2分", validatedCut: "検証用クリップ · 10分",
   charactersPerLine: "1行あたりの文字数", exactCharactersAria: "1行あたりの正確な文字数", maxLinesPerCue: "1キューの最大行数", line: "行", lines: "行",
@@ -375,11 +379,11 @@ const ja: UiCopy = {
   minGapFromMedia: "{ms} ms · ファイルから読み取った {fps} fps の2フレーム",
   minGapFromProject: "{ms} ms · プロジェクトに指定した {fps} fps の2フレーム",
   frameRateUnknownWarning: "このファイルはフレームレートを申告していないため、80 ms（25 fps の2フレーム）を使用します。別のフレームレートで納品する場合は、プロジェクトのフレームレートを指定してください。",
-  longWordHelp: "上限より長い単語も分割せず、そのまま保持します。", realPreview: "実際のプレビュー", cue: "キュー", charactersInCue: "キュー内の文字",
+  longWordHelp: "上限より長い単語も分割せず、そのまま保持します。", realPreview: "実際のプレビュー", cue: "キュー", charactersInCue: { one: "キュー内の文字", other: "キュー内の文字" },
   perLine: "1行あたり", upTo: "最大", localRoute: "ローカル処理", createSubtitlesButton: "字幕を作成",
   webPreviewHint: "Webプレビュー：処理するにはElectronアプリを開いてください。", processingLocally: "このコンピューターで処理中", elapsed: "経過", cancel: "キャンセル",
   processCompleted: "処理完了", srtReadySentence: "SRTの準備ができました。", openFolder: "フォルダーを開く", totalTime: "合計時間", subtitles: "字幕",
-  words: "単語", peakVram: "最大VRAM", outsideSpeech: "発話区間外", cost: "費用", reviewPoints: "確認ポイント",
+  words: "単語", peakVram: "最大VRAM", outsideSpeech: "発話区間外", cost: "費用", reviewPoints: { one: "確認ポイント", other: "確認ポイント" },
   reviewHint: "読み速度に関する警告です。SRTに重なりはありません。", stepFailed: "この手順を完了できませんでした", back: "戻る",
   preferences: "環境設定", closeSettings: "設定を閉じる", interfaceLanguageHint: "Sincro Studioの表示言語を変更します。音声言語とは別に設定できます。",
   audioLanguageHint: "Cohereが文字起こしし、Qwenがこの言語で整列します。自動検出は使用しません。", localProcessing: "ローカル処理",
@@ -400,7 +404,7 @@ const ko: UiCopy = {
   createSubtitlesEyebrow: "자막 만들기", heroTitle: "영상에서 편집 가능한 SRT로.", heroIntro: "한 시간 이상의 전체 녹화를 재개 가능한 블록으로 처리합니다.",
   changeFile: "파일 변경", analyzingFile: "파일 분석 중…", chooseMedia: "비디오 또는 오디오 선택", supportedFormats: "MP4, MOV, MKV, WAV 및 기타 FFmpeg 호환 형식.",
   chooseFile: "파일 선택", noRecompress: "영상은 읽기만 하며 다시 압축하지 않습니다.", selectedFile: "선택한 파일", audioTrack: "오디오 트랙",
-  track: "트랙", unlabeled: "라벨 없음", channels: "채널", transcriptionEngine: "음성 인식 엔진", thisComputer: "이 컴퓨터",
+  track: "트랙", unlabeled: "라벨 없음", channels: { one: "채널", other: "채널" }, transcriptionEngine: "음성 인식 엔진", thisComputer: "이 컴퓨터",
   privateNoCost: "비공개 · 분당 비용 없음", active: "활성", cloudProcessing: "클라우드 처리", comingSoon: "출시 예정", srtSettings: "SRT 설정",
   audioLanguage: "오디오 언어", changeInSettings: "설정에서 변경", sample: "샘플", quickTest: "빠른 테스트 · 2분", validatedCut: "검증 클립 · 10분",
   charactersPerLine: "줄당 문자 수", exactCharactersAria: "줄당 정확한 문자 수", maxLinesPerCue: "큐당 최대 줄 수", line: "줄", lines: "줄",
@@ -412,11 +416,11 @@ const ko: UiCopy = {
   minGapFromMedia: "{ms} ms · 파일에서 읽은 {fps} fps의 두 프레임",
   minGapFromProject: "{ms} ms · 프로젝트에 지정한 {fps} fps의 두 프레임",
   frameRateUnknownWarning: "이 파일은 프레임 레이트를 알려주지 않으므로 80 ms, 즉 25 fps의 두 프레임을 사용합니다. 다른 프레임 레이트로 납품한다면 프로젝트 프레임 레이트를 지정하세요.",
-  longWordHelp: "제한보다 긴 단어도 항상 온전히 유지됩니다.", realPreview: "실제 미리보기", cue: "큐", charactersInCue: "큐의 문자",
+  longWordHelp: "제한보다 긴 단어도 항상 온전히 유지됩니다.", realPreview: "실제 미리보기", cue: "큐", charactersInCue: { one: "큐의 문자", other: "큐의 문자" },
   perLine: "줄당", upTo: "최대", localRoute: "로컬 경로", createSubtitlesButton: "자막 만들기",
   webPreviewHint: "웹 미리보기: 처리하려면 Electron 앱을 여세요.", processingLocally: "이 컴퓨터에서 처리 중", elapsed: "경과", cancel: "취소",
   processCompleted: "처리 완료", srtReadySentence: "SRT가 준비되었습니다.", openFolder: "폴더 열기", totalTime: "총 시간", subtitles: "자막",
-  words: "단어", peakVram: "최대 VRAM", outsideSpeech: "발화 구간 밖", cost: "비용", reviewPoints: "검토할 지점",
+  words: "단어", peakVram: "최대 VRAM", outsideSpeech: "발화 구간 밖", cost: "비용", reviewPoints: { one: "검토할 지점", other: "검토할 지점" },
   reviewHint: "읽기 속도 경고이며 SRT에는 겹침이 없습니다.", stepFailed: "이 단계를 완료할 수 없습니다", back: "뒤로",
   preferences: "환경설정", closeSettings: "설정 닫기", interfaceLanguageHint: "Sincro Studio 인터페이스를 변경합니다. 오디오 언어와는 별도로 설정됩니다.",
   audioLanguageHint: "Cohere가 전사하고 Qwen이 이 언어로 정렬합니다. 자동 감지는 사용하지 않습니다.", localProcessing: "로컬 처리",
@@ -437,7 +441,7 @@ const zh: UiCopy = {
   createSubtitlesEyebrow: "创建字幕", heroTitle: "从视频生成可编辑的SRT。", heroIntro: "以可恢复的分块处理一小时或更长的完整录制。",
   changeFile: "更换文件", analyzingFile: "正在分析文件…", chooseMedia: "选择视频或音频", supportedFormats: "支持MP4、MOV、MKV、WAV及其他FFmpeg兼容格式。",
   chooseFile: "选择文件", noRecompress: "视频仅被读取，绝不会重新压缩。", selectedFile: "已选文件", audioTrack: "音轨",
-  track: "轨道", unlabeled: "无标签", channels: "声道", transcriptionEngine: "转录引擎", thisComputer: "此电脑",
+  track: "轨道", unlabeled: "无标签", channels: { one: "声道", other: "声道" }, transcriptionEngine: "转录引擎", thisComputer: "此电脑",
   privateNoCost: "私密 · 无每分钟费用", active: "已启用", cloudProcessing: "云端处理", comingSoon: "即将推出", srtSettings: "SRT设置",
   audioLanguage: "音频语言", changeInSettings: "在设置中更改", sample: "样本", quickTest: "快速测试 · 2分钟", validatedCut: "验证片段 · 10分钟",
   charactersPerLine: "每行字符数", exactCharactersAria: "每行精确字符数", maxLinesPerCue: "每条字幕最大行数", line: "行", lines: "行",
@@ -449,11 +453,11 @@ const zh: UiCopy = {
   minGapFromMedia: "{ms} 毫秒 · 从文件读到的 {fps} fps 下的两帧",
   minGapFromProject: "{ms} 毫秒 · 为项目设定的 {fps} fps 下的两帧",
   frameRateUnknownWarning: "该文件未声明帧率，因此使用 80 毫秒，即 25 fps 下的两帧。若按其他帧率交付，请设置项目帧率。",
-  longWordHelp: "超过限制的单词始终保持完整。", realPreview: "实际预览", cue: "字幕", charactersInCue: "条字幕中的字符",
+  longWordHelp: "超过限制的单词始终保持完整。", realPreview: "实际预览", cue: "字幕", charactersInCue: { one: "条字幕中的字符", other: "条字幕中的字符" },
   perLine: "每行", upTo: "最多", localRoute: "本地流程", createSubtitlesButton: "创建字幕",
   webPreviewHint: "网页预览：请打开Electron应用进行处理。", processingLocally: "正在此电脑上处理", elapsed: "已用时间", cancel: "取消",
   processCompleted: "处理完成", srtReadySentence: "你的SRT已准备好。", openFolder: "打开文件夹", totalTime: "总时间", subtitles: "字幕",
-  words: "词数", peakVram: "VRAM峰值", outsideSpeech: "语音区间外", cost: "费用", reviewPoints: "个待检查点",
+  words: "词数", peakVram: "VRAM峰值", outsideSpeech: "语音区间外", cost: "费用", reviewPoints: { one: "个待检查点", other: "个待检查点" },
   reviewHint: "这些是阅读速度警告；SRT没有重叠。", stepFailed: "无法完成此步骤", back: "返回",
   preferences: "偏好设置", closeSettings: "关闭设置", interfaceLanguageHint: "更改Sincro Studio界面语言。音频语言可独立设置。",
   audioLanguageHint: "Cohere使用此语言转录，Qwen使用此语言对齐。不使用自动检测。", localProcessing: "本地处理",

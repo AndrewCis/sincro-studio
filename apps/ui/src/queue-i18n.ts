@@ -1,9 +1,11 @@
 import type { UiLanguage } from "./i18n.js";
+import type { CountedText } from "./plural.js";
 
 export interface QueueUiCopy {
   title: string;
-  file: string;
-  files: string;
+
+  /** Acompaña a un número: las dos formas, elegidas con `counted`. */
+  files: CountedText;
   addFiles: string;
   addCurrent: string;
   startQueue: string;
@@ -28,7 +30,7 @@ export interface QueueUiCopy {
 
 export const QUEUE_UI_COPY: Record<UiLanguage, QueueUiCopy> = {
   en: {
-    title: "Export queue", file: "file", files: "files", addFiles: "Add files", addCurrent: "Add to queue",
+    title: "Export queue", files: { one: "file", other: "files" }, addFiles: "Add files", addCurrent: "Add to queue",
     startQueue: "Start queue", resumeQueue: "Resume queue", stopQueue: "Pause",
     clearCompleted: "Clear completed", pending: "Pending", paused: "Paused",
     pausedHint: "Has work already done: starting the queue continues where it stopped.", running: "Processing", completed: "Completed",
@@ -38,7 +40,7 @@ export const QUEUE_UI_COPY: Record<UiLanguage, QueueUiCopy> = {
     multipleSelected: "The selected files were added with the current settings."
   },
   es: {
-    title: "Cola de exportación", file: "archivo", files: "archivos", addFiles: "Añadir archivos", addCurrent: "Añadir a la cola",
+    title: "Cola de exportación", files: { one: "archivo", other: "archivos" }, addFiles: "Añadir archivos", addCurrent: "Añadir a la cola",
     startQueue: "Iniciar cola", resumeQueue: "Reanudar cola", stopQueue: "Pausar",
     clearCompleted: "Quitar completados", pending: "Pendiente", paused: "En pausa",
     pausedHint: "Tiene trabajo hecho: al iniciar la cola sigue donde se quedó.", running: "Procesando", completed: "Completado",
@@ -48,7 +50,7 @@ export const QUEUE_UI_COPY: Record<UiLanguage, QueueUiCopy> = {
     multipleSelected: "Los archivos seleccionados se añadieron con la configuración actual."
   },
   de: {
-    title: "Exportwarteschlange", file: "Datei", files: "Dateien", addFiles: "Dateien hinzufügen", addCurrent: "Zur Warteschlange",
+    title: "Exportwarteschlange", files: { one: "Datei", other: "Dateien" }, addFiles: "Dateien hinzufügen", addCurrent: "Zur Warteschlange",
     startQueue: "Warteschlange starten", resumeQueue: "Fortsetzen", stopQueue: "Pausieren",
     clearCompleted: "Fertige entfernen", pending: "Ausstehend", paused: "Pausiert",
     pausedHint: "Hat bereits erledigte Arbeit: Beim Start der Warteschlange geht es dort weiter.", running: "Verarbeitung", completed: "Fertig",
@@ -58,7 +60,7 @@ export const QUEUE_UI_COPY: Record<UiLanguage, QueueUiCopy> = {
     multipleSelected: "Die ausgewählten Dateien wurden mit den aktuellen Einstellungen hinzugefügt."
   },
   fr: {
-    title: "File d’exportation", file: "fichier", files: "fichiers", addFiles: "Ajouter des fichiers", addCurrent: "Ajouter à la file",
+    title: "File d’exportation", files: { one: "fichier", other: "fichiers" }, addFiles: "Ajouter des fichiers", addCurrent: "Ajouter à la file",
     startQueue: "Démarrer la file", resumeQueue: "Reprendre", stopQueue: "Mettre en pause",
     clearCompleted: "Retirer les terminés", pending: "En attente", paused: "En pause",
     pausedHint: "A déjà du travail fait : relancer la file reprend là où elle s'est arrêtée.", running: "Traitement", completed: "Terminé",
@@ -68,7 +70,7 @@ export const QUEUE_UI_COPY: Record<UiLanguage, QueueUiCopy> = {
     multipleSelected: "Les fichiers sélectionnés ont été ajoutés avec les réglages actuels."
   },
   it: {
-    title: "Coda di esportazione", file: "file", files: "file", addFiles: "Aggiungi file", addCurrent: "Aggiungi alla coda",
+    title: "Coda di esportazione", files: { one: "file", other: "file" }, addFiles: "Aggiungi file", addCurrent: "Aggiungi alla coda",
     startQueue: "Avvia coda", resumeQueue: "Riprendi coda", stopQueue: "Metti in pausa",
     clearCompleted: "Rimuovi completati", pending: "In attesa", paused: "In pausa",
     pausedHint: "Ha del lavoro già fatto: avviando la coda riprende da dove si era fermata.", running: "Elaborazione", completed: "Completato",
@@ -78,7 +80,7 @@ export const QUEUE_UI_COPY: Record<UiLanguage, QueueUiCopy> = {
     multipleSelected: "I file selezionati sono stati aggiunti con le impostazioni attuali."
   },
   pt: {
-    title: "Fila de exportação", file: "arquivo", files: "arquivos", addFiles: "Adicionar arquivos", addCurrent: "Adicionar à fila",
+    title: "Fila de exportação", files: { one: "arquivo", other: "arquivos" }, addFiles: "Adicionar arquivos", addCurrent: "Adicionar à fila",
     startQueue: "Iniciar fila", resumeQueue: "Retomar fila", stopQueue: "Pausar",
     clearCompleted: "Remover concluídos", pending: "Pendente", paused: "Em pausa",
     pausedHint: "Tem trabalho já feito: ao iniciar a fila continua de onde parou.", running: "Processando", completed: "Concluído",
@@ -88,7 +90,7 @@ export const QUEUE_UI_COPY: Record<UiLanguage, QueueUiCopy> = {
     multipleSelected: "Os arquivos selecionados foram adicionados com as configurações atuais."
   },
   ja: {
-    title: "書き出しキュー", file: "ファイル", files: "ファイル", addFiles: "ファイルを追加", addCurrent: "キューに追加",
+    title: "書き出しキュー", files: { one: "ファイル", other: "ファイル" }, addFiles: "ファイルを追加", addCurrent: "キューに追加",
     startQueue: "キューを開始", resumeQueue: "キューを再開", stopQueue: "一時停止",
     clearCompleted: "完了項目を削除", pending: "待機中", paused: "一時停止",
     pausedHint: "途中まで処理済みです。キューを開始すると続きから再開します。", running: "処理中", completed: "完了",
@@ -98,7 +100,7 @@ export const QUEUE_UI_COPY: Record<UiLanguage, QueueUiCopy> = {
     multipleSelected: "選択したファイルを現在の設定で追加しました。"
   },
   ko: {
-    title: "내보내기 대기열", file: "파일", files: "파일", addFiles: "파일 추가", addCurrent: "대기열에 추가",
+    title: "내보내기 대기열", files: { one: "파일", other: "파일" }, addFiles: "파일 추가", addCurrent: "대기열에 추가",
     startQueue: "대기열 시작", resumeQueue: "대기열 재개", stopQueue: "일시정지",
     clearCompleted: "완료 항목 지우기", pending: "대기 중", paused: "일시정지",
     pausedHint: "이미 처리된 작업이 있습니다. 대기열을 시작하면 멈춘 지점부터 이어집니다.", running: "처리 중", completed: "완료",
@@ -108,7 +110,7 @@ export const QUEUE_UI_COPY: Record<UiLanguage, QueueUiCopy> = {
     multipleSelected: "선택한 파일을 현재 설정으로 추가했습니다."
   },
   zh: {
-    title: "导出队列", file: "个文件", files: "个文件", addFiles: "添加文件", addCurrent: "加入队列",
+    title: "导出队列", files: { one: "个文件", other: "个文件" }, addFiles: "添加文件", addCurrent: "加入队列",
     startQueue: "开始队列", resumeQueue: "继续队列", stopQueue: "暂停",
     clearCompleted: "清除已完成", pending: "等待中", paused: "已暂停",
     pausedHint: "已有完成的部分：启动队列会从中断处继续。", running: "处理中", completed: "已完成",

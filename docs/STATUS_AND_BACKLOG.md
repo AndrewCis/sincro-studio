@@ -497,6 +497,8 @@ Reutilizar media-core para copiar la pista elegida sin recodificar y, cuando se 
 
 #### P1-07 — Accesibilidad, onboarding e i18n backend
 
+**Medido el 26 de agosto de 2026, para que el tamaño no sea una sorpresa:** treinta y nueve de las setenta y tres claves de `studio-i18n.ts` y once de las quince de `job-log-i18n.ts` **no están traducidas** en alemán, francés, italiano, portugués, japonés, coreano ni chino. Esos bloques hacen `...en` y heredan el inglés, así que más de la mitad del estudio se ve en inglés en siete de los nueve idiomas. Son unas trescientas cincuenta cadenas. La concordancia de número sí está cerrada (D-089).
+
 Recorrido sólo teclado, foco modal, lector de pantalla, contraste, reduced motion, tamaños táctiles, primer uso y traducción de errores de main/workers. Aceptación: auditoría WCAG AA y pruebas en los 9 idiomas de interfaz.
 
 #### P1-08 — UI/Electron E2E

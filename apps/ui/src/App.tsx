@@ -68,6 +68,7 @@ import { buildSubtitlePreview, channelPositionLabel, formatBytes, formatDuration
 import { fillPrecisionSentence, PRECISION_LABELS, PRECISION_UI_COPY } from "./precision-i18n.js";
 import { QC_UI_COPY } from "./qc-i18n.js";
 import { QcProfilesPanel } from "./QcProfiles.js";
+import { counted } from "./plural.js";
 import { QUEUE_UI_COPY } from "./queue-i18n.js";
 import {
   createExportQueueItem,
@@ -1921,7 +1922,7 @@ export function App() {
 
         {queue.length > 0 && <section className="queue-card" aria-label={queueCopy.title}>
           <header>
-            <div className="queue-heading"><span className="queue-icon"><Icon name="upload"/></span><div><h2>{queueCopy.title}</h2><p>{queue.length} {queue.length === 1 ? queueCopy.file : queueCopy.files} · {queueCopy.pending}: {queueCounts.pending}{queueCounts.paused > 0 ? ` · ${queueCopy.paused}: ${queueCounts.paused}` : ""} · {queueCopy.completed}: {queueCounts.completed}{queueCounts.failed > 0 ? ` · ${queueCopy.failed}: ${queueCounts.failed}` : ""}</p></div></div>
+            <div className="queue-heading"><span className="queue-icon"><Icon name="upload"/></span><div><h2>{queueCopy.title}</h2><p>{queue.length} {counted(uiLanguage, queue.length, queueCopy.files)} · {queueCopy.pending}: {queueCounts.pending}{queueCounts.paused > 0 ? ` · ${queueCopy.paused}: ${queueCounts.paused}` : ""} · {queueCopy.completed}: {queueCounts.completed}{queueCounts.failed > 0 ? ` · ${queueCopy.failed}: ${queueCounts.failed}` : ""}</p></div></div>
             <div className="queue-toolbar">
               <button className="secondary-button" type="button" onClick={() => { void chooseQueueMedia(); }} disabled={isBusy}><Icon name="folder"/> {queueCopy.addFiles}</button>
               {queueCounts.completed > 0 && <button className="secondary-button" type="button" onClick={clearCompletedQueueItems} disabled={queueRunning}>{queueCopy.clearCompleted}</button>}
@@ -2039,7 +2040,7 @@ export function App() {
             </div>
             <label className="field-label" htmlFor="track">{copy.audioTrack}</label>
             <div className="select-wrap"><Icon name="audio"/><select id="track" value={trackOrdinal} onChange={(event) => { setTrackOrdinal(Number(event.target.value)); setChannelIndex(null); }} disabled={isBusy}>
-              {inspection.audioTracks.map((track) => <option value={track.audioOrdinal} key={track.audioOrdinal}>{copy.track} {track.audioOrdinal + 1} · {track.title || (track.language !== "und" ? track.language : "") || copy.unlabeled} · {track.codec.toUpperCase()} {track.channels ? `· ${track.channels} ${copy.channels}` : ""}</option>)}
+              {inspection.audioTracks.map((track) => <option value={track.audioOrdinal} key={track.audioOrdinal}>{copy.track} {track.audioOrdinal + 1} · {track.title || (track.language !== "und" ? track.language : "") || copy.unlabeled} · {track.codec.toUpperCase()} {track.channels ? `· ${track.channels} ${counted(uiLanguage, track.channels, copy.channels)}` : ""}</option>)}
             </select><Icon name="chevron"/></div>
             {selectedTrack && (selectedTrack.channels ?? 0) > 1 && <div className="channel-field">
               <label className="field-label" htmlFor="channel">{audioChannelCopy.audioChannel}</label>
@@ -2120,7 +2121,7 @@ export function App() {
                   <div className="preview-caption">{subtitlePreview.lines.map((line, index) => <p key={`${index}-${line}`}>{line}</p>)}</div>
                 </div>
                 <p className="preview-explanation">{azureCopy.previewExplanation}</p>
-                <small>{subtitlePreview.visibleText.length} {copy.charactersInCue} · {charactersPerLine} {copy.perLine} · {copy.upTo} {maxLines} {maxLines === 1 ? copy.line : copy.lines}</small>
+                <small>{subtitlePreview.visibleText.length} {counted(uiLanguage, subtitlePreview.visibleText.length, copy.charactersInCue)} · {charactersPerLine} {copy.perLine} · {copy.upTo} {maxLines} {maxLines === 1 ? copy.line : copy.lines}</small>
               </figure> : <figure className="plain-text-preview" aria-live="polite">
                 <figcaption>{sourceCopy.textPreviewTitle}</figcaption>
                 <textarea value={previewText} onChange={(event) => { setPreviewText(event.target.value); setPreviewTextEdited(true); }} disabled={isBusy}/>
@@ -2156,7 +2157,7 @@ export function App() {
           </div>
           {result.translationTarget && <div className="translation-result-note"><Icon name="check"/><span><strong>{translationCopy.translatedOutput} · {translationLanguageOptions.find((language) => language.code === result.translationTarget)?.label ?? result.translationTarget.toUpperCase()}</strong><small>{translationCopy.originalPreserved} · {result.translationModel?.split("/").pop() ?? translationCopy.translationTime} · {formatDuration(result.translationElapsedMs)}{result.translationFallbackReason ? ` · ${translationCopy.fallbackUsed}: ${result.translationFallbackReason}` : ""}</small></span></div>}
           {result.embeddedVideoPath && <div className="translation-result-note"><Icon name="check"/><span><strong>{exportCopy.embeddedReady}</strong><small>{exportCopy.embeddedReadyHint}</small></span></div>}
-          {result.warningCount > 0 && <div className="warning-note"><Icon name="warning"/><span><strong>{result.warningCount} {copy.reviewPoints}</strong><small>{copy.reviewHint}</small></span></div>}
+          {result.warningCount > 0 && <div className="warning-note"><Icon name="warning"/><span><strong>{result.warningCount} {counted(uiLanguage, result.warningCount, copy.reviewPoints)}</strong><small>{copy.reviewHint}</small></span></div>}
           {/* Con qué se hizo. Está aquí, en la pantalla que se mira al terminar, y no sólo dentro
               del `.qa.json`: un usuario que eligió calidad máxima y recibió parte del texto en
               precisión reducida tiene que enterarse sin abrir un archivo JSON. Cuando coincide con
@@ -2779,7 +2780,7 @@ export function App() {
             >
               <strong>{summary.sourceName || summary.jobId.slice(0, 8)}</strong>
               <small>{formatJobLogTime(summary.startedAt, uiLanguage)} · {summary.provider === "azure" ? "Azure Speech" : copy.thisComputer}</small>
-              <em>{jobLogCopy.outcome[summary.outcome]} · {summary.entryCount} {jobLogCopy.entries}</em>
+              <em>{jobLogCopy.outcome[summary.outcome]} · {summary.entryCount} {counted(uiLanguage, summary.entryCount, jobLogCopy.entries)}</em>
             </button>)}
           </nav>
           <div className="job-log-detail">

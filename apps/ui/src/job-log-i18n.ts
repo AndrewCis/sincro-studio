@@ -1,4 +1,5 @@
 import type { UiLanguage } from "./i18n.js";
+import type { CountedText } from "./plural.js";
 
 /**
  * Textos del visor del registro por trabajo (P1-12).
@@ -19,7 +20,8 @@ export interface JobLogUiCopy {
   exporting: string;
   exported: string;
   canceled: string;
-  entries: string;
+  /** Acompaña a un número: las dos formas, elegidas con `counted`. */
+  entries: CountedText;
   rotatedWarning: string;
   unreadableWarning: string;
   redactionNote: string;
@@ -37,7 +39,7 @@ const en: JobLogUiCopy = {
   exporting: "Exporting…",
   exported: "Log saved",
   canceled: "Export canceled",
-  entries: "entries",
+  entries: { one: "entry", other: "entries" },
   rotatedWarning: "This log reached its size limit; the oldest history is gone. The end is intact.",
   unreadableWarning: "Some lines could not be read, most likely one written when the app closed.",
   redactionNote: "Keys, tokens, link credentials and user names in paths are never stored here.",
@@ -62,7 +64,7 @@ export const JOB_LOG_UI_COPY: Record<UiLanguage, JobLogUiCopy> = {
     exporting: "Exportando…",
     exported: "Registro guardado",
     canceled: "Exportación cancelada",
-    entries: "entradas",
+    entries: { one: "entrada", other: "entradas" },
     rotatedWarning: "Este registro alcanzó su tope de tamaño y perdió la historia más antigua. El final está intacto.",
     unreadableWarning: "Alguna línea no se pudo leer; lo más probable es que se escribiera justo al cerrarse la aplicación.",
     redactionNote: "Aquí nunca se guardan claves, tokens, credenciales de enlaces ni nombres de usuario en rutas.",
@@ -75,49 +77,49 @@ export const JOB_LOG_UI_COPY: Record<UiLanguage, JobLogUiCopy> = {
   },
   de: {
     ...en,
-    title: "Auftragsprotokoll",
+    entries: { one: "Eintrag", other: "Einträge" }, title: "Auftragsprotokoll",
     openButton: "Auftragsprotokolle ansehen",
     exportButton: "Protokoll exportieren",
     close: "Schließen"
   },
   fr: {
     ...en,
-    title: "Journal du travail",
+    entries: { one: "entrée", other: "entrées" }, title: "Journal du travail",
     openButton: "Voir les journaux",
     exportButton: "Exporter le journal",
     close: "Fermer"
   },
   it: {
     ...en,
-    title: "Registro del lavoro",
+    entries: { one: "voce", other: "voci" }, title: "Registro del lavoro",
     openButton: "Vedi i registri",
     exportButton: "Esporta registro",
     close: "Chiudi"
   },
   pt: {
     ...en,
-    title: "Registo do trabalho",
+    entries: { one: "entrada", other: "entradas" }, title: "Registo do trabalho",
     openButton: "Ver registos",
     exportButton: "Exportar registo",
     close: "Fechar"
   },
   ja: {
     ...en,
-    title: "ジョブのログ",
+    entries: { one: "件", other: "件" }, title: "ジョブのログ",
     openButton: "ジョブのログを見る",
     exportButton: "ログをエクスポート",
     close: "閉じる"
   },
   ko: {
     ...en,
-    title: "작업 로그",
+    entries: { one: "개 항목", other: "개 항목" }, title: "작업 로그",
     openButton: "작업 로그 보기",
     exportButton: "로그 내보내기",
     close: "닫기"
   },
   zh: {
     ...en,
-    title: "任务日志",
+    entries: { one: "条记录", other: "条记录" }, title: "任务日志",
     openButton: "查看任务日志",
     exportButton: "导出日志",
     close: "关闭"

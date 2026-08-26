@@ -27,6 +27,7 @@ import {
 } from "../../../packages/subtitle-core/src/index.js";
 import { Icon } from "./icons.js";
 import type { UiLanguage } from "./i18n.js";
+import { counted } from "./plural.js";
 import { QcReportPanel, selectedQcProfile } from "./QcReport.js";
 import { STUDIO_UI_COPY } from "./studio-i18n.js";
 import {
@@ -725,7 +726,7 @@ export function SubtitleStudio({
       setSavedResult(saved);
       setVersions(saved.versions);
       setProjectSaved(saved.projectPath !== null);
-      setMessage(`${copy.saved} · ${saved.warningCount} ${copy.issues}`);
+      setMessage(`${copy.saved} · ${saved.warningCount} ${counted(language, saved.warningCount, copy.issues)}`);
     } catch (caught) {
       setMessage(caught instanceof Error ? caught.message : String(caught));
     } finally {
@@ -758,7 +759,7 @@ export function SubtitleStudio({
       return;
     }
     if (document.restoredEdits > 0) {
-      setMessage(`${document.restoredEdits} ${copy.projectRestored}`);
+      setMessage(`${document.restoredEdits} ${counted(language, document.restoredEdits, copy.projectRestored)}`);
     }
   }, [copy, document.restoredEdits, document.transcriptChanged]);
 
@@ -1070,9 +1071,9 @@ export function SubtitleStudio({
             ><Icon name="merge"/> {copy.conform}</button>
           </div>
           <div className="studio-health">
-            <span><strong>{cues.length}</strong> {copy.cues}</span>
-            <span><strong>{warningCount}</strong> {copy.issues}</span>
-            <span><strong>{manualCount}</strong> {copy.manualEdits}</span>
+            <span><strong>{cues.length}</strong> {counted(language, cues.length, copy.cues)}</span>
+            <span><strong>{warningCount}</strong> {counted(language, warningCount, copy.issues)}</span>
+            <span><strong>{manualCount}</strong> {counted(language, manualCount, copy.manualEdits)}</span>
           </div>
           <QcReportPanel
             language={language}
@@ -1105,7 +1106,8 @@ export function SubtitleStudio({
           {conform.orphans.length === 0
             ? <p className="success">{copy.conformNoOrphans}</p>
             : <>
-              <p>{copy.conformOrphansHeading.replace("{count}", String(conform.orphans.length))}</p>
+              <p>{counted(language, conform.orphans.length, copy.conformOrphansHeading)
+                .replace("{count}", String(conform.orphans.length))}</p>
               <ul>
                 {conform.orphans.map((orphan) => <li key={`${orphan.startMs}-${orphan.text.slice(0, 24)}`}>
                   <b>{formatStudioTime(orphan.startMs)}</b>
@@ -1176,7 +1178,7 @@ export function SubtitleStudio({
         </div>
       </section>
 
-      <section className="studio-cues" aria-label={copy.cues} ref={cuesContainerRef}>
+      <section className="studio-cues" aria-label={copy.cues.other} ref={cuesContainerRef}>
         {cues.map((cue, index) => {
           const warnings = cueWarnings[index] ?? [];
           // La severidad entra en el texto del botón porque quien navega con lector de pantalla no
