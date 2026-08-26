@@ -731,6 +731,55 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-088 — Recomponer alrededor del trabajo manual, y guardarlo donde el usuario guarda su trabajo
+
+**Fecha:** 26 de agosto de 2026. **Estado:** implementado con treinta pruebas nuevas. Cierra P1-04.
+
+### Una pregunta no era una solución
+
+El estudio recomponía desde las palabras temporizadas, así que cambiar caracteres por línea a mitad de una revisión se llevaba por delante cada texto reescrito a mano. Eso se avisaba con un diálogo —«recomponer reemplazará las ediciones manuales, ¿continuar?»— que en realidad no ofrecía nada: quien quiere cambiar el ancho de línea **y** conservar sus arreglos no tiene ninguna respuesta buena que dar.
+
+**La regla nueva se dice en una frase: lo que editaste a mano se queda; lo que no, se recompone.** Un cue editado es un tramo de tiempo congelado, y el resto del material se vuelve a componer con la configuración nueva. El diálogo desapareció, y su texto también en los nueve idiomas: una advertencia que promete una pérdida que ya no ocurre es peor que no tener ninguna.
+
+Tres detalles que hacen que eso funcione de verdad:
+
+- **Cada tramo libre se compone por separado.** Componer todas las palabras sobrantes de una vez dejaría al compositor juntar en un mismo cue una palabra de antes de un tramo congelado con otra de después, y ese cue cruzaría por encima del texto editado.
+- **A cada tramo se le pasa su propio final como duración del medio.** El compositor estira el último cue hasta la duración legible mínima; sin ese techo lo estiraría hasta el final del vídeo e invadiría el cue congelado siguiente.
+- **Una palabra a caballo del borde va a un solo lado**, decidido por su punto medio. Con cualquier criterio de solape se contaría dos veces y saldría repetida en pantalla.
+
+**Y lo que NO se hace: mover un cue congelado para abrir la separación.** D-029 abre el hueco recortando el final del cue anterior; cuando ese anterior es trabajo manual, recortarlo sería justamente lo que esta función existe para evitar. Se deja el hueco corto y `validateCues` emite `short_gap`, que es lo mismo que ya hacía el compositor cuando no puede abrir el hueco sin romper la duración legible. La incidencia queda a la vista y la decide el usuario.
+
+**Un cue sin palabras detrás es uno que escribió una persona.** No es una convención cómoda: el compositor no puede producir un cue vacío de palabras —construye cada uno a partir de un grupo—, así que la marca de «editado a mano» no hay que arrastrarla por separado y no puede desincronizarse de la realidad.
+
+### El proyecto vive junto a los subtítulos, no en `%APPDATA%`
+
+La sesión de revisión vivía en un `Map` en memoria, con tope de veinte y sin nada en disco: cerrar la aplicación costaba la revisión entera. Ahora hay un archivo `<medio>.sincro-proyecto.json` **en la carpeta de salida del trabajo**.
+
+Esa carpeta es la unidad que la gente mueve, respalda, comparte y le manda a un cliente. Un proyecto guardado en los datos de la aplicación desaparecería en cuanto alguien copiara su trabajo a otro disco, y el usuario no tendría ni forma de saber que existía. Además `retention.json` puede caducar cachés y artefactos: la carpeta de entrega no la toca, y **el trabajo manual de una persona no puede depender de una política de limpieza**.
+
+**Se guardan las decisiones, no el resultado.** No la lista de cues, sino qué cues fijó el usuario a mano. Esa diferencia es lo que permite las dos cosas a la vez: con la lista completa habría que elegir entre respetar los parámetros nuevos o respetar las ediciones.
+
+**Se guarda solo, dos segundos después de la última edición.** Exportar es una decisión del usuario; no perder lo hecho al cerrar no debería serlo. La guarda de «hay algo que guardar» es la identidad del array de cues y no el contador de revisiones, que sólo sube al recomponer: **escribir el texto de un cue —el caso que más importa— no lo tocaba**, y con esa guarda el autoguardado no se habría disparado nunca en la sesión típica. Se detectó leyendo el código, no la prueba.
+
+**Si no se puede escribir, se dice.** El guardado del proyecto no interrumpe la exportación —el SRT que el usuario pidió ya está en su carpeta— pero devuelve `null` y la interfaz lo enseña en cacao. Una persistencia que falla en silencio es peor que no tenerla: el usuario cierra tranquilo creyendo que está a salvo.
+
+**Un archivo roto no impide trabajar.** Se lee como ausencia y se sigue desde la transcripción. Cambiar una pérdida pequeña —las ediciones de la última sesión— por una grande —no poder abrir la revisión— sería el peor intercambio posible en una herramienta de trabajo. Un esquema del futuro sí se rechaza entero: leerlo a medias produciría un proyecto que parece completo, y al guardar se llevaría por delante lo que no supimos leer.
+
+### Versiones, cada una con su propia configuración
+
+Cada guardado deja una versión con su fecha, sus ediciones y **el ancho de línea, las líneas y la separación que tenía entonces**. Volver a una versión de hace dos semanas y aplicarle los parámetros de hoy daría un resultado que nunca existió. Se conservan las últimas veinte; un historial sin tope crece con cada pulsación de guardar sobre un archivo que nadie va a poder leer entero.
+
+La fecha se guarda en ISO 8601 y la formatea la interfaz, que es la que sabe en qué idioma habla el usuario: el archivo tiene que poder leerse igual dentro de un año con el programa en otro idioma.
+
+### Nada se aplica a ciegas
+
+El proyecto anota la huella de la transcripción —texto y tiempos, no confianzas ni metadatos del motor—. Si el material se vuelve a transcribir, las ediciones **siguen valiendo**, porque están ancladas a tiempos y no a números de cue, pero el estudio lo dice al abrir en vez de aplicarlas en silencio sobre un texto que ya no es el que el usuario tenía delante.
+
+### Lo que queda fuera, a propósito
+
+- **El reconformado sigue como estaba.** Traslada los cues a un corte nuevo con su propia lógica y ya conservaba las ediciones; recomponer allí sirve sólo para contar avisos. Tocarlo de paso habría mezclado dos cambios en uno.
+- **Marcar un cue como «revisado»** es de P1-03, no de aquí. El proyecto no lleva un campo para eso: escribir un hueco en el formato para una función que no existe es el patrón que este repositorio ya ha pagado tres veces (D-076, D-081, D-083).
+
 ## D-087 — Al traductor no se le pide que respete un término: se le esconde
 
 **Fecha:** 26 de agosto de 2026. **Estado:** implementado, con dieciocho pruebas nuevas y verificado con los modelos de verdad en la GPU (`pnpm verify:glossary`).

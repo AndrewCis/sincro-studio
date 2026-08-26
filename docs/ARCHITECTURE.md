@@ -336,6 +336,20 @@ Qué marca se usa está medido, no elegido a ojo: ver D-087. `pnpm verify:glossa
 
 En `worker.py`, **`backend` es el motor de traducción y `compute_backend` el acelerador**. Compartieron nombre y el segundo pisaba al primero, con lo que M2M100 no se cargaba nunca (D-087). No volver a juntarlos.
 
+### El proyecto de revisión
+
+`apps/desktop/src/project-store.ts` guarda `<medio>.sincro-proyecto.json` **en la carpeta de salida del trabajo**, no en `%APPDATA%`. Contiene las ediciones manuales —tramo de tiempo y texto—, la configuración de composición, la huella de la transcripción y las últimas veinte versiones, cada una con la configuración que tenía.
+
+`recomposeAroundEdits` (`packages/subtitle-core/src/recompose.ts`) recompone **alrededor** de esas ediciones: los tramos editados se quedan intactos y sólo se vuelve a componer el resto, tramo por tramo, cada uno con su propio techo de duración. Un cue sin palabras detrás es, por construcción, uno que escribió una persona: el compositor no puede producir uno vacío.
+
+Reglas que no se deben romper:
+
+- **Un cue congelado no se mueve para abrir la separación.** D-029 recorta el cue anterior; si ese anterior es trabajo manual, se deja el hueco corto y `validateCues` emite `short_gap`.
+- **El tramo libre acaba un milisegundo antes del congelado**, no en su inicio: acabar en el mismo milisegundo ya es un solape para el SRT y para el control de calidad.
+- **La petición de recomposición lleva los cues.** El proceso principal no guarda cuáles editó el usuario; los tiene el estudio. Es obligatorio por lo mismo que `minGapMs`: un dato así, si puede faltar, un día falta.
+
+Ver D-088.
+
 La traducción no hereda marcas por palabra. `translation-core` reparte una traducción larga en una o más partes dentro del intervalo del cue original, ponderadas por longitud, y vuelve a ejecutar las reglas de líneas/QA —incluida la separación mínima entre partes, con el mismo criterio que el compositor de origen: ver §8.
 
 La salida traducida es hermana, no sustituta:

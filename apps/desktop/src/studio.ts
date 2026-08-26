@@ -11,7 +11,6 @@ import type {
   WordTiming
 } from "../../../packages/provider-contracts/src/index.js";
 import {
-  composeSubtitles,
   DEFAULT_SUBTITLE_CONFIG,
   serializeSrt,
   validateCues,
@@ -20,11 +19,24 @@ import {
   type SubtitleCue,
   type SubtitleWarning
 } from "../../../packages/subtitle-core/src/index.js";
+import {
+  recomposeAroundEdits,
+  type FrozenCue
+} from "../../../packages/subtitle-core/src/recompose.js";
 import type {
   DesktopStudioCue,
   DesktopStudioSaveFormat,
   DesktopStudioSaveResult
 } from "./contracts.js";
+
+/**
+ * Lo que produce exportar desde el estudio: rutas y recuentos.
+ *
+ * Es el contrato de guardado **menos el proyecto**, que lo añade el proceso principal porque es
+ * quien tiene la sesión y el historial. Sin esta distinción, este módulo tendría que devolver dos
+ * campos que no puede conocer.
+ */
+type StudioOutputResult = Omit<DesktopStudioSaveResult, "projectPath" | "versions">;
 import { transcriptionQaFacts, type TranscriptionQaTranscription } from "./qa-report.js";
 
 const MAXIMUM_NORMALIZED_BYTES = 100 * 1024 * 1024;
@@ -71,6 +83,14 @@ function warningMap(warnings: readonly SubtitleWarning[]): Map<number, string[]>
   return byCue;
 }
 
+/**
+ * Un cue sin palabras detrás es uno que escribió una persona.
+ *
+ * No es una convención cómoda: el compositor no puede producir un cue vacío de palabras —construye
+ * cada uno a partir de un grupo— y `recomposeAroundEdits` deja los congelados sin ninguna a
+ * propósito, porque su texto ya no lo respalda ninguna. Así que la marca no hay que arrastrarla por
+ * separado y no puede desincronizarse de la realidad.
+ */
 function toDesktopCues(cues: readonly SubtitleCue[], warnings: readonly SubtitleWarning[]): DesktopStudioCue[] {
   const warningsByCue = warningMap(warnings);
   return cues.map((cue) => ({
@@ -80,7 +100,7 @@ function toDesktopCues(cues: readonly SubtitleCue[], warnings: readonly Subtitle
     text: cue.text,
     lines: [...cue.lines],
     warningCodes: warningsByCue.get(cue.id) ?? [],
-    manuallyEdited: false
+    manuallyEdited: cue.words.length === 0
   }));
 }
 
@@ -112,6 +132,8 @@ export interface StudioSourceDocument {
   words: WordTiming[];
   cues: DesktopStudioCue[];
   warningCount: number;
+  /** Cuántos cues venían del proyecto y salieron intactos. Cero cuando no había proyecto. */
+  preserved: number;
 }
 
 /**
@@ -134,7 +156,8 @@ export async function readStudioSource(
   charactersPerLine: number,
   maxLines: number,
   mediaDurationMs: number,
-  minGapMs: number
+  minGapMs: number,
+  frozen: readonly FrozenCue[] = []
 ): Promise<StudioSourceDocument & { transcription: TranscriptionQaTranscription | null }> {
   const file = await stat(resolve(normalizedPath));
   if (!file.isFile() || file.size > MAXIMUM_NORMALIZED_BYTES) {
@@ -146,26 +169,36 @@ export async function readStudioSource(
   }
   const words = parsed.words.map((word) => validateWord(word, mediaDurationMs));
   return {
-    ...recomposeStudioSource(words, charactersPerLine, maxLines, mediaDurationMs, minGapMs),
+    ...recomposeStudioSource(words, charactersPerLine, maxLines, mediaDurationMs, minGapMs, frozen),
     transcription: studioTranscriptionFacts(parsed)
   };
 }
 
+/**
+ * Recompone **alrededor** de lo que el usuario fijó a mano.
+ *
+ * Sin `frozen` es exactamente lo de antes: componer desde las palabras. Con él, los tramos editados
+ * quedan intactos y sólo se vuelve a componer el resto, que es lo que permite cambiar caracteres por
+ * línea a mitad de una revisión sin elegir entre los parámetros nuevos y el trabajo ya hecho.
+ */
 export function recomposeStudioSource(
   words: readonly WordTiming[],
   charactersPerLine: number,
   maxLines: number,
   mediaDurationMs: number,
-  minGapMs: number
+  minGapMs: number,
+  frozen: readonly FrozenCue[] = []
 ): StudioSourceDocument {
-  const composition = composeSubtitles(
-    [...words],
+  const composition = recomposeAroundEdits(
+    words,
+    frozen,
     studioConfig(charactersPerLine, maxLines, mediaDurationMs, minGapMs)
   );
   return {
     words: [...words],
     cues: toDesktopCues(composition.cues, composition.warnings),
-    warningCount: composition.warnings.length
+    warningCount: composition.warnings.length,
+    preserved: composition.preserved
   };
 }
 
@@ -294,7 +327,7 @@ export async function saveEditedStudioOutputs(options: {
    * («lo que salga con la precisión reducida queda anotado en el archivo entregado») era falso.
    */
   transcription?: TranscriptionQaTranscription;
-}): Promise<DesktopStudioSaveResult> {
+}): Promise<StudioOutputResult> {
   const { cues, warnings } = validateEditedCues(
     options.cues,
     options.charactersPerLine,
@@ -377,7 +410,7 @@ export async function saveEditedStudioOutputs(options: {
 
 export async function saveEditedStudioSrt(
   options: Omit<Parameters<typeof saveEditedStudioOutputs>[0], "formats">
-): Promise<DesktopStudioSaveResult & { srtPath: string }> {
+): Promise<StudioOutputResult & { srtPath: string }> {
   const result = await saveEditedStudioOutputs({ ...options, formats: ["srt"] });
   if (!result.srtPath) throw new Error("No se generó el SRT editado.");
   return { ...result, srtPath: result.srtPath };

@@ -42,7 +42,7 @@ La diferencia importante es:
 | 2. Azure completo | Implementado, no validado en producción | Configuración segura, Batch, polling, reanudación, coste, normalización y limpieza con pruebas simuladas. | Prueba real con cuenta del usuario, >1 h, cierre/reanudación, caducidad SAS y auditoría de limpieza/coste. |
 | 3. Local completo | Implementado, parcialmente validado | VAD/Cohere/Qwen secuenciales, checkpoints, 10 min reales en RTX 3070, gestor de modelos con descarga reanudable y verificación. | Recuperación automática de OOM, 60–90 min reales, comparación contra referencia/Azure. |
 | 4. Escritorio | Implementado como build de desarrollo | Electron seguro, React, cola, ajustes, temas, i18n, errores y flujos de entrada. | Onboarding, auditoría completa de teclado/WCAG, pruebas UI/Electron y distribución autónoma. |
-| 5. Editor y exportación | Avanzado | Reproductor, waveform, timeline editable, QA, recomposición, SRT/TXT/VTT/JSON, TTML/ITT/STL/ASS, pista de audio original y glosario de proyecto en transcripción y traducción. | Proyecto persistente (nombres propios, decisiones, versiones), confianza/silencio mejor integrados y pruebas con proyectos largos reales. |
+| 5. Editor y exportación | Avanzado | Reproductor, waveform, timeline editable, QA, recomposición no destructiva, SRT/TXT/VTT/JSON, TTML/ITT/STL/ASS, pista de audio original, glosario en transcripción y traducción, y proyecto persistente con versiones. | Confianza/silencio mejor integrados, marcar «revisado» (P1-03) y pruebas con proyectos largos reales. |
 | 6. Empaquetado y beta | Inicial | Diagnóstico redactado, icono y lanzador local. | Instalador firmado, runtimes incluidos, modelos postinstalación, updater, desinstalación, clean-machine E2E y beta. |
 
 ## 4. Funciones implementadas
@@ -188,7 +188,7 @@ Límites de QA:
 
 - La confianza existe en el contrato, pero todavía no se presenta como una regla integral de baja confianza en el editor.
 - “Texto en silencio” se calcula en benchmark, pero no es un diagnóstico semántico ni está completamente integrado en cada cue del editor.
-- **Sí hay glosario** desde el 26 de agosto de 2026, en Configuración → General: una línea por término (`de → a`), aplicado sobre las palabras con sus tiempos antes de componer, con vista previa y con cada sustitución anotada en el registro del trabajo. Lo que sigue faltando es el **proyecto**: nombres propios, decisiones revisadas y versiones que sobrevivan a reabrir. Ver D-086 y P1-04.
+- **Sí hay glosario y sí hay proyecto** desde el 26 de agosto de 2026. El glosario vive en Configuración → General (una línea por término, `de → a`) y se aplica sobre las palabras con sus tiempos antes de componer. El proyecto de revisión se guarda junto a los subtítulos y conserva las ediciones manuales al reabrir; recomponer respeta lo editado a mano en vez de reemplazarlo. Ver D-086, D-087 y D-088.
 - El mínimo de 1 ms entre cues se produce literalmente cuando el habla es continua, y el estándar profesional de entrega son ~80 ms (dos fotogramas a 25 fps). Medido sobre la primera muestra real en inglés: 43 de 78 pares consecutivos por debajo, invisibles para el QA propio porque cumplen el contrato. Ver P1-18.
 
 ### 4.7 Traducción

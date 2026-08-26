@@ -1348,7 +1348,15 @@ export function App() {
     setStudioLoading(false);
   }
 
+  /**
+   * Recompone lo que no está editado a mano.
+   *
+   * Los cues viajan enteros porque el proceso principal no guarda cuáles tocó el usuario: los tiene
+   * el estudio, que es donde se editan. Mandarlos es lo que permite que la recomposición respete el
+   * trabajo manual en vez de preguntarle al usuario si acepta perderlo.
+   */
   async function recomposeStudio(
+    cues: DesktopStudioCue[],
     charactersPerLine: number,
     lines: number,
     minGapMs: number
@@ -1356,10 +1364,42 @@ export function App() {
     if (!window.sincro || !studioDocument) throw new Error("La sesión de revisión ya no está disponible.");
     return window.sincro.recomposeStudio({
       sessionId: studioDocument.sessionId,
+      cues,
       charactersPerLine,
       maxLines: lines,
       minGapMs
     });
+  }
+
+  /**
+   * Guarda el trabajo manual sin exportar nada. Lo llama el estudio solo, tras una pausa al editar.
+   *
+   * Devuelve `null` cuando no se pudo escribir, y el estudio lo enseña: una persistencia que falla
+   * en silencio es peor que no tenerla, porque el usuario cierra tranquilo creyendo que está a salvo.
+   */
+  async function persistStudioProject(
+    cues: DesktopStudioCue[],
+    charactersPerLine: number,
+    lines: number,
+    minGapMs: number
+  ): Promise<string | null> {
+    if (!window.sincro || !studioDocument) return null;
+    const result = await window.sincro.persistStudioProject({
+      sessionId: studioDocument.sessionId,
+      cues,
+      charactersPerLine,
+      maxLines: lines,
+      minGapMs
+    });
+    return result.projectPath;
+  }
+
+  /** Vuelve a una versión guardada, con la configuración que tenía entonces. */
+  async function restoreStudioVersion(
+    savedAt: string
+  ): Promise<Pick<DesktopStudioDocument, "cues" | "warningCount" | "charactersPerLine" | "maxLines" | "minGapMs">> {
+    if (!window.sincro || !studioDocument) throw new Error("La sesión de revisión ya no está disponible.");
+    return window.sincro.restoreStudioVersion({ sessionId: studioDocument.sessionId, savedAt });
   }
 
   /** Elige el medio de la versión nueva del corte. Inspeccionarlo es lo que lo autoriza. */
@@ -2157,6 +2197,8 @@ export function App() {
       language={uiLanguage}
       onClose={closeSubtitleStudio}
       onRecompose={recomposeStudio}
+      onPersist={persistStudioProject}
+      onRestoreVersion={restoreStudioVersion}
       onSave={saveStudio}
       onPickRevisedCut={pickRevisedCut}
       onConform={conformStudio}

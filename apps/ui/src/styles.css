@@ -914,6 +914,19 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .studio-layout-tools select,
 .studio-shift input { height: 36px; padding: 0 9px; border: 1px solid #394139; border-radius: 7px; background: #111612; font-size: 10px; }
 .studio-layout-tools button { grid-column: 1 / -1; color: #d9eee0; border-color: #4d795d; background: #284032; }
+/* El proyecto: qué está guardado y a qué versión se puede volver. Va justo encima del desplazamiento
+   porque las dos cosas contestan a «¿puedo tocar esto sin perder lo que llevo?». */
+.studio-project { margin-top: 12px; display: grid; gap: 7px; }
+.studio-project-state { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #889289; font-size: 8px; }
+.studio-project-state button { min-height: 28px; padding: 0 8px; display: inline-flex; align-items: center; gap: 5px; font-size: 8px; }
+/* Que no se pudo guardar no es un detalle de color: es la diferencia entre cerrar tranquilo y perder la sesión. */
+.studio-project-state .studio-project-failed { color: #e6a37f; font-weight: 650; }
+.studio-project-versions { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; max-height: 168px; overflow-y: auto; }
+.studio-project-versions li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 8px; border: 1px solid #343d35; border-radius: 7px; background: #1a201b; }
+.studio-project-versions li > span { min-width: 0; display: grid; gap: 2px; }
+.studio-project-versions strong { color: #d8ded9; font-size: 9px; }
+.studio-project-versions small { color: #808a81; font-size: 7px; }
+.studio-project-versions button { min-height: 26px; padding: 0 8px; flex: 0 0 auto; font-size: 8px; }
 .studio-shift { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 7px; margin-top: 12px; }
 .studio-shift button { height: 36px; }
 .studio-health { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 14px; }
@@ -1182,6 +1195,9 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 }
 .studio-footer > div { min-width: 0; display: flex; align-items: center; gap: 10px; color: #d49a90; font-size: 9px; }
 .studio-footer > div .success { color: #9bc8aa; }
+/* El aviso de que el material se volvio a transcribir no es un fallo de nada ni un exito: es una
+   advertencia. Sin clase propia salia con el rojo de error y acusaba a la aplicacion de algo. */
+.studio-footer > div .warning { color: #e2b16e; }
 .studio-footer > div button { min-height: 28px; max-width: 330px; overflow: hidden; color: #b9c2bb; text-overflow: ellipsis; white-space: nowrap; background: transparent; }
 .studio-save-menu { position: relative; flex: 0 0 auto; }
 .studio-save-menu summary {

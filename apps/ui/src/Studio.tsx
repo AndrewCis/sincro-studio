@@ -51,7 +51,22 @@ interface SubtitleStudioProps {
   filename: string;
   language: UiLanguage;
   onClose(): void;
-  onRecompose(charactersPerLine: number, maxLines: number, minGapMs: number): Promise<Pick<DesktopStudioDocument, "cues" | "warningCount">>;
+  onRecompose(
+    cues: DesktopStudioCue[],
+    charactersPerLine: number,
+    maxLines: number,
+    minGapMs: number
+  ): Promise<Pick<DesktopStudioDocument, "cues" | "warningCount">>;
+  /** Guarda el trabajo manual sin exportar. Devuelve dónde quedó, o `null` si no se pudo. */
+  onPersist(
+    cues: DesktopStudioCue[],
+    charactersPerLine: number,
+    maxLines: number,
+    minGapMs: number
+  ): Promise<string | null>;
+  onRestoreVersion(
+    savedAt: string
+  ): Promise<Pick<DesktopStudioDocument, "cues" | "warningCount" | "charactersPerLine" | "maxLines" | "minGapMs">>;
   onSave(cues: DesktopStudioCue[], charactersPerLine: number, maxLines: number, minGapMs: number, formats: DesktopStudioSaveFormat[]): Promise<DesktopStudioSaveResult>;
   onPickRevisedCut(): Promise<DesktopMediaInspection | null>;
   onConform(
@@ -74,6 +89,23 @@ interface SubtitleStudioProps {
   onExportQcReport(request: DesktopQcExportRequest): Promise<DesktopQcExportResult | null>;
   /** Cadencia del medio, o null cuando no se conoce. Sólo se usa para los códigos de tiempo. */
   frameRate: number | null;
+}
+
+/**
+ * La fecha de una versión, en el idioma de la interfaz.
+ *
+ * El proceso principal guarda ISO 8601 y no un texto ya formateado: quien sabe en qué idioma habla
+ * el usuario es la interfaz, y el archivo de proyecto tiene que poder leerse igual dentro de un año
+ * con el programa en otro idioma. Si la fecha no se puede interpretar se enseña tal cual, que dice
+ * menos pero no miente.
+ */
+function versionLabel(savedAt: string, language: UiLanguage): string {
+  const date = new Date(savedAt);
+  if (Number.isNaN(date.getTime())) return savedAt;
+  return new Intl.DateTimeFormat(language, {
+    dateStyle: "medium",
+    timeStyle: "short"
+  }).format(date);
 }
 
 interface PlayerFeedback {
@@ -139,6 +171,8 @@ export function SubtitleStudio({
   language,
   onClose,
   onRecompose,
+  onPersist,
+  onRestoreVersion,
   onSave,
   onPickRevisedCut,
   onConform,
@@ -173,6 +207,13 @@ export function SubtitleStudio({
   const undoRef = useRef<DesktopStudioCue[][]>([]);
   const redoRef = useRef<DesktopStudioCue[][]>([]);
   const [cues, setCues] = useState(() => cloneCues(document.cues));
+  /**
+   * Los cues con los que se abrió, por identidad.
+   *
+   * Sirve de única señal de «aquí todavía no ha pasado nada». No vale `revision`, que sólo sube al
+   * recomponer: escribir el texto de un cue —el caso que más importa guardar— no la toca.
+   */
+  const untouchedCuesRef = useRef(cues);
   const [charactersPerLine, setCharactersPerLine] = useState(document.charactersPerLine);
   const [maxLines, setMaxLines] = useState(document.maxLines);
   // Nace con la separación del trabajo: es la que hace que lo que se ve aquí sean los tiempos que se
@@ -202,6 +243,10 @@ export function SubtitleStudio({
   const [conformTrack, setConformTrack] = useState(document.trackOrdinal);
   const [conformProgress, setConformProgress] = useState<DesktopConformProgress | null>(null);
   const [conformError, setConformError] = useState("");
+  const [versions, setVersions] = useState(document.versions);
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  /** `null` mientras no se haya intentado guardar el proyecto en esta sesión. */
+  const [projectSaved, setProjectSaved] = useState<boolean | null>(null);
 
   const activeCueIndex = useMemo(
     () => cues.findIndex((cue) => currentMs >= cue.startMs && currentMs <= cue.endMs),
@@ -606,12 +651,18 @@ export function SubtitleStudio({
     setShiftMs(0);
   }
 
+  /**
+   * Recomponer ya no borra nada, así que ya no pregunta.
+   *
+   * La pregunta existía porque recomponer volvía a componer desde las palabras y se llevaba por
+   * delante el texto reescrito a mano. Ahora los cues editados viajan en la petición y salen
+   * intactos: lo único que cambia son los que nadie tocó. Ver D-088.
+   */
   async function recompose(): Promise<void> {
-    if (manualCount > 0 && !window.confirm(copy.recomposeConfirm)) return;
     setBusy("recompose");
     setMessage("");
     try {
-      const recomposed = await onRecompose(charactersPerLine, maxLines, minGapMs);
+      const recomposed = await onRecompose(cues, charactersPerLine, maxLines, minGapMs);
       undoRef.current = [...undoRef.current.slice(-99), cloneCues(cues)];
       redoRef.current = [];
       setCues(cloneCues(recomposed.cues));
@@ -672,7 +723,59 @@ export function SubtitleStudio({
     try {
       const saved = await onSave(cues, charactersPerLine, maxLines, minGapMs, formats);
       setSavedResult(saved);
+      setVersions(saved.versions);
+      setProjectSaved(saved.projectPath !== null);
       setMessage(`${copy.saved} · ${saved.warningCount} ${copy.issues}`);
+    } catch (caught) {
+      setMessage(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /**
+   * Guarda el trabajo manual solo, un par de segundos después de la última edición.
+   *
+   * El retardo es lo que lo hace viable: sin él se escribiría el archivo en cada pulsación.
+   *
+   * Exportar sigue siendo una decisión del usuario. No perder lo hecho al cerrar no lo es.
+   */
+  useEffect(() => {
+    // Abrir la revisión y no tocar nada no escribe nada: mientras `cues` siga siendo el array con el
+    // que nació el estudio, no hay ninguna decisión del usuario que guardar.
+    if (cues === untouchedCuesRef.current) return undefined;
+    const timer = window.setTimeout(() => {
+      void onPersist(cues, charactersPerLine, maxLines, minGapMs)
+        .then((path) => setProjectSaved(path !== null))
+        .catch(() => setProjectSaved(false));
+    }, 2_000);
+    return () => window.clearTimeout(timer);
+  }, [charactersPerLine, cues, maxLines, minGapMs, onPersist]);
+
+  useEffect(() => {
+    if (document.transcriptChanged) {
+      setMessage(copy.projectTranscriptChanged);
+      return;
+    }
+    if (document.restoredEdits > 0) {
+      setMessage(`${document.restoredEdits} ${copy.projectRestored}`);
+    }
+  }, [copy, document.restoredEdits, document.transcriptChanged]);
+
+  async function restoreVersion(savedAt: string): Promise<void> {
+    setBusy("recompose");
+    setMessage("");
+    try {
+      const restored = await onRestoreVersion(savedAt);
+      undoRef.current = [...undoRef.current.slice(-99), cloneCues(cues)];
+      redoRef.current = [];
+      setCues(cloneCues(restored.cues));
+      setCharactersPerLine(restored.charactersPerLine);
+      setMaxLines(restored.maxLines);
+      setMinGapMs(restored.minGapMs);
+      setRevision((value) => value + 1);
+      setSavedResult(null);
+      setVersionsOpen(false);
     } catch (caught) {
       setMessage(caught instanceof Error ? caught.message : String(caught));
     } finally {
@@ -920,6 +1023,40 @@ export function SubtitleStudio({
             <label><span>{copy.minGap}</span><input type="number" min={MIN_GAP_RANGE_MS.minimum} max={MIN_GAP_RANGE_MS.maximum} value={minGapMs} onChange={(event) => setMinGapMs(clampStudioMinGap(event.target.value, document.minGapMs))}/></label>
             <button type="button" onClick={() => { void recompose(); }} disabled={busy !== null}><Icon name="spark"/> {copy.recompose}</button>
           </div>
+          <div className="studio-project">
+            <div className="studio-project-state">
+              {/* El estado del guardado automático. `null` es «todavía no ha hecho falta». */}
+              <span className={projectSaved === false ? "studio-project-failed" : ""}>
+                {projectSaved === false
+                  ? copy.projectSaveFailed
+                  : projectSaved === true ? copy.projectSaved : copy.projectIdle}
+              </span>
+              {versions.length > 0 ? (
+                <button type="button" onClick={() => setVersionsOpen((current) => !current)} aria-expanded={versionsOpen}>
+                  <Icon name="history"/> {copy.projectVersions}: {versions.length}
+                </button>
+              ) : null}
+            </div>
+            {versionsOpen ? (
+              <ol className="studio-project-versions">
+                {[...versions].reverse().map((version) => (
+                  <li key={version.savedAt}>
+                    <span>
+                      <strong>{versionLabel(version.savedAt, language)}</strong>
+                      <small>
+                        {version.cueCount} {copy.cues} · {version.editCount} {copy.manualEdits} · {version.charactersPerLine}/{version.maxLines}
+                      </small>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => { void restoreVersion(version.savedAt); }}
+                      disabled={busy !== null}
+                    >{copy.projectRestore}</button>
+                  </li>
+                ))}
+              </ol>
+            ) : null}
+          </div>
           <div className="studio-shift">
             <label><span>{copy.shiftMs}</span><input type="number" step="10" value={shiftMs} onChange={(event) => setShiftMs(Number(event.target.value) || 0)}/></label>
             <button type="button" onClick={applyShift} disabled={shiftMs === 0 || busy !== null}>{copy.applyShift}</button>
@@ -1113,7 +1250,7 @@ export function SubtitleStudio({
     </div>
 
     <footer className="studio-footer">
-      <div>{message && <span className={savedResult ? "success" : "error"}>{message}</span>}{savedResult && <button type="button" onClick={onOpenFolder}><Icon name="folder"/> {(savedResult.srtPath ?? savedResult.textPath ?? savedResult.vttPath ?? savedResult.jsonPath ?? savedResult.qaPath).split(/[\\/]/u).at(-1)}</button>}</div>
+      <div>{message && <span className={message === copy.projectTranscriptChanged ? "warning" : savedResult ? "success" : "error"}>{message}</span>}{savedResult && <button type="button" onClick={onOpenFolder}><Icon name="folder"/> {(savedResult.srtPath ?? savedResult.textPath ?? savedResult.vttPath ?? savedResult.jsonPath ?? savedResult.qaPath).split(/[\\/]/u).at(-1)}</button>}</div>
       <details className="studio-save-menu" ref={saveMenuRef}>
         <summary className={busy !== null || cues.length === 0 ? "disabled" : ""}><Icon name="save"/> {busy === "save" ? copy.saving : copy.save}</summary>
         <div>

@@ -137,6 +137,7 @@ ProgramData\...Workflow Integration Plugins\com.sincrostudio.resolve\engine.json
 %APPDATA%\Sincro Studio\qc-profiles.json      Perfiles de control de calidad propios y el seleccionado
 %APPDATA%\Sincro Studio\retention.json         Política de caducidad automática; apagada de fábrica
 Documentos\Sincro Studio\Subtítulos\           Destino predeterminado de exportación
+Documentos\...\<medio>.sincro-proyecto.json    Ediciones manuales y versiones de la revisión (D-088)
 workers\local-asr\.cache\huggingface\         Modelos locales; ignorados por Git
 ```
 

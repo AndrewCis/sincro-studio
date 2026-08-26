@@ -289,6 +289,17 @@ export interface DesktopStudioCue {
   manuallyEdited: boolean;
 }
 
+/** Una versión guardada del proyecto, tal como la enseña la lista. Sin las ediciones dentro. */
+export interface DesktopProjectVersion {
+  /** ISO 8601. Lo formatea la interfaz, que es la que sabe en qué idioma habla el usuario. */
+  savedAt: string;
+  cueCount: number;
+  editCount: number;
+  charactersPerLine: number;
+  maxLines: number;
+  minGapMs: number;
+}
+
 export interface DesktopStudioDocument {
   sessionId: string;
   mediaUrl: string;
@@ -303,12 +314,30 @@ export interface DesktopStudioDocument {
   minGapMs: number;
   cues: DesktopStudioCue[];
   warningCount: number;
+  /** Cuántos cues se recuperaron del proyecto guardado. Cero cuando se abre por primera vez. */
+  restoredEdits: number;
+  /**
+   * El material se volvió a transcribir después de hacer esas ediciones.
+   *
+   * Siguen valiendo —están ancladas a tiempos, no a números de cue— pero el estudio lo dice en vez
+   * de aplicarlas en silencio sobre un texto que ya no es el que el usuario tenía delante.
+   */
+  transcriptChanged: boolean;
+  versions: DesktopProjectVersion[];
 }
 
 export interface DesktopStudioRecomposeRequest {
   sessionId: string;
   charactersPerLine: number;
   maxLines: number;
+  /**
+   * Los cues tal como están ahora. Recomponer necesita saber cuáles fijó el usuario a mano para
+   * dejarlos intactos y volver a componer sólo el resto.
+   *
+   * Es obligatorio por lo mismo que `minGapMs` lo es en el compositor del estudio: cuando un dato
+   * así puede faltar, un día falta, y el silencio se traduce en trabajo manual borrado.
+   */
+  cues: DesktopStudioCue[];
   /** Ausente en clientes anteriores a P1-18: entonces manda la separación con la que se abrió. */
   minGapMs?: number;
 }
@@ -316,6 +345,32 @@ export interface DesktopStudioRecomposeRequest {
 export interface DesktopStudioSaveRequest extends DesktopStudioRecomposeRequest {
   cues: DesktopStudioCue[];
   formats: DesktopStudioSaveFormat[];
+}
+
+/**
+ * Guardar el trabajo manual sin exportar nada ni crear una versión.
+ *
+ * Existe para que cerrar la aplicación a mitad de una revisión no cueste la sesión entera. Exportar
+ * es una decisión del usuario; no perder lo hecho no debería serlo.
+ */
+export interface DesktopStudioPersistRequest {
+  sessionId: string;
+  cues: DesktopStudioCue[];
+  charactersPerLine: number;
+  maxLines: number;
+  minGapMs?: number;
+}
+
+export interface DesktopStudioPersistResult {
+  /** Dónde quedó el proyecto, o `null` si no se pudo escribir. La interfaz lo avisa. */
+  projectPath: string | null;
+  editCount: number;
+}
+
+/** Volver a una versión guardada: se recompone con la configuración que tenía entonces. */
+export interface DesktopStudioRestoreRequest {
+  sessionId: string;
+  savedAt: string;
 }
 
 export type DesktopStudioSaveFormat = "srt" | "text" | "vtt" | "json";
@@ -369,6 +424,9 @@ export interface DesktopStudioSaveResult {
   qaPath: string;
   cueCount: number;
   warningCount: number;
+  /** Dónde quedó el proyecto, o `null` si no se pudo escribir. */
+  projectPath: string | null;
+  versions: DesktopProjectVersion[];
 }
 
 export interface DesktopDiagnosticRequest {
@@ -775,6 +833,8 @@ export interface SincroDesktopApi {
   saveExportQueue(items: DesktopQueueItemRecord[]): Promise<void>;
   openStudio(request: DesktopStudioOpenRequest): Promise<DesktopStudioDocument>;
   recomposeStudio(request: DesktopStudioRecomposeRequest): Promise<Pick<DesktopStudioDocument, "cues" | "warningCount" | "charactersPerLine" | "maxLines" | "minGapMs">>;
+  persistStudioProject(request: DesktopStudioPersistRequest): Promise<DesktopStudioPersistResult>;
+  restoreStudioVersion(request: DesktopStudioRestoreRequest): Promise<Pick<DesktopStudioDocument, "cues" | "warningCount" | "charactersPerLine" | "maxLines" | "minGapMs">>;
   saveStudio(request: DesktopStudioSaveRequest): Promise<DesktopStudioSaveResult>;
   conformStudio(request: DesktopConformRequest): Promise<DesktopConformResult>;
   onConformProgress(listener: (progress: DesktopConformProgress) => void): () => void;

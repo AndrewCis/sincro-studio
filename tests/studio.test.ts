@@ -75,9 +75,29 @@ test("el estudio ofrece la separación entre cues junto a caracteres y líneas",
   assert.match(tools, /copy\.minGap/u);
   assert.match(tools, /setMinGapMs\(clampStudioMinGap\(event\.target\.value, document\.minGapMs\)\)/u);
   // Y lo que se recompone, guarda o reconforma lleva el valor elegido, no el del compositor.
-  assert.match(source, /onRecompose\(charactersPerLine, maxLines, minGapMs\)/u);
+  assert.match(source, /onRecompose\(cues, charactersPerLine, maxLines, minGapMs\)/u);
   assert.match(source, /onSave\(cues, charactersPerLine, maxLines, minGapMs, formats\)/u);
   assert.match(source, /onConform\([^)]*maxLines, minGapMs\)/u);
+});
+
+test("recomponer manda los cues, y por eso ya no pregunta si puede borrarlos", async () => {
+  /**
+   * La pregunta «¿seguro que quieres perder tus ediciones?» existía porque recomponer volvía a
+   * componer desde las palabras. Ahora los cues editados viajan en la petición y salen intactos
+   * (D-088), así que la pregunta desapareció **y su texto también**: una advertencia que promete una
+   * pérdida que ya no ocurre es peor que no tener ninguna.
+   */
+  const source = await readFile(join(process.cwd(), "apps", "ui", "src", "Studio.tsx"), "utf8");
+  assert.doesNotMatch(source, /window\.confirm/u);
+  const textos = await readFile(join(process.cwd(), "apps", "ui", "src", "studio-i18n.ts"), "utf8");
+  assert.doesNotMatch(textos, /recomposeConfirm/u);
+});
+
+test("el trabajo manual se guarda solo, y sólo cuando hay algo que guardar", async () => {
+  const source = await readFile(join(process.cwd(), "apps", "ui", "src", "Studio.tsx"), "utf8");
+  // Sin la guarda, abrir una revisión y no tocar nada escribiría el proyecto igualmente.
+  assert.match(source, /if \(cues === untouchedCuesRef\.current\) return undefined;/u);
+  assert.match(source, /onPersist\(cues, charactersPerLine, maxLines, minGapMs\)/u);
 });
 
 test("el zoom conserva bajo el mouse el mismo instante de la timeline", () => {

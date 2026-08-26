@@ -465,22 +465,27 @@ Cubierto por `workers/local-asr/tests/test_worker_oom.py` y `tests/local-provide
 
 Integrar baja confianza, texto sobre silencio, final del medio y avisos de traducción por cue; permitir marcar “revisado”, filtrar y navegar. Aceptación: cero falsos “errores” presentados como definitivos; distinguir consejo de fallo.
 
-#### P1-04 — Proyecto, diccionario y glosario — 🟡 el glosario hecho y ya en la traducción (26 de agosto de 2026); el proyecto pendiente
+#### P1-04 — Proyecto, diccionario y glosario — ✅ completado el 26 de agosto de 2026
 
 **Hecho:** el glosario. Se escribe en Configuración → General, una línea por término con `→`, `->` o `=>`, se guarda entre sesiones y viaja con la petición del trabajo. Se aplica **sobre las palabras con sus tiempos, antes de componer**, así que un término de varias palabras funde su tramo y no descuadra el resto de la línea. Gana el término más largo cuando dos coinciden, un reemplazo vacío borra, y cada sustitución deja en el registro del trabajo qué cambió y cuántas veces. Una vista previa en vivo enseña el resultado antes de gastar un trabajo. Las líneas que no se entienden se listan por número en vez de descartarse en silencio.
 
 Esto **no** viola la invariante 6 —nada de LLM reescribiendo la transcripción— y D-086 escribe las cuatro condiciones que lo separan: determinista, escrito por el usuario, nada implícito y nada silencioso.
 
-Núcleo en `packages/subtitle-core/src/glossary.ts` y `workers/translator/terminology.py`, treinta y cuatro pruebas entre `tests/glossary.test.ts` y `workers/translator/tests/test_terminology.py`, textos en los nueve idiomas.
+Núcleo en `packages/subtitle-core/src/glossary.ts`, `packages/subtitle-core/src/recompose.ts`, `workers/translator/terminology.py` y `apps/desktop/src/project-store.ts`. Sesenta y cuatro pruebas entre `tests/glossary.test.ts`, `tests/recompose-around-edits.test.ts`, `tests/project-store.test.ts`, `tests/studio-project.test.ts` y `workers/translator/tests/test_terminology.py`, con textos en los nueve idiomas.
 
 **Y en la traducción, hecho el mismo día.** Allí un término significa «no traduzcas esto», así que el worker lo esconde tras una marca antes de traducir y lo devuelve después: ningún traductor distingue un nombre propio de una palabra común. Medido con los modelos reales —sin proteger, «Casa Grande» sobrevive el 7 % hacia inglés, el 0 % hacia francés y el 0 % hacia japonés; con glosario, el 100 %—. Si una marca no vuelve, ese cue se traduce otra vez sin marcas: el peor caso es el resultado que habría salido sin la función, nunca una marca en pantalla. Se comprueba con `pnpm verify:glossary`, fuera de la suite porque carga modelos. Ver D-087.
 
-**Pendiente:**
+**Y el proyecto persistente**, que es la otra mitad. El estudio guarda `<medio>.sincro-proyecto.json` **junto a los subtítulos**, no en `%APPDATA%`: esa carpeta es la que la gente mueve, respalda y le manda a un cliente, y el trabajo manual de una persona no puede depender de una política de limpieza de cachés. Se guarda solo dos segundos después de la última edición, y si no puede escribirse lo dice en vez de callarlo.
 
-- **Persistir el proyecto** con nombres propios, decisiones revisadas y versiones. El glosario se guarda, el proyecto no.
-- **Recomposición no destructiva:** que reabrir conserve las ediciones manuales y que cambiar caracteres por línea no las destruya.
+Lo que se guarda son **las decisiones, no el resultado**: qué cues fijó el usuario a mano. Esa diferencia es lo que permite recomponer sin elegir entre los parámetros nuevos y el trabajo ya hecho. **Lo editado a mano se queda; lo que no, se recompone**, y el diálogo de «vas a perder tus ediciones, ¿seguro?» desapareció junto con su texto en los nueve idiomas.
 
-Aceptación de lo que queda: reapertura conserva ediciones y las recomposiciones no destruyen trabajo manual.
+Cada guardado deja una versión con su fecha y **la configuración que tenía entonces** —volver a una de hace dos semanas con el ancho de línea de hoy daría un resultado que nunca existió—, y se conservan las últimas veinte.
+
+El proyecto anota la huella de la transcripción. Si el material se vuelve a transcribir, las ediciones siguen valiendo porque van ancladas a tiempos, pero el estudio lo avisa en vez de aplicarlas en silencio. Ver D-088.
+
+**Aceptación cumplida:** reabrir conserva las ediciones y las recomposiciones no destruyen trabajo manual, probado de punta a punta en `tests/studio-project.test.ts` contra los módulos de verdad.
+
+**Fuera a propósito:** marcar un cue como «revisado» es de P1-03; el formato no lleva un hueco para eso.
 
 #### P1-05 — Múltiples traducciones y tracks
 

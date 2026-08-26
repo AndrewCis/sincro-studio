@@ -77,8 +77,12 @@ import type {
   DesktopStoragePlan,
   DesktopStorageUsage,
   DesktopStudioCue,
+  DesktopProjectVersion,
   DesktopStudioOpenRequest,
+  DesktopStudioPersistRequest,
+  DesktopStudioPersistResult,
   DesktopStudioRecomposeRequest,
+  DesktopStudioRestoreRequest,
   DesktopStudioSaveRequest,
   DesktopDiagnosticRequest,
   DesktopLocalEngineProgress,
@@ -98,6 +102,19 @@ import {
 } from "./job-log.js";
 import { inspectForDesktop, runLocalDesktopJob } from "./local-job.js";
 import { createPreviewMediaResponse } from "./media-preview.js";
+import {
+  emptyProject,
+  frozenFromEdits,
+  projectEditsFrom,
+  projectPathFor,
+  readProject,
+  transcriptDigest,
+  withNewVersion,
+  writeProject,
+  type ProjectEdit,
+  type ProjectLayout,
+  type StudioProject
+} from "./project-store.js";
 import { SecretStore } from "./secret-store.js";
 import { DesktopJobStore } from "./job-store.js";
 import { NleBridge, type NleBridgeJobRequest } from "./nle-bridge.js";
@@ -179,6 +196,14 @@ const studioSessions = new Map<string, {
    * carpeta del usuario, junto al SRT entregado. `null` cuando el archivo no lo declaraba.
    */
   transcription: Awaited<ReturnType<typeof readStudioSource>>["transcription"];
+  /**
+   * Dónde vive el proyecto de esta revisión y qué tenía dentro al abrirlo.
+   *
+   * Viaja en la sesión porque guardar tiene que **añadir** una versión a lo que ya había, no escribir
+   * un archivo nuevo: el historial es del proyecto, no de la sesión que lo abrió.
+   */
+  projectPath: string;
+  project: StudioProject;
 }>();
 const repositoryRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 
@@ -783,6 +808,40 @@ function previewUrlFor(path: string): string {
   return `sincro-media://preview/${token}`;
 }
 
+/** La configuración con la que se compuso, tal como la guarda el proyecto. */
+function projectLayoutFrom(charactersPerLine: number, maxLines: number, minGapMs: number): ProjectLayout {
+  return { charactersPerLine, maxLines, minGapMs };
+}
+
+/** Lo que la interfaz enseña de una versión: su ficha, nunca las ediciones enteras. */
+function versionSummaries(project: StudioProject): DesktopProjectVersion[] {
+  return project.versions.map((version) => ({
+    savedAt: version.savedAt,
+    cueCount: version.cueCount,
+    editCount: version.edits.length,
+    charactersPerLine: version.layout.charactersPerLine,
+    maxLines: version.layout.maxLines,
+    minGapMs: version.layout.minGapMs
+  }));
+}
+
+/**
+ * Guarda el proyecto y devuelve dónde quedó, o `null` si no se pudo escribir.
+ *
+ * No se propaga el error a propósito. El usuario acaba de exportar su SRT y ese archivo ya está
+ * en disco: convertir «no pude guardar el proyecto» en un fallo de la exportación cambiaría una
+ * pérdida pequeña por una grande. Lo que sí se hace es **decirlo**, devolviendo `null` para que la
+ * interfaz avise en vez de dar por hecho que quedó guardado.
+ */
+async function persistProject(path: string, project: StudioProject): Promise<string | null> {
+  try {
+    await writeProject(path, project);
+    return path;
+  } catch {
+    return null;
+  }
+}
+
 async function openStudio(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new TypeError("La solicitud del estudio no es válida.");
@@ -831,13 +890,35 @@ async function openStudio(value: unknown) {
   // Un trabajo anterior a P1-18 no guardó separación: se compuso con la del compositor, así que ésa
   // es la que reproduce sus tiempos.
   const minGapMs = layout.minGapMs ?? DEFAULT_SUBTITLE_CONFIG.minGapMs;
+  /**
+   * El proyecto de esta carpeta, si lo hay.
+   *
+   * Se lee **antes** de componer porque sus ediciones cambian lo que se compone: los tramos que el
+   * usuario fijó a mano se quedan como estaban y sólo se recompone el resto. Abrir el estudio y
+   * ver lo que uno dejó ayer es la mitad de P1-04; la otra mitad es que eso siga siendo verdad
+   * después de tocar los parámetros.
+   */
+  const projectPath = projectPathFor(outputDirectory, sourcePath);
+  const stored = await readProject(projectPath);
   const source = await readStudioSource(
     normalizedPath,
     layout.charactersPerLine,
     layout.maxLines,
     durationMs,
-    minGapMs
+    minGapMs,
+    frozenFromEdits(stored?.edits ?? [])
   );
+  const digest = transcriptDigest(source.words);
+  const project = stored ?? emptyProject(
+    projectLayoutFrom(layout.charactersPerLine, layout.maxLines, minGapMs),
+    digest,
+    new Date().toISOString()
+  );
+  // Una huella distinta significa que el material se volvió a transcribir después de estas
+  // ediciones. Se aplican igual —están ancladas a tiempos— pero el estudio lo dice.
+  const transcriptChanged = stored !== null
+    && stored.transcriptDigest !== ""
+    && stored.transcriptDigest !== digest;
   const channelIndex = request.channelIndex === null ? null : Number(request.channelIndex);
   const waveformDataUrl = await studioWaveform(
     sourcePath,
@@ -854,7 +935,9 @@ async function openStudio(value: unknown) {
     durationMs,
     minGapMs,
     words: source.words,
-    transcription: source.transcription
+    transcription: source.transcription,
+    projectPath,
+    project
   });
   while (studioSessions.size > 20) studioSessions.delete(studioSessions.keys().next().value!);
   return {
@@ -868,7 +951,10 @@ async function openStudio(value: unknown) {
     maxLines: layout.maxLines,
     minGapMs,
     cues: source.cues,
-    warningCount: source.warningCount
+    warningCount: source.warningCount,
+    restoredEdits: source.preserved,
+    transcriptChanged,
+    versions: versionSummaries(project)
   };
 }
 
@@ -947,12 +1033,19 @@ function registerIpc(): void {
     const { id, session } = studioSession(value);
     const layout = studioLayout(value);
     const minGapMs = layout.minGapMs ?? session.minGapMs;
+    /**
+     * Los cues editados a mano vienen en la petición y se quedan intactos.
+     *
+     * Antes esto recomponía desde las palabras y se llevaba por delante el trabajo manual; la
+     * interfaz lo avisaba con una pregunta, que no es lo mismo que resolverlo. Ver D-088.
+     */
     const recomposed = recomposeStudioSource(
       session.words,
       layout.charactersPerLine,
       layout.maxLines,
       session.durationMs,
-      minGapMs
+      minGapMs,
+      frozenFromEdits(projectEditsFrom((value as Partial<DesktopStudioRecomposeRequest>).cues))
     );
     // La sesión se queda con la separación recién elegida: guardar después sin repetirla debe
     // exportar lo que el usuario está viendo, no lo que traía el trabajo.
@@ -1042,8 +1135,62 @@ function registerIpc(): void {
       runs: outcome.report.runs
     } satisfies DesktopConformResult;
   });
-  ipcMain.handle("studio:save", async (_event, value: unknown) => {
+  /**
+   * Guardar el trabajo manual sin exportar nada.
+   *
+   * La interfaz lo llama sola, un rato después de la última edición. Exportar es una decisión del
+   * usuario; no perder lo hecho al cerrar la aplicación no debería serlo. No crea versión: el
+   * historial lo escriben los guardados de verdad, y una versión por cada pausa al teclear lo
+   * dejaría inservible.
+   */
+  ipcMain.handle("studio:persist", async (_event, value: unknown): Promise<DesktopStudioPersistResult> => {
+    const { id, session } = studioSession(value);
+    const layout = studioLayout(value);
+    const edits = projectEditsFrom((value as Partial<DesktopStudioPersistRequest>).cues);
+    const project: StudioProject = {
+      ...session.project,
+      updatedAt: new Date().toISOString(),
+      layout: projectLayoutFrom(
+        layout.charactersPerLine,
+        layout.maxLines,
+        layout.minGapMs ?? session.minGapMs
+      ),
+      transcriptDigest: transcriptDigest(session.words),
+      edits
+    };
+    studioSessions.set(id, { ...session, project });
+    return { projectPath: await persistProject(session.projectPath, project), editCount: edits.length };
+  });
+  /**
+   * Volver a una versión guardada.
+   *
+   * Se recompone con **la configuración que tenía esa versión**, no con la de ahora: volver a las
+   * decisiones de hace dos semanas y aplicarles el ancho de línea de hoy daría un resultado que
+   * nunca existió.
+   */
+  ipcMain.handle("studio:restore-version", (_event, value: unknown) => {
     const { session } = studioSession(value);
+    const savedAt = (value as Partial<DesktopStudioRestoreRequest>).savedAt;
+    const version = session.project.versions.find((item) => item.savedAt === savedAt);
+    if (!version) throw new Error("Esa versión del proyecto ya no está disponible.");
+    const recomposed = recomposeStudioSource(
+      session.words,
+      version.layout.charactersPerLine,
+      version.layout.maxLines,
+      session.durationMs,
+      version.layout.minGapMs,
+      frozenFromEdits(version.edits)
+    );
+    return {
+      cues: recomposed.cues,
+      warningCount: recomposed.warningCount,
+      charactersPerLine: version.layout.charactersPerLine,
+      maxLines: version.layout.maxLines,
+      minGapMs: version.layout.minGapMs
+    };
+  });
+  ipcMain.handle("studio:save", async (_event, value: unknown) => {
+    const { id, session } = studioSession(value);
     const layout = studioLayout(value);
     const formats = (value as Partial<DesktopStudioSaveRequest>).formats;
     const result = await saveEditedStudioOutputs({
@@ -1065,7 +1212,33 @@ function registerIpc(): void {
     if (result.vttPath) approvedOutputs.add(resolve(result.vttPath));
     if (result.jsonPath) approvedOutputs.add(resolve(result.jsonPath));
     approvedOutputs.add(resolve(result.qaPath));
-    return result;
+    /**
+     * Cada guardado deja una versión, con su configuración dentro.
+     *
+     * Se hace después de exportar y no antes: si el proyecto no se puede escribir, el SRT que el
+     * usuario pidió ya está en su carpeta. Lo que no se hace es callarlo — `projectPath` viene a
+     * `null` y la interfaz lo dice.
+     */
+    const savedAt = new Date().toISOString();
+    const project = withNewVersion(
+      { ...session.project, transcriptDigest: transcriptDigest(session.words) },
+      {
+        savedAt,
+        layout: projectLayoutFrom(
+          layout.charactersPerLine,
+          layout.maxLines,
+          layout.minGapMs ?? session.minGapMs
+        ),
+        cueCount: result.cueCount,
+        edits: projectEditsFrom((value as Partial<DesktopStudioSaveRequest>).cues)
+      }
+    );
+    studioSessions.set(id, { ...session, project });
+    return {
+      ...result,
+      projectPath: await persistProject(session.projectPath, project),
+      versions: versionSummaries(project)
+    };
   });
   // Control de calidad (P1-14). Los cinco primeros canales no tocan el medio ni el trabajo: leen y
   // escriben ajustes, o miden en memoria lo que el renderer ya tiene delante.

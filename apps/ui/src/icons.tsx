@@ -1,6 +1,6 @@
 import type { SVGProps } from "react";
 
-type IconName = "audio" | "check" | "chevron" | "clock" | "edit" | "file" | "folder" | "fullscreen" | "fullscreenExit" | "gpu" | "help" | "link" | "lock" | "magnet" | "merge" | "microphone" | "moon" | "pause" | "play" | "redo" | "save" | "search" | "settings" | "spark" | "split" | "stop" | "sun" | "undo" | "upload" | "volume" | "volumeOff" | "warning" | "x";
+type IconName = "audio" | "check" | "chevron" | "clock" | "edit" | "file" | "folder" | "fullscreen" | "fullscreenExit" | "gpu" | "help" | "history" | "link" | "lock" | "magnet" | "merge" | "microphone" | "moon" | "pause" | "play" | "redo" | "save" | "search" | "settings" | "spark" | "split" | "stop" | "sun" | "undo" | "upload" | "volume" | "volumeOff" | "warning" | "x";
 
 const paths: Record<IconName, React.ReactNode> = {
   audio: <><path d="M4 14v-4"/><path d="M8 17V7"/><path d="M12 20V4"/><path d="M16 17V7"/><path d="M20 14v-4"/></>,
@@ -14,6 +14,7 @@ const paths: Record<IconName, React.ReactNode> = {
   fullscreenExit: <><path d="M3 8h5V3M21 8h-5V3M3 16h5v5M21 16h-5v5"/></>,
   gpu: <><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M7 9h1M7 12h1M7 15h1M16 9h2M16 12h2M16 15h2"/></>,
   help: <><circle cx="12" cy="12" r="9"/><path d="M9.8 9a2.4 2.4 0 1 1 3.5 2.15c-.8.4-1.3.95-1.3 1.85M12 17h.01"/></>,
+  history: <><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4v4h4"/><path d="M12 8v4.5l3 1.8"/></>,
   link: <><path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1.1 1.1"/><path d="M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1.1-1.1"/></>,
   lock: <><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></>,
   magnet: <><path d="M5 4h5v8a2 2 0 0 0 4 0V4h5v8a7 7 0 0 1-14 0z"/><path d="M5 8h5M14 8h5"/></>,
