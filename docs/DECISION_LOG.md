@@ -775,6 +775,22 @@ La fecha se guarda en ISO 8601 y la formatea la interfaz, que es la que sabe en 
 
 El proyecto anota la huella de la transcripción —texto y tiempos, no confianzas ni metadatos del motor—. Si el material se vuelve a transcribir, las ediciones **siguen valiendo**, porque están ancladas a tiempos y no a números de cue, pero el estudio lo dice al abrir en vez de aplicarlas en silencio sobre un texto que ya no es el que el usuario tenía delante.
 
+### Verificado en la aplicación viva, y lo que eso encontró
+
+El estudio necesita una sesión de Electron con un trabajo hecho, así que se revisó como la pausa de D-085: **puente falso sobre la interfaz de verdad**, entrando por el recorrido normal —elegir archivo, crear subtítulos, revisar—. Lo que se comprueba así es el renderer, que es justamente la capa que ninguna prueba mira; congelar tramos y escribir el archivo ya están cubiertos por `tests/`.
+
+Lo medido:
+
+- **Al abrir:** «2 ediciones manuales recuperadas del proyecto» en la barra, y el bloque con «Versiones: 2».
+- **El autoguardado:** cero llamadas a los 1,2 s y una a los 3 s, con las tres ediciones dentro —incluida la recién tecleada—, y la etiqueta pasando a «Proyecto guardado».
+- **Recomponer:** ningún diálogo, la petición llevó los cuatro cues, y después los tres textos a mano seguían ahí; sólo cambió el que nadie había tocado.
+- **Volver a una versión:** salió su `savedAt`, los cues se sustituyeron y **el ancho volvió a 30**, que era el de esa versión y no el de la sesión.
+- **El guardado fallido:** con `projectPath` a `null`, «No se pudo guardar el proyecto» en cacao, 8,07:1.
+
+**Y apareció un defecto que sólo se ve mirando: «1 ediciones manuales».** Es exactamente el mismo fallo de concordancia que se cerró en el glosario dos tandas atrás, reescrito por mí en la fila de la versión. Se arregla igual —nombre, dos puntos, número— porque no obliga a dos formas por idioma y funciona en los tres que no tienen plural. Que reaparezca dos veces seguidas dice que la regla debería estar escrita donde se escriben textos, no sólo en el registro.
+
+**Queda pendiente el mismo problema en el resumen de salud del estudio** —«1 subtítulos», «1 puntos para revisar»—, que es anterior a este cambio. No se toca aquí porque `copy.cues`, `copy.issues` y `copy.manualEdits` se usan en varios sitios y reformularlos es una tanda de textos, no un arreglo de paso.
+
 ### Lo que queda fuera, a propósito
 
 - **El reconformado sigue como estaba.** Traslada los cues a un corte nuevo con su propia lógica y ya conservaba las ediciones; recomponer allí sirve sólo para contar avisos. Tocarlo de paso habría mezclado dos cambios en uno.

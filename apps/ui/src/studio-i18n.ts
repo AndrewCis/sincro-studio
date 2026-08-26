@@ -15,6 +15,8 @@ export interface StudioUiCopy {
   projectSaved: string;
   projectSaveFailed: string;
   projectVersions: string;
+  projectCueCount: string;
+  projectEditCount: string;
   projectRestore: string;
   projectRestored: string;
   projectTranscriptChanged: string;
@@ -87,6 +89,8 @@ const en: StudioUiCopy = {
   projectSaved: "Project saved",
   projectSaveFailed: "Could not save the project",
   projectVersions: "Versions",
+  projectCueCount: "Subtitles",
+  projectEditCount: "Edits",
   projectRestore: "Restore",
   projectRestored: "manual edits recovered from the project",
   projectTranscriptChanged: "The material was transcribed again after these edits. They still apply — they are anchored to times — but check them.",
@@ -133,6 +137,8 @@ export const STUDIO_UI_COPY: Record<UiLanguage, StudioUiCopy> = {
     projectSaved: "Proyecto guardado",
     projectSaveFailed: "No se pudo guardar el proyecto",
     projectVersions: "Versiones",
+    projectCueCount: "Subtítulos",
+    projectEditCount: "Ediciones",
     projectRestore: "Volver aquí",
     projectRestored: "ediciones manuales recuperadas del proyecto",
     projectTranscriptChanged: "El material se volvió a transcribir después de estas ediciones. Siguen valiendo —están ancladas a tiempos— pero conviene revisarlas.",
@@ -176,6 +182,8 @@ export const STUDIO_UI_COPY: Record<UiLanguage, StudioUiCopy> = {
     projectSaved: "Projekt gespeichert",
     projectSaveFailed: "Projekt konnte nicht gespeichert werden",
     projectVersions: "Versionen",
+    projectCueCount: "Untertitel",
+    projectEditCount: "Änderungen",
     projectRestore: "Hierher zurück",
     projectRestored: "manuelle Änderungen aus dem Projekt wiederhergestellt",
     projectTranscriptChanged: "Das Material wurde nach diesen Änderungen neu transkribiert. Sie gelten weiterhin — sie hängen an Zeiten — aber prüfe sie.",
@@ -192,6 +200,8 @@ export const STUDIO_UI_COPY: Record<UiLanguage, StudioUiCopy> = {
     projectSaved: "Projet enregistré",
     projectSaveFailed: "Impossible d'enregistrer le projet",
     projectVersions: "Versions",
+    projectCueCount: "Sous-titres",
+    projectEditCount: "Modifications",
     projectRestore: "Revenir ici",
     projectRestored: "modifications manuelles récupérées du projet",
     projectTranscriptChanged: "Le matériel a été retranscrit après ces modifications. Elles restent valables — elles sont ancrées aux temps — mais vérifie-les.",
@@ -208,6 +218,8 @@ export const STUDIO_UI_COPY: Record<UiLanguage, StudioUiCopy> = {
     projectSaved: "Progetto salvato",
     projectSaveFailed: "Non è stato possibile salvare il progetto",
     projectVersions: "Versioni",
+    projectCueCount: "Sottotitoli",
+    projectEditCount: "Modifiche",
     projectRestore: "Torna qui",
     projectRestored: "modifiche manuali recuperate dal progetto",
     projectTranscriptChanged: "Il materiale è stato ritrascritto dopo queste modifiche. Restano valide — sono ancorate ai tempi — ma conviene controllarle.",
@@ -224,6 +236,8 @@ export const STUDIO_UI_COPY: Record<UiLanguage, StudioUiCopy> = {
     projectSaved: "Projeto guardado",
     projectSaveFailed: "Não foi possível guardar o projeto",
     projectVersions: "Versões",
+    projectCueCount: "Legendas",
+    projectEditCount: "Edições",
     projectRestore: "Voltar aqui",
     projectRestored: "edições manuais recuperadas do projeto",
     projectTranscriptChanged: "O material foi transcrito de novo depois destas edições. Continuam a valer — estão ancoradas a tempos — mas convém revê-las.",
@@ -240,6 +254,8 @@ export const STUDIO_UI_COPY: Record<UiLanguage, StudioUiCopy> = {
     projectSaved: "プロジェクトを保存しました",
     projectSaveFailed: "プロジェクトを保存できませんでした",
     projectVersions: "バージョン",
+    projectCueCount: "字幕",
+    projectEditCount: "編集",
     projectRestore: "ここに戻す",
     projectRestored: "件の手動編集をプロジェクトから復元しました",
     projectTranscriptChanged: "これらの編集のあとに素材が再度文字起こしされました。編集は時間に紐づいているので有効ですが、確認してください。",
@@ -256,6 +272,8 @@ export const STUDIO_UI_COPY: Record<UiLanguage, StudioUiCopy> = {
     projectSaved: "프로젝트 저장됨",
     projectSaveFailed: "프로젝트를 저장하지 못했습니다",
     projectVersions: "버전",
+    projectCueCount: "자막",
+    projectEditCount: "편집",
     projectRestore: "여기로 되돌리기",
     projectRestored: "개의 수동 편집을 프로젝트에서 복원했습니다",
     projectTranscriptChanged: "이 편집 이후에 소재를 다시 전사했습니다. 편집은 시간에 고정되어 있어 여전히 유효하지만 확인해 보세요.",
@@ -272,6 +290,8 @@ export const STUDIO_UI_COPY: Record<UiLanguage, StudioUiCopy> = {
     projectSaved: "项目已保存",
     projectSaveFailed: "无法保存项目",
     projectVersions: "版本",
+    projectCueCount: "字幕",
+    projectEditCount: "编辑",
     projectRestore: "回到这里",
     projectRestored: "处手动编辑已从项目中恢复",
     projectTranscriptChanged: "这些编辑之后素材又被重新转写过。编辑锚定在时间上，仍然有效，但建议检查一下。",

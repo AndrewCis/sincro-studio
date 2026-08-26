@@ -1044,7 +1044,7 @@ export function SubtitleStudio({
                     <span>
                       <strong>{versionLabel(version.savedAt, language)}</strong>
                       <small>
-                        {version.cueCount} {copy.cues} · {version.editCount} {copy.manualEdits} · {version.charactersPerLine}/{version.maxLines}
+                        {copy.projectCueCount}: {version.cueCount} · {copy.projectEditCount}: {version.editCount} · {version.charactersPerLine}/{version.maxLines}
                       </small>
                     </span>
                     <button
