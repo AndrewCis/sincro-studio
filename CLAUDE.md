@@ -128,7 +128,7 @@ G:\Claude\SincroStudio\Sincro Studio.exe
 %APPDATA%\Sincro Studio\artifacts\            Artefactos internos por trabajo
 %APPDATA%\Sincro Studio\recordings\           Grabaciones temporales/finalizadas
 %APPDATA%\Sincro Studio\link-cache\           Descargas temporales de enlaces
-%APPDATA%\Sincro Studio\studio-cache\         Formas de onda
+%APPDATA%\Sincro Studio\studio-cache\         Formas de onda y cortes de plano (shots-<huella>.json)
 %APPDATA%\Sincro Studio\logs\                 Registro estructurado por trabajo (redactado)
 %APPDATA%\Sincro Studio\nle-bridge.json       Descubrimiento del puente NLE
 %APPDATA%\Sincro Studio\logs\resolve-plugin.log  Registro del plugin de Resolve (redactado)

@@ -30,6 +30,16 @@ function codigoSinComentarios(fuente: string): string {
 
 const INVOKED = /ipcRenderer\.invoke\(\s*"([^"]+)"/gu;
 const HANDLED = /ipcMain\.handle\(\s*"([^"]+)"/gu;
+/**
+ * La otra mitad del puente: los eventos que van del proceso principal al renderer.
+ *
+ * `invoke`/`handle` se emparejan arriba, pero un progreso viaja por `webContents.send` y se escucha
+ * con `ipcRenderer.on`, y ahí no hay nada que empareje los nombres: una `s` de más en uno de los dos
+ * lados deja una barra de progreso que no se mueve nunca, sin error, sin excepción y sin registro.
+ * Es el mismo agujero de arriba visto desde el otro sentido, y se cierra igual.
+ */
+const LISTENED = /ipcRenderer\.on\(\s*"([^"]+)"/gu;
+const EMITTED = /\.send\(\s*"([^"]+)"/gu;
 
 /**
  * Los canales que preload ya declara y el proceso principal todavía no maneja.
@@ -53,6 +63,51 @@ test("cada canal que invoca el renderer tiene manejador, salvo los declarados pe
 test("un canal pendiente que ya tiene manejador tiene que salir de la lista", () => {
   const handled = channelNames("apps/desktop/src/main.ts", HANDLED);
   assert.deepEqual(PENDING_CHANNELS.filter((channel) => handled.has(channel)), []);
+});
+
+test("cada evento que el renderer escucha lo emite alguien en el proceso principal", () => {
+  const listened = channelNames("apps/desktop/src/preload.cts", LISTENED);
+  const emitted = channelNames("apps/desktop/src/main.ts", EMITTED);
+  assert.ok(listened.size > 5, `se leyeron ${listened.size} eventos: el patrón dejó de reconocerlos`);
+  assert.deepEqual([...listened].filter((channel) => !emitted.has(channel)).sort(), []);
+});
+
+test("el manejador de cortes está escrito por sesión, mira la caché antes de analizar y tiene por dónde cancelar", () => {
+  /**
+   * P1-15. Tres cosas que ninguna otra prueba puede ver, porque las tres viven en un manejador que
+   * necesita Electron y FFmpeg para ejecutarse:
+   *
+   * 1. **La caché antes que el análisis.** Detectar los cortes de una película la decodifica entera
+   *    y tarda minutos. Si se analizara primero y se guardara después, la caché estaría escrita y
+   *    no serviría de nada: el usuario pagaría los minutos cada vez igual.
+   * 2. **El renderer no manda rutas.** La petición lleva `sessionId` y nada más, y el medio sale de
+   *    la sesión que abrió el proceso principal. Con una ruta dentro, este canal analizaría
+   *    cualquier archivo del disco a petición de la interfaz, y además el renderer tendría una ruta
+   *    con el nombre del usuario dentro (invariante 8).
+   * 3. **El corte se traslada al tramo revisado.** El estudio puede estar mirando desde el minuto
+   *    diez, y sus cues se miden desde ahí; un corte llega en tiempo del archivo. Sin la resta, el
+   *    imán movería cada cue justo lo que dure el trozo recortado por delante, que es un error
+   *    silencioso y creíble: los cortes se verían, sólo que en el sitio equivocado.
+   */
+  const main = codigoSinComentarios(readFileSync(path.join(ROOT, "apps/desktop/src/main.ts"), "utf8"));
+  const contracts = readFileSync(path.join(ROOT, "apps/desktop/src/contracts.ts"), "utf8");
+
+  const consultaLaCache = main.indexOf("readShotCache(cachePath)");
+  const analiza = main.indexOf("detectShotChanges({");
+  assert.ok(consultaLaCache >= 0, "se mira la caché");
+  assert.ok(analiza > consultaLaCache, "y se mira ANTES de decodificar el video");
+  assert.ok(main.includes("writeShotCache(cachePath, detection)"), "y lo analizado se guarda");
+
+  assert.ok(main.includes("shot.atMs - session.sourceStartMs"), "el corte se lleva al tramo revisado");
+  assert.ok(main.includes("controller.abort("), "cancelar aborta de verdad, no sólo deja de escuchar");
+
+  const peticion = /export interface DesktopShotDetectRequest \{([\s\S]*?)\}/u.exec(contracts);
+  assert.ok(peticion, "existe el contrato de la petición");
+  assert.deepEqual(
+    (peticion[1] ?? "").split(/\r?\n/u).map((linea) => linea.trim()).filter((linea) => linea.length > 0),
+    ["sessionId: string;"],
+    "la petición es un identificador de sesión y nada más: ninguna ruta cruza el puente"
+  );
 });
 
 test("la carpeta de datos se puede pedir por línea de órdenes, y sin pedirla es la de siempre", () => {

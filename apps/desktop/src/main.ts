@@ -1,4 +1,4 @@
-import { sincroError } from "./errors.js";
+import { readErrorCode, sincroError } from "./errors.js";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -6,7 +6,14 @@ import { rm, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell, Tray } from "electron";
-import { commandFailureDetail, resolveMediaBinary, runCommand, sanitizeBaseName } from "../../../packages/media-core/src/index.js";
+import { commandFailureDetail, inspectMediaStreams, resolveMediaBinary, runCommand, sanitizeBaseName } from "../../../packages/media-core/src/index.js";
+// Los cortes de plano viven en su propio archivo y `media-core/index.ts` no los reexporta, así que
+// se importan de ahí directamente. Es lectura pura del video: no recodifica nada (D-002).
+import {
+  detectShotChanges,
+  SHOT_DETECTION_THRESHOLD,
+  type ShotChange
+} from "../../../packages/media-core/src/shots.js";
 import {
   checkDiskSpace,
   executeCleanupPlan,
@@ -74,6 +81,8 @@ import type {
   DesktopQcExportResult,
   DesktopQcProfilesSnapshot,
   DesktopRetentionPolicy,
+  DesktopShotProgress,
+  DesktopShotResult,
   DesktopStage,
   DesktopStoragePlan,
   DesktopStorageUsage,
@@ -144,6 +153,8 @@ import {
   type StorageLiveGuard,
   type StorageScan
 } from "./retention.js";
+import { readShotCache, shotCachePath, sweepShotCacheTemporaries, writeShotCache } from "./shot-cache.js";
+import { ShotOverflowError } from "../../../packages/media-core/src/shots.js";
 import {
   createWaveformDataUrl,
   readStudioSource,
@@ -206,6 +217,15 @@ const studioSessions = new Map<string, {
   projectPath: string;
   project: StudioProject;
 }>();
+/**
+ * Detecciones de cortes de plano en marcha, una por revisión abierta (P1-15).
+ *
+ * Va por sesión y no una sola global porque `studio:shots:cancel` llega con el `sessionId`: con un
+ * único controlador, cancelar en una revisión pararía el análisis de la de al lado. Y no comparte
+ * el registro de `controllers`, que es el de los trabajos pesados: eso apagaría la cola entera
+ * —`job:cancel` y la guarda de «ya hay un trabajo en curso» miran ahí— por analizar un video.
+ */
+const shotDetections = new Map<string, AbortController>();
 const repositoryRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 
 app.setName("Sincro Studio");
@@ -959,6 +979,188 @@ async function openStudio(value: unknown) {
   };
 }
 
+/**
+ * De los cortes del archivo a los de la línea de tiempo.
+ *
+ * El estudio no revisa siempre el medio entero: puede haberse abierto sobre un tramo que empieza en
+ * `sourceStartMs`, y los cues se miden desde el principio de ese tramo. Un corte viene en tiempo del
+ * archivo, así que hay que restarle el arranque; si no, el imán llevaría los cues a un sitio
+ * desplazado justo la duración de lo que se recortó por delante.
+ *
+ * Los que caen fuera del tramo se descartan en vez de pegarse a los extremos. Un imán en el borde
+ * que no corresponde a ningún corte visible movería el cue a un sitio que el usuario no puede ver ni
+ * verificar, y eso es peor que no tener imán ahí.
+ *
+ * El orden y la ausencia de repetidos se conservan solos: restar la misma constante a una lista
+ * ordenada la deja ordenada.
+ */
+function studioShotMilliseconds(
+  session: { sourceStartMs: number; durationMs: number },
+  shots: readonly ShotChange[]
+): number[] {
+  const relative: number[] = [];
+  for (const shot of shots) {
+    const atMs = shot.atMs - session.sourceStartMs;
+    if (atMs < 0 || atMs > session.durationMs) continue;
+    relative.push(atMs);
+  }
+  return relative;
+}
+
+/**
+ * Sin cortes, y con el motivo puesto.
+ *
+ * Recibe el motivo **armado con `sincroError`**, igual que cualquier otro fallo que cruza el puente,
+ * y lo parte en dos: el **código** viaja en `failure`, que es lo único que la interfaz necesita para
+ * elegir la frase en el idioma de quien mira, y el **texto en español** se queda en el registro, que
+ * es lo que va a leer quien dé soporte. Un `shots_analysis_failed` a secas en el registro no le
+ * explicaría nada a nadie.
+ *
+ * El motivo se escribe sin nombrar el archivo: esta línea acaba en el registro y una ruta con el
+ * nombre del usuario dentro no puede llegar ahí (invariante 8).
+ *
+ * La cadencia vuelve en `null` a propósito: sin cortes no hay nada que imantar, así que el número no
+ * serviría para nada, y la interfaz ya tiene una cadencia de respaldo para traducir su tolerancia de
+ * fotogramas a milisegundos.
+ */
+function shotFailure(reason: Error): DesktopShotResult {
+  console.log(`[planos] ${reason.message}`);
+  const { code } = readErrorCode(reason.message);
+  // Sin código, `failure` sería `null` y el puente estaría diciendo «no hay cortes y todo fue bien»,
+  // que es mentira. Sólo puede pasar si alguien arma el motivo sin `sincroError`, así que se lanza:
+  // un fallo ruidoso ahora vale más que una respuesta callada y falsa delante del usuario.
+  if (!code) throw reason;
+  return { shots: [], fps: null, cached: false, failure: code };
+}
+
+/**
+ * Los cortes de plano de la revisión, de la caché o analizando el video (P1-15).
+ *
+ * **La ruta la pone esta función, nunca el renderer.** Llega un `sessionId` y de él sale el medio,
+ * igual que en `studio:recompose`. Con una ruta en la petición este canal sería un lector de
+ * cualquier archivo del disco a petición de la interfaz, y además obligaría al renderer a tener una
+ * ruta con el nombre del usuario dentro (invariante 8).
+ *
+ * **La caché primero, y por eso hay caché.** Analizar noventa minutos decodifica el video entero y
+ * tarda minutos; volver a abrir el estudio mañana sobre el mismo archivo no puede costar lo mismo
+ * que la primera vez. La huella lleva tamaño y fecha del medio, así que un montaje re-renderizado
+ * con el mismo nombre no reutiliza los cortes del anterior.
+ *
+ * **Los tres finales sin cortes no lanzan, vuelven en `failure`.** Sólo audio, FFmpeg que no puede,
+ * y el usuario que cancela son las tres maneras normales de terminar sin cortes; convertirlas en
+ * excepciones obligaría a la interfaz a distinguir en un `catch` entre «no hay cortes» y «se rompió
+ * algo», que es exactamente lo que `failure` ya dice. Lo que sí lanza es lo que sólo puede ser un
+ * defecto —una sesión que no existe— y ésos van sin código, como el resto de validaciones del
+ * puente. **Dos análisis a la vez sí lleva código**, porque no es un defecto: reconformar mientras
+ * se analiza remonta el estudio con el botón otra vez habilitado, y ese camino son dos clics
+ * normales. Un error que un usuario puede provocar tiene que hablar su idioma.
+ *
+ * **No pasa por la guarda de «ya hay un trabajo en curso».** Esa guarda y la invariante 9 son del
+ * acelerador, y esto es decodificación por CPU: bloquearla mientras la cola trabaja dejaría el botón
+ * apagado durante horas en el único momento en que el usuario está revisando.
+ */
+async function detectStudioShots(sender: Electron.WebContents, value: unknown): Promise<DesktopShotResult> {
+  const { id, session } = studioSession(value);
+  if (shotDetections.has(id)) {
+    throw sincroError("shots_already_running", "Ya se están analizando los cortes de esta revisión.");
+  }
+  /**
+   * El controlador se apunta **antes del primer `await`**, y ahí está el detalle.
+   *
+   * Comprobar y apuntar tienen que pasar sin ceder el turno: si se apuntara después de leer la
+   * caché, dos clics seguidos pasarían los dos la comprobación —la segunda llamada entra mientras la
+   * primera espera al disco— y acabarían decodificando el mismo video dos veces, con un solo
+   * controlador anotado, así que cancelar pararía uno y el otro seguiría hasta el final.
+   */
+  const controller = new AbortController();
+  shotDetections.set(id, controller);
+  try {
+    // El umbral es el de fábrica de `scdet` y se queda ahí: forma parte de la identidad de la caché,
+    // así que dejarlo elegir desde la interfaz multiplicaría los archivos por cada valor probado.
+    const threshold = SHOT_DETECTION_THRESHOLD;
+    const cachePath = await shotCachePath(app.getPath("userData"), session.sourcePath, threshold);
+    if (cachePath) {
+      const cached = await readShotCache(cachePath);
+      if (cached) {
+        return {
+          shots: studioShotMilliseconds(session, cached.shots),
+          fps: cached.fps,
+          cached: true,
+          failure: null
+        };
+      }
+    }
+    /**
+     * Se le pregunta a ffprobe antes de decodificar nada: cuesta milisegundos y evita arrancar
+     * FFmpeg para que muera mapeando `0:v:0`, que es lo que hace un archivo de sólo audio.
+     *
+     * **Queda un rincón sin cubrir, y está medido.** La carátula incrustada de un MP3 viaja como
+     * stream de video, así que `videoCodecs` devuelve `["png"]` y este archivo pasa la guarda; el
+     * análisis termina bien y sin cortes, en vez de decir que no hay pista de video. No es un fallo
+     * —no se enseña ningún imán inventado— pero sí un mensaje peor del que le tocaba. Cerrarlo bien
+     * pide que `MediaInspection` diga si hay un stream de video que no sea `attached_pic`, que es un
+     * dato que `parseFfprobe` ya calcula y tira; adivinarlo desde aquí por «cadencia ausente»
+     * castigaría a un video legítimo que no la declare, y ése sí se quedaría sin función.
+     */
+    const manifest = await inspectMediaStreams(session.sourcePath, undefined, controller.signal);
+    if (manifest.videoCodecs.length === 0) {
+      const sinVideo = "El medio de esta revisión no tiene pista de video, así que no tiene cortes de plano.";
+      return shotFailure(sincroError("shots_no_video", sinVideo));
+    }
+    /**
+     * La cadencia se pide aparte, y que no venga no para el análisis.
+     *
+     * `inspectMedia` **rechaza los archivos sin pista de audio** —tiene sentido en su sitio, que es
+     * preparar una transcripción— y un video mudo sí tiene cortes de plano. Medido: sobre un MP4 sin
+     * audio lanza «El archivo no contiene pistas de audio». Sin cadencia los cortes salen sin
+     * cuantizar a la rejilla de fotogramas, que es exactamente lo que el contrato llama `fps: null`,
+     * y eso rinde más que negarle los cortes a quien revisa material mudo.
+     */
+    const inspection = await inspectForDesktop(session.sourcePath, controller.signal).catch(() => null);
+
+    const detection = await detectShotChanges({
+      inputPath: session.sourcePath,
+      threshold,
+      fps: inspection?.frameRate ?? null,
+      // La duración del archivo entero, no la del tramo revisado: se analiza el archivo entero.
+      durationMs: manifest.durationMs,
+      signal: controller.signal,
+      onProgress: (fraction) => {
+        if (sender.isDestroyed()) return;
+        sender.send("studio:shots-progress", { sessionId: id, fraction } satisfies DesktopShotProgress);
+      }
+    });
+    // Guardar puede fallar —disco lleno, carpeta recién limpiada— y no se propaga: el usuario ya
+    // tiene sus cortes y no perderlos hoy vale más que ahorrarse el análisis de mañana.
+    if (cachePath) await writeShotCache(cachePath, detection);
+    return {
+      shots: studioShotMilliseconds(session, detection.shots),
+      fps: detection.fps,
+      cached: false,
+      failure: null
+    };
+  } catch (error: unknown) {
+    // Se mira el controlador y no el error: al abortar, según quién gane la carrera, lo que llega es
+    // el motivo que pusimos nosotros o el `AbortError` de Node, y aquí los dos significan lo mismo.
+    if (controller.signal.aborted) {
+      return shotFailure(sincroError("shots_cancelled", "El usuario paró la detección de cortes de plano."));
+    }
+    // El desbordamiento tiene respuesta propia. Taparlo con el genérico le diría al usuario «vuelve
+    // a intentarlo» sobre algo que va a fallar idéntico las veces que lo pruebe: el mismo archivo con
+    // el mismo umbral desborda siempre.
+    if (error instanceof ShotOverflowError) {
+      const demasiados = "El análisis produjo más cortes de los que puede haber en un video real.";
+      return shotFailure(sincroError("shots_too_many", demasiados));
+    }
+    // El error crudo va aparte porque trae el detalle de FFmpeg, que es lo único con lo que se puede
+    // diagnosticar esto, y recibe el mismo trato que el de la forma de onda unas líneas más arriba.
+    console.error("[planos] No se pudieron detectar los cortes de plano:", error);
+    return shotFailure(sincroError("shots_analysis_failed", "FFmpeg no pudo analizar los cambios de plano del video."));
+  } finally {
+    shotDetections.delete(id);
+  }
+}
+
 function registerIpc(): void {
   ipcMain.handle("dialog:pick-media", async () => {
     const selection = await dialog.showOpenDialog({
@@ -1135,6 +1337,30 @@ function registerIpc(): void {
       targetCoverage: outcome.report.targetCoverage,
       runs: outcome.report.runs
     } satisfies DesktopConformResult;
+  });
+  ipcMain.handle("studio:shots:detect", async (event, value: unknown): Promise<DesktopShotResult> => {
+    return detectStudioShots(event.sender, value);
+  });
+  ipcMain.handle("studio:shots:cancel", (_event, value: unknown): boolean => {
+    /**
+     * No pasa por `studioSession` a propósito.
+     *
+     * Esa función exige que la sesión siga viva, y sólo se guardan las veinte últimas: con
+     * veintiuna revisiones abiertas la más vieja desaparece del mapa mientras su análisis sigue
+     * corriendo, y ahí el botón de cancelar tiene que seguir parando el proceso en vez de contestar
+     * con una excepción. Lo que sí se comprueba es la forma de lo que llega, que viene del renderer.
+     */
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new TypeError("La solicitud del estudio no es válida.");
+    }
+    const sessionId = (value as { sessionId?: unknown }).sessionId;
+    if (typeof sessionId !== "string") throw new TypeError("La solicitud del estudio no es válida.");
+    const controller = shotDetections.get(sessionId);
+    if (!controller) return false;
+    // Con motivo propio: `detectShotChanges` lo propaga tal cual, y en el registro se lee «lo paró
+    // el usuario» en vez del `AbortError` genérico de Node, que no dice quién abortó ni por qué.
+    controller.abort(new Error("Se canceló la detección de cortes de plano."));
+    return true;
   });
   /**
    * Guardar el trabajo manual sin exportar nada.
@@ -2014,6 +2240,10 @@ void app.whenReady().then(async () => {
       && trustedRenderer(origin)
     );
   });
+  // Los temporales que dejó una escritura de caché interrumpida por un cierre forzado. No se espera
+  // ni se mira el resultado: barrer basura no puede retrasar el arranque, y no poder barrerla no
+  // puede impedirlo.
+  void sweepShotCacheTemporaries(app.getPath("userData")).catch(() => undefined);
   registerIpc();
   nleBridge = new NleBridge({
     discoveryPath: join(app.getPath("userData"), "nle-bridge.json"),

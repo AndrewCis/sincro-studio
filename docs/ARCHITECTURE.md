@@ -393,6 +393,44 @@ El estudio abre el `*.normalized.json`, conserva las palabras originales y gener
 
 La URL `sincro-media://preview/<token>` no revela la ruta. El mapa token→ruta vive sólo durante la sesión. `media-preview.ts` implementa HTTP Range para que Chromium pueda buscar en el video.
 
+## 8.0 Cambios de plano y su imán
+
+**Detección (`packages/media-core/src/shots.ts`).** Lectura de video, nunca escritura: no viola D-002
+ni la invariante 2. Se usa `scdet`, el detector propio de FFmpeg, con el umbral de fábrica 10 —su
+escala es de 0 a 100, no de 0 a 1 como el viejo `select='gt(scene,…)'`—.
+
+**La cadena termina en `select=0`, y esa es la parte que no se puede tocar.** La receta habitual
+—`-f null -`— **falla con el binario que se distribuye**, porque el sidecar se compiló recortado por
+D-002 y trae un único codificador de video, `png`. `select=0` descarta todos los fotogramas, así que el
+codificador está declarado y nunca llega a codificar nada:
+
+```text
+scdet=threshold=10,metadata=select:key=lavfi.scd.time,metadata=print:file=-,select=0
+```
+
+`metadata=select` reduce la salida a los fotogramas marcados. El avance **no** puede venir de
+`-progress`, que se deriva de la salida y aquí está vacía; se deriva del propio texto de los cortes y
+llega a trompicones, porque FFmpeg vacía su tubería a bloques de 32 KiB. Ver D-093.
+
+**Caché (`apps/desktop/src/shot-cache.ts`).** `studio-cache/shots-<huella>.json`, con la huella derivada
+de ruta, tamaño, fecha de modificación y umbral. **Sueltos, no en subcarpeta:** `scanCleanableCategory`
+lista sólo el primer nivel de la categoría y le pone a una carpeta la fecha de su hijo más nuevo, así
+que dentro de `shots/` un análisis de hoy habría mantenido vivas todas las cachés viejas y luego las
+habría borrado todas juntas. Lectura tolerante y escritura atómica, como `project-store.ts`; los
+temporales de una escritura interrumpida se barren al arrancar.
+
+**El imán (`apps/ui/src/studio-timeline.ts`).** `editStudioCueTiming` ya tenía imán y ya recibía
+candidatos; los cortes **se suman** a esa lista. Las cotas `studioCueStartFloor` y
+`studioCueEndCeiling` siguen mandando, así que la separación mínima entre cues se respeta sin
+reimplementarla. Los candidatos van en **grupos con su propia ventana** porque las dos tolerancias no
+se miden igual: el borde del cue vecino con la del arrastre —píxeles, o sea depende del zoom— y el
+corte con la que eligió quien subtitula, en **fotogramas** (doce de fábrica, rango 0–48). Tolerancia
+cero quita el grupo entero, que no es lo mismo que dejarlo con ventana cero: un corte justo encima del
+borde ganaría la carrera por distancia cero y dejaría sin imantar al vecino.
+
+**Contrato de aceptación:** con el imán apagado o sin cortes, el editor se comporta exactamente como
+antes. Tiene prueba propia contra los valores literales de la versión anterior del módulo.
+
 ## 8.1 Reconformado a otra versión del corte
 
 `conform-core` es puro: recibe muestras PCM mono a 16 kHz y devuelve un mapa de tiempos. No toca disco, no conoce FFmpeg y no sabe qué es un trabajo, así que se prueba y se mide sin GPU ni medios reales.

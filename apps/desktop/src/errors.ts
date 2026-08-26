@@ -81,7 +81,36 @@ export const DESKTOP_ERROR_CODES = [
   /** No hay subtítulos que trasladar al corte nuevo. */
   "conform_no_cues",
   /** El corte es demasiado largo para compararlo entero. */
-  "conform_too_long"
+  "conform_too_long",
+  /** Se pidieron los cortes de plano de un medio que no tiene pista de video. */
+  "shots_no_video",
+  /** FFmpeg no pudo analizar los cambios de plano del video. */
+  "shots_analysis_failed",
+  /**
+   * El usuario paró la detección de cortes de plano antes de que terminara.
+   *
+   * No es un fallo, y aun así está en esta lista: `DesktopShotResult.failure` sólo entiende códigos
+   * de aquí, y la interfaz tiene que poder decir «no hay cortes porque lo paraste» sin que se
+   * confunda con «no hay cortes porque este video no tiene». Son dos pantallas distintas.
+   */
+  "shots_cancelled",
+  /**
+   * El video produjo más cortes de los que puede haber en uno real.
+   *
+   * Tiene código propio y no cae en `shots_analysis_failed` porque el texto de aquél aconseja
+   * reintentar, y esto es determinista: el mismo archivo con el mismo umbral vuelve a desbordar
+   * siempre. Decirle a alguien que reintente algo que no puede funcionar es peor que no decir nada.
+   */
+  "shots_too_many",
+  /**
+   * Ya hay una detección corriendo sobre esta revisión.
+   *
+   * Está aquí, y no entre las validaciones sin código del puente, porque **no hace falta un defecto
+   * para verlo**: reconformar mientras se analiza remonta el estudio con el botón otra vez
+   * habilitado, y eso son dos clics normales. La regla de D-091 es que lleva código lo que una
+   * persona encuentra usando el programa.
+   */
+  "shots_already_running"
 ] as const;
 
 export type DesktopErrorCode = (typeof DESKTOP_ERROR_CODES)[number];

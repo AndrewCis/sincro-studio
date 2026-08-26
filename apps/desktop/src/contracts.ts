@@ -416,6 +416,54 @@ export interface DesktopConformResult {
   runs: number;
 }
 
+/**
+ * Detectar los cortes de plano del medio que se está revisando (P1-15).
+ *
+ * **Viaja el `sessionId` y nunca una ruta.** El proceso principal ya sabe qué archivo abrió esta
+ * sesión, así que mandársela desde el renderer sólo tendría dos efectos: que el renderer tenga una
+ * ruta con el nombre del usuario dentro (invariante 8) y que este canal acepte analizar cualquier
+ * archivo del disco. Es la misma forma que `DesktopStudioRecomposeRequest`.
+ */
+export interface DesktopShotDetectRequest {
+  sessionId: string;
+}
+
+/**
+ * Cómo va el análisis. Llega por `studio:shots-progress` mientras dura.
+ *
+ * **La fracción salta a trompicones y eso no se puede disimular.** FFmpeg vacía el texto del que se
+ * deduce el avance a bloques de 32 KiB —medido el 26 de agosto de 2026—, así que sobre material con
+ * pocos cortes no llega ni un aviso hasta el final. Quien lo pinte tiene que contar con eso; una
+ * barra que se queda quieta en el 0 % y salta al 100 % miente menos que una animada a mano, pero
+ * conviene decir que se está trabajando por otro medio.
+ */
+export interface DesktopShotProgress {
+  sessionId: string;
+  /** De 0 a 1. */
+  fraction: number;
+}
+
+/**
+ * Los cortes de la revisión, listos para la línea de tiempo.
+ *
+ * **Los milisegundos son los de la línea de tiempo, no los del archivo.** El estudio revisa un tramo
+ * del medio y sus cues se miden desde el principio de ese tramo, así que los cortes llegan ya
+ * trasladados a esa misma referencia y los que caen fuera del tramo no llegan. Así la lista se puede
+ * pasar a `nearestSnap` tal cual, junto a los cues, sin convertir nada por el camino.
+ *
+ * **`shots` vacío no significa que algo fallara**: un plano secuencia no tiene cortes y ése es un
+ * resultado legítimo. Lo que distingue los dos casos es `failure`.
+ */
+export interface DesktopShotResult {
+  /** Milisegundos de cada corte, ya cuantizados. Ordenados y sin repetidos. */
+  shots: number[];
+  fps: number | null;
+  /** `true` cuando la respuesta salió de la caché y no se volvió a analizar el video. */
+  cached: boolean;
+  /** Motivo por el que no hay cortes, o null si el análisis fue bien. Códigos de `errors.ts`. */
+  failure: string | null;
+}
+
 export interface DesktopStudioSaveResult {
   srtPath: string | null;
   textPath: string | null;
@@ -838,6 +886,22 @@ export interface SincroDesktopApi {
   saveStudio(request: DesktopStudioSaveRequest): Promise<DesktopStudioSaveResult>;
   conformStudio(request: DesktopConformRequest): Promise<DesktopConformResult>;
   onConformProgress(listener: (progress: DesktopConformProgress) => void): () => void;
+  /**
+   * Los cortes de plano del medio de esta revisión (P1-15).
+   *
+   * **Nunca lanza por los motivos previsibles.** Que el medio sea sólo audio, que FFmpeg no pueda
+   * leerlo o que el usuario cancele son las tres formas normales de no tener cortes, y las tres
+   * llegan en `failure` con su código. Una excepción obligaría a la interfaz a distinguir en un
+   * `catch` entre «no hay cortes» y «se rompió algo», que es justo lo que `failure` ya dice.
+   *
+   * Analizar una película entera tarda minutos, así que la respuesta de la caché es lo normal a
+   * partir de la segunda vez sobre el mismo material: `cached` lo declara para que la interfaz no
+   * enseñe una barra de progreso que va a durar cero.
+   */
+  detectShots(request: DesktopShotDetectRequest): Promise<DesktopShotResult>;
+  /** Corta el análisis de esa revisión. `false` si no había ninguno en marcha. */
+  cancelShots(request: DesktopShotDetectRequest): Promise<boolean>;
+  onShotProgress(listener: (progress: DesktopShotProgress) => void): () => void;
   listQcProfiles(): Promise<DesktopQcProfilesSnapshot>;
   /**
    * Crea o actualiza un perfil del usuario. **Rechaza el identificador de uno de fábrica y fuerza el

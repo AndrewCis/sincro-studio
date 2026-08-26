@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { AzureDeviceCodePrompt, AzureSettingsInput, DesktopConformProgress, DesktopJobProgress, DesktopLocalEngineProgress, DesktopModelProgress, DesktopRetentionPolicy, DesktopStorageCategory, RemoteMediaProgress, SincroDesktopApi, StartLocalJobRequest } from "./contracts.js";
+import type { AzureDeviceCodePrompt, AzureSettingsInput, DesktopConformProgress, DesktopJobProgress, DesktopLocalEngineProgress, DesktopModelProgress, DesktopRetentionPolicy, DesktopShotProgress, DesktopStorageCategory, RemoteMediaProgress, SincroDesktopApi, StartLocalJobRequest } from "./contracts.js";
 
 const api: SincroDesktopApi = {
   getComputeCapabilities: () => ipcRenderer.invoke("compute:capabilities"),
@@ -45,6 +45,13 @@ const api: SincroDesktopApi = {
     const handler = (_event: Electron.IpcRendererEvent, progress: DesktopConformProgress) => listener(progress);
     ipcRenderer.on("studio:conform-progress", handler);
     return () => ipcRenderer.removeListener("studio:conform-progress", handler);
+  },
+  detectShots: (request) => ipcRenderer.invoke("studio:shots:detect", request),
+  cancelShots: (request) => ipcRenderer.invoke("studio:shots:cancel", request) as Promise<boolean>,
+  onShotProgress: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: DesktopShotProgress) => listener(progress);
+    ipcRenderer.on("studio:shots-progress", handler);
+    return () => ipcRenderer.removeListener("studio:shots-progress", handler);
   },
   // Perfiles de QC (P1-14). El puente es sólo transporte: nada se comprueba aquí porque aquí no hay
   // dónde —el objeto cruza como `unknown`—, y los manejadores del proceso principal validan todo lo

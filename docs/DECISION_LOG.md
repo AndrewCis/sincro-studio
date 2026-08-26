@@ -731,6 +731,135 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-093 — Los cortes de plano: lo que decidió el binario que se distribuye, no el manual
+
+**Fecha:** 26 de agosto de 2026. **Estado:** P1-15 cerrado salvo la validación con material del usuario.
+
+### La receta de manual no funciona aquí, y eso se supo antes de escribir código
+
+Detectar cortes de plano con FFmpeg se hace, en todos los ejemplos que hay escritos, terminando la
+cadena en `-f null -`. Con el binario que Sincro Studio distribuye eso **falla**:
+
+```text
+Automatic encoder selection failed
+Default encoder for format null (codec wrapped_avframe) is probably disabled.
+```
+
+El sidecar se compiló recortado a propósito —D-002: el video nunca se recodifica— y trae **un solo
+codificador de video: `png`**, el que necesita la forma de onda. El muxer nulo quiere uno y no lo hay.
+
+La salida es terminar la cadena en `select=0`, que descarta todos los fotogramas: el codificador está
+declarado y nunca llega a codificar nada.
+
+```text
+scdet=threshold=10,metadata=select:key=lavfi.scd.time,metadata=print:file=-,select=0
+```
+
+Se usa `scdet`, el detector propio de FFmpeg, y no el viejo `select='gt(scene,…)'`: `scdet` anota en vez
+de descartar, y su umbral va de 0 a 100. `metadata=select` deja pasar sólo los fotogramas marcados —
+sobre el video de prueba, **8 líneas en vez de 452**.
+
+**Esto se midió antes de repartir el trabajo, no después.** Es exactamente la clase de fallo del 23 de
+agosto, cuando una instalación no podía transcribir y ninguna prueba lo veía: algo que funciona en la
+máquina de desarrollo y muere en la del cliente. La prueba `tests/shots-e2e.test.ts` corre contra el
+sidecar de distribución precisamente para que volver a `-f null` se ponga rojo.
+
+### El avance no lo puede dar FFmpeg
+
+`-progress pipe:2` se midió y **no sirve con esta receta**: todo lo que FFmpeg publica ahí se deriva de
+la salida, y `select=0` la deja vacía. Llega un solo bloque al final con `frame=0` y `out_time=N/A`.
+
+El avance se deriva del propio texto de los cortes, y es grueso: FFmpeg vacía su salida a bloques de
+32 KiB, o sea un aviso cada varios cientos de cortes. Por eso el panel lleva además un pulso que dice
+que se está trabajando; una barra quieta en cero parece un programa colgado.
+
+### Dónde vive la caché, y el detalle que la subcarpeta rompía
+
+Un análisis de noventa minutos decodifica el video entero, así que el resultado se guarda. Va en
+`studio-cache`, la categoría que Disco ya sabe medir, caducar y limpiar, con la huella derivada de
+ruta, tamaño, fecha de modificación y umbral.
+
+**Los archivos van sueltos, con prefijo `shots-`, no en una subcarpeta `shots/`.** La primera versión
+usaba subcarpeta y la auditoría lo cazó midiendo: `scanCleanableCategory` lista sólo el primer nivel
+de la categoría y `measureEntry` le pone a una carpeta la fecha de su hijo **más nuevo**. Analizar algo
+hoy habría mantenido vivas todas las cachés del año pasado, y el día que caducaran se habrían ido
+todas juntas. Sueltas, cada una caduca sola, igual que las formas de onda de al lado.
+
+### El imán no es código nuevo
+
+`editStudioCueTiming` ya tenía imán y ya recibía una lista de candidatos: el borde del cue vecino. Los
+cortes **se suman a esa lista**, y las cotas que ya existían —`studioCueStartFloor`,
+`studioCueEndCeiling`— siguen mandando, así que la separación mínima entre cues se respeta sola sin
+reimplementar nada.
+
+Lo que sí es nuevo es que hay **dos tolerancias distintas**, y no se pueden medir con la misma vara: el
+borde del vecino se imanta con la del arrastre —píxeles traducidos a milisegundos, o sea depende del
+zoom— y el corte con la que eligió quien subtitula, **en fotogramas**. De ahí que los candidatos vayan
+en grupos con su propia ventana.
+
+La tolerancia se guarda en fotogramas y no en milisegundos porque quien subtitula piensa así: «pegar
+al corte si está a menos de doce fotogramas» se lee igual sobre cualquier material, mientras que
+480 ms son doce fotogramas a 25 fps y algo más de catorce a 30. De fábrica, doce.
+
+**Criterio de aceptación con prueba propia:** con el imán apagado o sin cortes, el editor se comporta
+**exactamente** como antes. Se comprobó con los catorce casos literales de la versión anterior del
+módulo y con un barrido de 2.222.640 combinaciones: cero diferencias.
+
+### La marca: ningún color solo servía
+
+Medido en la aplicación viva, componiendo el alfa contra cada fondo: el azul claro de la marca da
+**10,6:1 sobre el lienzo oscuro y 1,7:1 sobre la forma de onda** —invisible justo en la franja donde
+más se mira—. Subir el alfa no arregla nada, porque ese fondo también es claro. Es el mismo callejón
+que el texto del bloque activo en D-092, donde aclarar tampoco servía.
+
+La salida es un **halo oscuro** alrededor de la línea clara: sobre fondo oscuro contrasta la línea,
+sobre fondo claro contrasta el halo, y no hay fondo donde se pierdan los dos. Peor caso medido,
+**3,15:1**, por encima del 3:1 que WCAG 1.4.11 pide a un elemento de interfaz.
+
+### Lo que la auditoría corrigió, y que conviene no olvidar
+
+Tres agentes auditaron con lentes distintas —honestidad, robustez y consistencia— y coincidieron en
+lo que importaba. Lo que se arregló después:
+
+1. **Cerrar el estudio no cancelaba el análisis.** El único botón de parar se iba con el componente y
+   FFmpeg seguía decodificando la película entera, sin nada en pantalla que lo parase. La interfaz
+   promete en los nueve idiomas que se puede cancelar cuando quieras; ahora es verdad.
+2. **«Ya se están analizando» llegaba en español crudo**, envuelto en `Error invoking remote method`.
+   D-091 deja sin código lo que sólo sale con un defecto, y esto no lo era: reconformar durante un
+   análisis remonta el estudio con el botón otra vez habilitado, y eso son dos clics normales. Lleva
+   código. De paso, los siete `catch` del estudio pasaron a usar `localizedErrorMessage`, que existía
+   para esto y era el único archivo de la interfaz que no lo usaba.
+3. **«Cada corte cuesta unos 152 caracteres» no estaba medido.** Son **101**, medidos sobre 902 cortes,
+   y hasta 125 al final de una película larga. Las dos cifras que se derivaban de ahí estaban mal por
+   el mismo factor. Queda escrito porque el número redondo que suena razonable es justo el que nadie
+   vuelve a comprobar.
+4. **El desbordamiento aconsejaba reintentar**, y reintentar es determinista: el mismo archivo con el
+   mismo umbral vuelve a desbordar siempre. Tiene código propio, `shots_too_many`.
+5. **Los dos techos de la caché se comprobaban después de cargar el archivo entero**, que es justo lo
+   que decían evitar. Ahora se pregunta el tamaño con `stat` antes de leer.
+6. **El temporal de una escritura interrumpida no lo barría nadie.** El `catch` cubre el error, no el
+   corte de luz. Se barre al arrancar, sin esperar y sin poder impedir que la aplicación abra.
+7. **`stderr` no tenía tope mientras `stdout` sí**, y es la tubería que FFmpeg llena con un archivo
+   dañado: unos 2,2 KB por segundo de video medidos, que en noventa minutos son once megas.
+
+Y una corrección de capa que hice mal yo primero: escribí la etiqueta `[sincro:…]` a mano dentro de
+`media-core` para que el desbordamiento viajara con código. Eso mete el protocolo de errores de la
+aplicación dentro de un paquete que no la conoce, y la comprobación que enumera los códigos lo cazó
+—«`shots_too_many` no lo lanza nadie»—. El paquete lanza ahora un tipo propio, `ShotOverflowError`, y
+es la aplicación la que decide cómo se llama eso de cara al usuario.
+
+### Lo que queda abierto
+
+- **`-map 0:v:0` toma la primera pista de video.** Con un contenedor de dos pistas donde la imagen está
+  en la segunda, el análisis devuelve cero cortes y la interfaz dice «no se encontró ninguno», que es
+  una afirmación falsa en vez de un error. Baja gravedad porque el reproductor del estudio también
+  toca la pista 0, así que lo que se ve y lo que se marca siguen siendo coherentes.
+- **Un MP3 con carátula** trae `videoCodecs: ["png"]`, pasa la guarda de «esto no tiene video» y termina
+  en «no hay cortes» en vez de en «esto es sólo audio».
+- **Sin material real largo.** Lo medido llega a treinta minutos sintéticos. Con el umbral de fábrica,
+  el ruido y el grano dan **cero** cortes y un estroboscopio da unos 2.970 en noventa minutos, así que
+  el caso patológico que el código teme no aparece; pero una película de verdad sigue sin medirse.
+
 ## D-092 — Accesibilidad: lo que midió el navegador, y las tres veces que el medidor era yo
 
 **Fecha:** 26 de agosto de 2026. **Estado:** contraste, foco y movimiento cerrados con siete pruebas; el primer uso sigue abierto y es decisión de producto.

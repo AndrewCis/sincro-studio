@@ -112,6 +112,29 @@ test("ningún botón se queda sin nombre accesible", async () => {
   }
 });
 
+test("la marca de corte lleva halo, porque ningún color solo le sirve a los tres fondos", async () => {
+  /**
+   * Medido en la aplicación viva el 26 de agosto de 2026, componiendo el alfa contra cada fondo: el
+   * azul claro de la marca da 10,6:1 sobre el lienzo oscuro y **1,7:1 sobre la forma de onda**, o sea
+   * invisible justo en la franja de la pista donde más se mira. Subir el alfa no lo arregla, porque
+   * el fondo también es claro; es el mismo callejón que el texto del bloque activo en D-092.
+   *
+   * Con el halo oscuro contrasta siempre uno de los dos —la línea sobre fondo oscuro, el halo sobre
+   * fondo claro— y el peor caso medido queda en 3,15:1, por encima del 3:1 que WCAG 1.4.11 pide a un
+   * elemento de interfaz. Quitar el `box-shadow` parece un cambio cosmético y devolvería la marca a
+   * ser invisible sobre la onda: por eso está escrito aquí y no sólo en un comentario del CSS.
+   */
+  const css = await estilos();
+  for (const [nombre, selector] of [
+    ["la marca", /\.studio-shot-mark \{[^}]*\}/u],
+    ["el pie de la marca", /\.studio-shot-mark::after \{[^}]*\}/u]
+  ] as const) {
+    const regla = css.match(selector);
+    assert.ok(regla, `no encuentro ${nombre}`);
+    assert.match(regla[0], /box-shadow:\s*0 0 0 1px rgba\(/u, `${nombre} perdió el halo`);
+  }
+});
+
 test("los objetivos de puntero declarados llegan a 24 píxeles", async () => {
   /**
    * WCAG 2.5.8 pide 24×24 para un objetivo de puntero. La casilla de la precisión medía 19×19.

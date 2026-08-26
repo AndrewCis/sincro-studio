@@ -15,26 +15,35 @@ import type {
   DesktopQcEvaluateRequest,
   DesktopQcExportRequest,
   DesktopQcExportResult,
+  DesktopShotResult,
   DesktopStudioCue,
   DesktopStudioDocument,
   DesktopStudioSaveFormat,
   DesktopStudioSaveResult
 } from "../../desktop/src/contracts.js";
+import { isDesktopErrorCode } from "../../desktop/src/errors.js";
+import { localizedErrorMessage } from "./errors.js";
 import {
   MIN_GAP_RANGE_MS,
+  isUsableFrameRate,
   type QcProfile,
   type QcReport
 } from "../../../packages/subtitle-core/src/index.js";
+import { ERROR_UI_COPY } from "./error-i18n.js";
 import { Icon } from "./icons.js";
 import type { UiLanguage } from "./i18n.js";
 import { counted } from "./plural.js";
 import { useModalFocus } from "./use-modal-focus.js";
 import { QcReportPanel, selectedQcProfile } from "./QcReport.js";
+import { SHOTS_UI_COPY } from "./shots-i18n.js";
 import { STUDIO_UI_COPY } from "./studio-i18n.js";
 import {
+  DEFAULT_SHOT_SNAP_FRAMES,
+  SHOT_SNAP_FRAME_RANGE,
   absoluteStudioMediaSeconds,
   clampStudioTime,
   editStudioCueTiming,
+  shotSnapToleranceMs,
   shouldPauseCuePlayback,
   studioCueEndCeiling,
   studioCueStartFloor,
@@ -110,6 +119,18 @@ function versionLabel(savedAt: string, language: UiLanguage): string {
   }).format(date);
 }
 
+/**
+ * Cuántas marcas de corte se pintan como elementos.
+ *
+ * El imán las usa todas —vive en el editor y no en el DOM—; esto acota sólo lo que se dibuja. Sobre
+ * una línea de tiempo de mil pixeles, cinco mil marcas ya caen a menos de un pixel cada una: pintar
+ * más no añade nada que el ojo pueda ver y sí ahoga cada arrastre, que repinta la pista entera.
+ *
+ * Con el umbral que se distribuye no hay material que llegue aquí —lo más picado que se midió da
+ * unos tres mil cortes en noventa minutos—, así que esto es un tope de forma, no un caso conocido.
+ */
+const MAXIMUM_SHOT_MARKS = 5_000;
+
 interface PlayerFeedback {
   id: number;
   kind: "play" | "pause";
@@ -167,6 +188,55 @@ function clampStudioMinGap(value: string, fallback: number): number {
   return Math.max(MIN_GAP_RANGE_MS.minimum, Math.min(MIN_GAP_RANGE_MS.maximum, Math.round(parsed)));
 }
 
+/**
+ * La lista vacía de cortes, siempre la misma.
+ *
+ * Se arrastra en cada pulso del mouse mientras se mueve un cue y entra en las dependencias de la
+ * memoria de las marcas: un `[]` nuevo en cada render volvería a construir mil marcas por gesto.
+ */
+const NO_SHOTS: readonly number[] = [];
+
+/**
+ * Fotogramas de tolerancia escritos a mano, dentro del rango que ofrece el estudio.
+ *
+ * Vaciar el campo vuelve a los de fábrica y no a cero, por lo mismo que en la separación mínima:
+ * cero apaga el imán de cortes, y apagarlo mientras el usuario todavía está tecleando el número no
+ * es lo que pidió.
+ */
+function clampShotSnapFrames(value: string): number {
+  if (value.trim().length === 0) return DEFAULT_SHOT_SNAP_FRAMES;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return DEFAULT_SHOT_SNAP_FRAMES;
+  return Math.max(
+    SHOT_SNAP_FRAME_RANGE.minimum,
+    Math.min(SHOT_SNAP_FRAME_RANGE.maximum, Math.round(parsed))
+  );
+}
+
+/**
+ * Lo que se lee debajo del botón cuando el análisis termina.
+ *
+ * **No todo `failure` se traduce con la tabla de errores.** «Este archivo no tiene pista de video»
+ * es un hecho del material, no un fallo del programa, y `shots-i18n.ts` lo dice con esas palabras;
+ * enseñarlo con el texto de error sonaría a que algo se rompió. Los otros dos códigos sí salen de
+ * `ERROR_UI_COPY`, que es donde viven y donde ya están en los nueve idiomas.
+ *
+ * **Cero cortes no es un fallo.** Un plano secuencia no tiene ninguno, y por eso el caso sin cortes
+ * y el caso cancelado se dicen distinto: son dos pantallas, no una.
+ *
+ * Un código que este ejecutable no conozca se enseña tal cual, igual que hace `localizedErrorMessage`:
+ * el peor caso es un texto técnico, nunca una línea en blanco.
+ */
+function shotSummary(result: DesktopShotResult, language: UiLanguage): string {
+  const copy = SHOTS_UI_COPY[language];
+  if (result.failure === "shots_no_video") return copy.audioOnly;
+  if (result.failure !== null) {
+    return isDesktopErrorCode(result.failure) ? ERROR_UI_COPY[language][result.failure] : result.failure;
+  }
+  if (result.shots.length === 0) return copy.noShots;
+  return `${result.shots.length} ${counted(language, result.shots.length, copy.shotsFound)}`;
+}
+
 export function SubtitleStudio({
   document,
   filename,
@@ -189,6 +259,7 @@ export function SubtitleStudio({
   frameRate
 }: SubtitleStudioProps) {
   const copy = STUDIO_UI_COPY[language];
+  const shotsCopy = SHOTS_UI_COPY[language];
   const playerRef = useRef<HTMLVideoElement | null>(null);
   const playerFrameRef = useRef<HTMLDivElement | null>(null);
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
@@ -227,6 +298,22 @@ export function SubtitleStudio({
   const [fullscreen, setFullscreen] = useState(false);
   const [timelineZoom, setTimelineZoom] = useState(1);
   const [magneticSnap, setMagneticSnap] = useState(true);
+  /**
+   * Lo que devolvió el último análisis de cortes de plano, o `null` si todavía no se pidió ninguno.
+   *
+   * Nace en `null` y se queda ahí hasta que el usuario pulse: detectar decodifica el video entero y
+   * en una película larga son minutos, así que nunca arranca solo al abrir la revisión. Distinguir
+   * «no se ha pedido» de «se pidió y no hay cortes» es justamente lo que permite enseñar el aviso
+   * del coste antes y el resultado después.
+   *
+   * El estudio se remonta con el corte nuevo al reconformar —`key={mediaUrl}` en `App.tsx`—, así que
+   * esto no puede quedarse describiendo un material que ya no está debajo.
+   */
+  const [shotResult, setShotResult] = useState<DesktopShotResult | null>(null);
+  const [detectingShots, setDetectingShots] = useState(false);
+  const [shotProgress, setShotProgress] = useState(0);
+  const [shotSnap, setShotSnap] = useState(true);
+  const [shotSnapFrames, setShotSnapFrames] = useState(DEFAULT_SHOT_SNAP_FRAMES);
   const [helpOpen, setHelpOpen] = useState(false);
   const [playerFeedback, setPlayerFeedback] = useState<PlayerFeedback | null>(null);
   const [search, setSearch] = useState("");
@@ -284,6 +371,36 @@ export function SubtitleStudio({
   const warningCount = useMemo(
     () => cueWarnings.reduce((total, warnings) => total + warnings.length, 0),
     [cueWarnings]
+  );
+  const shots = shotResult?.shots ?? NO_SHOTS;
+  /**
+   * La cadencia con la que se mide la tolerancia del imán.
+   *
+   * Manda la del análisis, que es con la que se cuantizaron los cortes; sólo si el análisis no la
+   * conoció se cae a la de la inspección del medio. Si no la sabe ninguno de los dos, la conversión
+   * asume 25 fps y la interfaz lo dice con `assumedFrameRate` en vez de callarlo.
+   */
+  const shotFrameRate = shotResult?.fps ?? frameRate;
+  /**
+   * Cero milisegundos apaga el imán de cortes dentro de `editStudioCueTiming`, y eso es exactamente
+   * lo que hace falta con el interruptor apagado o sin cortes detectados: la lista de candidatos
+   * vuelve a ser la de siempre y el editor se comporta como antes de que los cortes existieran.
+   */
+  const shotToleranceMs = shotSnap && shots.length > 0
+    ? shotSnapToleranceMs(shotSnapFrames, shotFrameRate)
+    : 0;
+  /**
+   * Las marcas se memorizan porque la línea de tiempo se vuelve a pintar en cada `timeupdate` del
+   * reproductor y en cada pulso del mouse mientras se arrastra un cue. Una película larga pasa del
+   * millar de cortes: sin esto, cada gesto reconstruiría mil elementos que no han cambiado.
+   */
+  const shotMarks = useMemo(
+    () => shots.slice(0, MAXIMUM_SHOT_MARKS).map((atMs) => <span
+      className="studio-shot-mark"
+      key={atMs}
+      style={{ left: `${atMs / document.durationMs * 100}%` }}
+    />),
+    [document.durationMs, shots]
   );
 
   function markDirectPlayerInteraction(): void {
@@ -395,6 +512,27 @@ export function SubtitleStudio({
     setMuted(next);
   }
 
+  /**
+   * Los dos imanes no pueden contradecirse, y por eso se encienden y se apagan juntos.
+   *
+   * El imán de cortes no es un imán aparte: `editStudioCueTiming` sólo mira la lista de candidatos
+   * cuando el imán general está encendido, así que «imantar a los cambios de plano» encendido con el
+   * general apagado sería un interruptor que dice hacer algo y no hace nada. Encender el de cortes
+   * enciende el general —que se ve, porque su botón se ilumina—; apagar el general apaga el de
+   * cortes, que es lo que acaba de dejar de ocurrir.
+   */
+  function toggleMagneticSnap(): void {
+    const next = !magneticSnap;
+    setMagneticSnap(next);
+    if (!next) setShotSnap(false);
+  }
+
+  function toggleShotSnap(): void {
+    const next = !shotSnap;
+    setShotSnap(next);
+    if (next) setMagneticSnap(true);
+  }
+
   async function toggleFullscreen(): Promise<void> {
     const next = !fullscreen;
     setFullscreen(next);
@@ -408,7 +546,7 @@ export function SubtitleStudio({
       }
     } catch (caught) {
       setFullscreen(!next);
-      setMessage(caught instanceof Error ? caught.message : String(caught));
+      setMessage(localizedErrorMessage(caught, language));
     }
   }
 
@@ -497,6 +635,8 @@ export function SubtitleStudio({
     const canvasWidth = canvas.getBoundingClientRect().width;
     if (canvasWidth <= 0) return;
     const deltaMs = (event.clientX - gesture.startClientX) / canvasWidth * document.durationMs;
+    // Los cortes se suman a los candidatos del imán con su propia tolerancia: la del vecino son diez
+    // píxeles traducidos a milisegundos y depende del zoom, la del corte son fotogramas y no.
     const timing = editStudioCueTiming(
       gesture.originalCues,
       gesture.cueIndex,
@@ -505,7 +645,9 @@ export function SubtitleStudio({
       document.durationMs,
       magneticSnap,
       document.durationMs / canvasWidth * 10,
-      minGapMs
+      minGapMs,
+      shots,
+      shotToleranceMs
     );
     const original = gesture.originalCues[gesture.cueIndex];
     if (!original) return;
@@ -661,6 +803,88 @@ export function SubtitleStudio({
   }
 
   /**
+   * Busca los cortes de plano del medio, a petición del usuario y nunca antes.
+   *
+   * Los milisegundos llegan ya trasladados al tramo que se revisa —lo hace el proceso principal—,
+   * así que se pueden pasar al editor junto a los cues sin convertir nada por el camino.
+   *
+   * Los finales sin cortes no llegan como excepción sino en `failure`: cancelar no es un error y
+   * «este archivo no tiene video» tampoco. Lo que sí puede llegar lanzado es un defecto —sesión que
+   * no existe, dos análisis a la vez—, y ése se enseña en el pie como el resto.
+   */
+  async function runShotDetection(): Promise<void> {
+    if (!window.sincro || detectingShots) return;
+    setDetectingShots(true);
+    setShotProgress(0);
+    setMessage("");
+    try {
+      setShotResult(await window.sincro.detectShots({ sessionId: document.sessionId }));
+    } catch (caught) {
+      setShotResult(null);
+      setMessage(localizedErrorMessage(caught, language));
+    } finally {
+      setDetectingShots(false);
+    }
+  }
+
+  /**
+   * Parar **descarta** lo que llevaba leído, y conviene decirlo aquí porque el nombre no lo sugiere.
+   *
+   * Los cortes se parsean al final, sobre el texto completo: un análisis a medias no es una lista de
+   * cortes más corta, es una lista que no sabe dónde termina. Entregar eso pintaría marcas hasta el
+   * minuto cuarenta y ninguna después, y el usuario no tendría cómo distinguir «aquí se paró» de
+   * «aquí dejó de haber cortes» —que es justo el error silencioso que este producto no admite—.
+   *
+   * El análisis vuelve por su camino normal con `shots_cancelled`, así que el panel dice por qué no
+   * hay cortes en vez de quedarse igual que antes de pulsar.
+   */
+  function cancelShotDetection(): void {
+    void window.sincro?.cancelShots({ sessionId: document.sessionId });
+  }
+
+  /**
+   * El aviso de avance sólo se escucha mientras dura el análisis.
+   *
+   * Vive en un efecto y no dentro de `runShotDetection` para que cerrar el estudio a media detección
+   * lo desenganche: la promesa sigue viva en el proceso principal y su `finally` llegaría a un
+   * componente que ya no está.
+   *
+   * La fracción llega a trompicones —FFmpeg vacía su salida a bloques— y sobre material con pocos
+   * cortes puede no llegar ninguna hasta el final. Por eso al lado hay un pulso que dice que se está
+   * trabajando: una barra quieta en cero miente menos que una animada a mano, pero sola parece que
+   * el programa se colgó.
+   */
+  useEffect(() => {
+    if (!detectingShots) return undefined;
+    const stopListening = window.sincro?.onShotProgress((progress) => {
+      if (progress.sessionId === document.sessionId) setShotProgress(progress.fraction);
+    });
+    return () => stopListening?.();
+  }, [detectingShots, document.sessionId]);
+
+  /**
+   * Al desmontarse el estudio se cancela el análisis que siguiera vivo.
+   *
+   * Sin esto, cerrar la revisión —o reconformar, que remonta el componente porque cambia el medio—
+   * dejaba a FFmpeg decodificando la película entera durante minutos, sin ningún control en pantalla
+   * para pararlo: el único botón de cancelar se había ido con el componente. La interfaz promete en
+   * los nueve idiomas que se puede cancelar cuando quieras, y esto es lo que hace que sea verdad.
+   *
+   * Va en un efecto propio con dependencias vacías, y el estado vive en una referencia, porque un
+   * efecto que dependiera de `detectingShots` cancelaría también al terminar bien: su limpieza corre
+   * en cada cambio, no sólo al desmontar.
+   */
+  const shotRunRef = useRef<{ detecting: boolean; sessionId: string }>({
+    detecting: false,
+    sessionId: document.sessionId
+  });
+  shotRunRef.current = { detecting: detectingShots, sessionId: document.sessionId };
+  useEffect(() => () => {
+    const { detecting, sessionId } = shotRunRef.current;
+    if (detecting) void window.sincro?.cancelShots({ sessionId });
+  }, []);
+
+  /**
    * Recomponer ya no borra nada, así que ya no pregunta.
    *
    * La pregunta existía porque recomponer volvía a componer desde las palabras y se llevaba por
@@ -678,7 +902,7 @@ export function SubtitleStudio({
       setRevision((value) => value + 1);
       setSavedResult(null);
     } catch (caught) {
-      setMessage(caught instanceof Error ? caught.message : String(caught));
+      setMessage(localizedErrorMessage(caught, language));
     } finally {
       setBusy(null);
     }
@@ -701,7 +925,7 @@ export function SubtitleStudio({
       const tracks = inspection.audioTracks.map((track) => track.audioOrdinal);
       setConformTrack(tracks.includes(document.trackOrdinal) ? document.trackOrdinal : (tracks[0] ?? 0));
     } catch (caught) {
-      setConformError(caught instanceof Error ? caught.message : String(caught));
+      setConformError(localizedErrorMessage(caught, language));
     }
   }
 
@@ -717,7 +941,7 @@ export function SubtitleStudio({
       // resumen llega por la prop `conform`, que sobrevive a ese remontaje.
       setConformOpen(false);
     } catch (caught) {
-      setConformError(caught instanceof Error ? caught.message : String(caught));
+      setConformError(localizedErrorMessage(caught, language));
     } finally {
       stopListening?.();
       setConformProgress(null);
@@ -736,7 +960,7 @@ export function SubtitleStudio({
       setProjectSaved(saved.projectPath !== null);
       setMessage(`${copy.saved} · ${saved.warningCount} ${counted(language, saved.warningCount, copy.issues)}`);
     } catch (caught) {
-      setMessage(caught instanceof Error ? caught.message : String(caught));
+      setMessage(localizedErrorMessage(caught, language));
     } finally {
       setBusy(null);
     }
@@ -786,7 +1010,7 @@ export function SubtitleStudio({
       setSavedResult(null);
       setVersionsOpen(false);
     } catch (caught) {
-      setMessage(caught instanceof Error ? caught.message : String(caught));
+      setMessage(localizedErrorMessage(caught, language));
     } finally {
       setBusy(null);
     }
@@ -1008,7 +1232,7 @@ export function SubtitleStudio({
             <button
               type="button"
               className={`studio-snap-button ${magneticSnap ? "active" : ""}`}
-              onClick={() => setMagneticSnap((current) => !current)}
+              onClick={toggleMagneticSnap}
               title={copy.magneticSnap}
               data-tooltip={copy.magneticSnap}
               aria-label={copy.magneticSnap}
@@ -1069,6 +1293,64 @@ export function SubtitleStudio({
           <div className="studio-shift">
             <label><span>{copy.shiftMs}</span><input type="number" step="10" value={shiftMs} onChange={(event) => setShiftMs(Number(event.target.value) || 0)}/></label>
             <button type="button" onClick={applyShift} disabled={shiftMs === 0 || busy !== null}>{copy.applyShift}</button>
+          </div>
+          {/* Los cortes de plano (P1-15). Van pegados al desplazamiento porque las dos cosas mueven
+              tiempos, y encima del reconformado porque se deciden antes: el imán se usa mientras se
+              arrastra un cue, no después. El mismo botón detecta y cancela, en la misma posición y
+              con el mismo elemento, para que quien llegó con el teclado no pierda el foco al
+              arrancar el análisis. */}
+          <div className="studio-shots">
+            {detectingShots
+              ? <button type="button" className="studio-shots-action" onClick={cancelShotDetection}>
+                <Icon name="stop"/> {shotsCopy.cancelDetection}
+              </button>
+              : <button
+                type="button"
+                className="studio-shots-action"
+                onClick={() => { void runShotDetection(); }}
+                disabled={!window.sincro || busy !== null}
+              ><Icon name="spark"/> {shotsCopy.detectShots}</button>}
+            {detectingShots ? <div className="studio-shots-progress" role="status">
+              <span className="pulse"/>
+              <strong>{shotsCopy.detecting}</strong>
+              <i style={{ width: `${Math.round(shotProgress * 100)}%` }}/>
+            </div> : null}
+            {/* Lo que cuesta pulsar, dicho antes de pulsar: después ya no sirve de nada. */}
+            {!detectingShots && shotResult === null
+              ? <p className="studio-shots-cost">{shotsCopy.detectionCost}</p>
+              : null}
+            {!detectingShots && shotResult !== null ? <p
+              className={`studio-shots-outcome ${shotResult.failure === "shots_analysis_failed" ? "error" : ""}`}
+              role="status"
+            >{shotSummary(shotResult, language)}</p> : null}
+            {/* Que el video no se volvió a leer explica por qué esta vez fue instantáneo. */}
+            {!detectingShots && shotResult?.cached === true && shots.length > 0
+              ? <p className="studio-shots-note">{shotsCopy.fromCache}</p>
+              : null}
+            {shots.length > 0 ? <div className="studio-shots-snap">
+              <button
+                type="button"
+                className={`studio-shots-magnet ${shotSnap ? "active" : ""}`}
+                onClick={toggleShotSnap}
+                aria-pressed={shotSnap}
+              ><Icon name="magnet"/> {shotsCopy.snapToShots}</button>
+              <label className="studio-shots-tolerance">
+                <span>{shotsCopy.snapTolerance}</span>
+                <input
+                  type="number"
+                  min={SHOT_SNAP_FRAME_RANGE.minimum}
+                  max={SHOT_SNAP_FRAME_RANGE.maximum}
+                  step="1"
+                  value={shotSnapFrames}
+                  onChange={(event) => setShotSnapFrames(clampShotSnapFrames(event.target.value))}
+                />
+                <b>{counted(language, shotSnapFrames, shotsCopy.toleranceFrames)}</b>
+              </label>
+              <small>{shotsCopy.toleranceHelp}</small>
+              {/* Una tolerancia que en un material a 24 fps mide otra cosa de la que dice es peor
+                  que no tenerla, así que cuando se asume la cadencia se dice. */}
+              {!isUsableFrameRate(shotFrameRate) ? <small>{shotsCopy.assumedFrameRate}</small> : null}
+            </div> : null}
           </div>
           <div className="studio-conform-launch">
             <button
@@ -1156,6 +1438,14 @@ export function SubtitleStudio({
             {document.waveformDataUrl
               ? <img src={document.waveformDataUrl} alt="" draggable={false}/>
               : <p>{copy.waveformUnavailable}</p>}
+            {/* Los cortes, sobre la forma de onda y por encima de ella, pero terminados justo antes
+                de la banda de los cues: una marca encima de un bloque de cue taparía el texto del
+                subtítulo, que es lo que hay que leer mientras se arrastra. Cuántos hay se dice con
+                palabras en la columna de herramientas, así que aquí no aportan nada al lector de
+                pantalla. */}
+            {shots.length > 0
+              ? <div className="studio-shot-marks" aria-hidden="true">{shotMarks}</div>
+              : null}
             <div className="studio-timeline-cues">
               {cues.map((cue, index) => <div
                 className={`studio-timeline-cue ${index === activeCueIndex ? "active" : ""} ${cue.manuallyEdited ? "edited" : ""}`}

@@ -285,6 +285,7 @@ Recorrido implementado:
 - clic en cue busca su tiempo y el botón del cue reproduce/pausa correctamente;
 - zoom de timeline con rueda anclado al instante bajo el mouse;
 - mover y ampliar/reducir cues con imán configurable y sin solapamientos;
+- detectar los cambios de plano del video y imantar los bordes de cue a ellos (P1-15, D-093);
 - texto e IN/OUT editables;
 - dividir, unir, repetir, buscar/reemplazar y desplazar todo;
 - recomponer caracteres/líneas sin transcribir;

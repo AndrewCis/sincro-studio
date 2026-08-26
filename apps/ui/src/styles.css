@@ -932,6 +932,29 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .studio-project-versions button { min-height: 26px; padding: 0 8px; flex: 0 0 auto; font-size: 8px; }
 .studio-shift { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 7px; margin-top: 12px; }
 .studio-shift button { height: 36px; }
+
+/* Cortes de plano (P1-15). Detectar decodifica el video entero, así que el bloque tiene que caber
+   entero en la columna: el aviso del coste, el botón que también cancela, el avance y —sólo cuando
+   ya hay cortes— el imán con su tolerancia. Los controles del imán no se pintan antes de que existan
+   cortes porque no harían nada, y un control que no hace nada se lee como una función rota. */
+.studio-shots { display: grid; gap: 8px; margin-top: 12px; }
+.studio-shots-action { width: 100%; height: 36px; }
+.studio-shots-cost,
+.studio-shots-note,
+.studio-shots-snap small { margin: 0; color: #889289; font-size: 7px; line-height: 1.45; }
+.studio-shots-outcome { margin: 0; color: #c9d3cb; font-size: 9px; line-height: 1.45; }
+/* Que el análisis se rompiera sí se dice en rojo; que no haya cortes o que lo pararas, no. */
+.studio-shots-outcome.error { color: #e8a49c; }
+.studio-shots-progress { position: relative; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 9px; overflow: hidden; padding: 11px 12px; border-radius: 8px; background: #202621; }
+.studio-shots-progress strong { color: #c9d3cb; font-size: 9px; font-weight: 500; }
+.studio-shots-progress i { position: absolute; bottom: 0; left: 0; height: 2px; background: var(--green); transition: width .25s ease; }
+.studio-shots-snap { display: grid; gap: 7px; }
+.studio-shots-magnet { width: 100%; height: 34px; }
+/* Encendido se ve igual que el imán general de la fila de arriba: es el mismo imán, extendido. */
+.studio-shots-magnet.active { color: #ccebd5; border-color: #5c8a6b; background: #294031; }
+.studio-shots-tolerance { display: grid; grid-template-columns: minmax(0, 1fr) 62px auto; align-items: center; gap: 7px; color: #9ea7a0; font-size: 8px; }
+.studio-shots-tolerance input { height: 34px; padding: 0 8px; border: 1px solid #394139; border-radius: 7px; color: #e2e8e3; background: #111612; font: inherit; font-size: 10px; }
+.studio-shots-tolerance b { color: #c9d3cb; font-size: 8px; font-weight: 500; }
 .studio-health { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 14px; }
 .studio-health span { min-width: 0; padding: 8px 5px; border-radius: 6px; color: #889289; background: #202621; font-size: 7px; line-height: 1.3; text-align: center; }
 .studio-health strong { display: block; margin-bottom: 2px; color: #d8ded9; font-size: 12px; }
@@ -1072,6 +1095,31 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .studio-timeline-canvas:focus-visible { outline: 2px solid #78b08b; outline-offset: -2px; }
 .studio-timeline-canvas > img { position: absolute; inset: 0 0 25px; width: 100%; height: calc(100% - 25px); display: block; object-fit: fill; opacity: .56; pointer-events: none; }
 .studio-timeline-canvas > p { margin: 0; height: 48px; display: grid; place-items: center; color: #8c968e; font-size: 8px; }
+/* Las marcas de corte de plano.
+
+   Ocupan de arriba del lienzo hasta 30 px del fondo, que es justo donde empieza la banda de los
+   cues: así se leen sobre la forma de onda sin taparle a ningún subtítulo su texto. El `z-index`
+   las deja por encima de la onda —que se pinta antes— y por debajo del cabezal, que va en 8: el
+   cabezal dice dónde estás y no lo puede esconder una marca.
+
+   El color es cian y no naranja ni verde a propósito: el naranja ya es el cabezal y el verde ya es
+   la onda, y tres cosas del mismo color sobre el mismo sitio no se distinguen. Medido sobre el
+   fondo del lienzo (#171d18) da 12,3:1, y sobre la parte más clara de la onda —#78b08b al 56 %
+   sobre ese fondo, o sea #4d6f58— da 4,0:1: por encima del 3:1 que pide un elemento gráfico.
+
+   La línea entera va translúcida y sólo el pie va en color pleno. En material con muchos cortes,
+   mil líneas opacas a zoom 1 serían una pared que borra la onda; así la zona densa se lee como un
+   velo y las posiciones exactas siguen marcadas abajo, pegadas a los cues, que es donde se
+   comparan con el borde que se está arrastrando. */
+.studio-shot-marks { position: absolute; z-index: 3; inset: 0 0 30px; pointer-events: none; }
+/* La marca cruza tres fondos —el lienzo oscuro, la forma de onda verde clara y los bloques de cue—
+   y ningún color sólo le sirve a los tres: medido, el azul claro da 5,49:1 sobre el lienzo pero
+   1,46:1 sobre la onda, o sea invisible justo donde más se mira. Por eso lleva un halo oscuro: en
+   fondo claro contrasta el halo y en fondo oscuro contrasta la línea, y no hay fondo en el que se
+   pierdan los dos. Es la misma salida que el texto del bloque activo en D-092, donde aclarar
+   tampoco servía. */
+.studio-shot-mark { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(169,228,242,.92); box-shadow: 0 0 0 1px rgba(6,14,9,.55); }
+.studio-shot-mark::after { content: ""; position: absolute; right: -1px; bottom: 0; left: -1px; height: 9px; border-radius: 1px; background: #a9e4f2; box-shadow: 0 0 0 1px rgba(6,14,9,.55); }
 .studio-timeline-cues { position: absolute; inset: auto 0 3px; height: 27px; pointer-events: none; }
 .studio-timeline-cue {
   position: absolute;

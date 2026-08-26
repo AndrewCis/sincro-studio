@@ -21,8 +21,8 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 | Repositorio Git inicializado | ✅ | Línea base `baseline-0.0.1` creada el 1 de agosto de 2026 con la suite en verde. |
 | Lockfile y versiones Node | ✅ | pnpm lock, Node >=22, pnpm 10.12.4. |
 | TypeScript estricto | ✅ | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`. |
-| Pruebas TypeScript | ✅ | 746 pruebas el 26 de agosto de 2026, 745 en verde y 1 saltada donde el sistema de archivos ignora `chmod`. |
-| Pruebas Python | ✅ | 117 pruebas el 23 de agosto de 2026, repartidas en los tres bancos que ejecuta `pnpm test:python` (20 + 90 + 7). |
+| Pruebas TypeScript | ✅ | 884 pruebas el 26 de agosto de 2026, 883 en verde y 1 saltada donde el sistema de archivos ignora `chmod`. |
+| Pruebas Python | ✅ | 139 pruebas el 26 de agosto de 2026, repartidas en los tres bancos que ejecuta `pnpm test:python` (20 + 90 + 29). |
 | Build Electron/React de desarrollo | ✅ | `pnpm build` y `pnpm desktop:start`. |
 | CI en GitHub/otro proveedor | ⬜ | No hay workflow. |
 | Lint/format automatizado | ⬜ | No hay ESLint/Prettier/Ruff configurados. |
@@ -62,7 +62,7 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 | Bloques de 10 min | ✅ | Consolidación con offsets absolutos. |
 | Checkpoints locales | ✅ | Bloque, Cohere y Qwen. |
 | Cancelar conservando progreso | ✅ | AbortController + checkpoints escritos. |
-| Pausa/reanudación explícita | ⬜ | Cancelar y volver a ejecutar es el sustituto actual. |
+| Pausa/reanudación explícita | ✅ | Estado `paused` propio en la cola y en SQLite desde el 26 de agosto de 2026: sobrevive a cerrar la aplicación y reanuda desde sus checkpoints. Ver P1-01 y D-085. |
 | Umbral de VRAM previo | ✅ | 5.900 MiB libres, elevado desde 4.800 tras medir un pico real de 5.854 MiB sobre 189 minutos. El valor anterior habría dejado arrancar un trabajo condenado a fallar. |
 | Umbral de RAM previo | ✅ | 3.500 MiB libres. Añadido tras un fallo real: la ejecución murió por memoria del sistema con la VRAM a un cuarto de su capacidad. |
 | Reducción automática tras OOM | ✅ | El 9 de agosto de 2026: el ASR distingue el agotamiento de VRAM del de RAM del equipo —son fallos distintos y darles la misma respuesta produce reintentos inútiles—, y sólo sobre el primero reduce el fragmento y reintenta, con límite duro. Un OOM al **alinear** no reduce nada: la transcripción de ese tamaño ya está completa y tirarla convertiría un fallo ruidoso en uno caro. Ver P1-02 y D-027. |
@@ -116,7 +116,7 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 | QA humano validado por idioma | ⬜ | Matriz aún sin ejecutar. |
 | Diarización y hablantes | ➖ | El producto actual se optimiza para un hablante. **Atado a la elección de vertical:** si el vertical es documental (entrevistas multihablante) o si se persigue SDH como requisito legal, esto deja de ser opcional. Ver `PRODUCT_STRATEGY.md` §1.3. |
 | Reconformado a nueva versión del corte | 🧪 | **Completo de extremo a extremo: núcleo medido, interfaz en el estudio.** El 2 de agosto de 2026 sobre voz real: sin recodificar 85 de 88 cues con 0 ms de error; con AAC en dos pasadas 86 de 88, mediana 8 ms y máximo 16 ms. Ninguno mal colocado en ninguno de los dos casos. Falta un remontaje hecho en DaVinci por el usuario con sus ajustes reales. Ver P1-13. |
-| Detección de cambios de plano y snap | ⬜ | Norma de distribución; viable con el FFmpeg del pipeline. Ver P1-15. |
+| Detección de cambios de plano y snap | ✅ | Cerrado el 26 de agosto de 2026 (D-093). `scdet` sobre el sidecar que se distribuye —la receta de manual no sirve: ese binario no tiene codificador de video—, caché por medio en `studio-cache`, marcas en la línea de tiempo y los cortes sumados a los candidatos del imán, con tolerancia en fotogramas. Falta validarlo con material real del usuario. Ver P1-15. |
 | Detección automática de idioma | ➖ | Cohere requiere idioma explícito. |
 
 ### Compositor y editor
@@ -142,7 +142,7 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 | Separación mínima profesional entre cues | ✅ | Cerrado el 9 de agosto de 2026. Es un tercer parámetro de recomposición junto a caracteres por línea y líneas por cue, con 80 ms de fábrica, y se abre recortando el final del cue anterior y nunca retrasando el inicio del siguiente. Antes: 43 de 78 pares clavados en 1 ms en la muestra real en inglés, invisibles para el QA propio. Con `--gap 1` la salida reproduce byte a byte lo ya entregado. Ver P1-18, P1-19 y D-029. |
 | Marcar aviso como revisado | ⬜ | No hay estado editorial persistente. |
 | Edición por palabra | ➖ | No requisito inicial. |
-| Proyecto persistente/versiones | ⬜ | Se guardan copias, no una entidad proyecto editable. |
+| Proyecto persistente/versiones | ✅ | `<medio>.sincro-proyecto.json` junto a los subtítulos desde el 26 de agosto de 2026, con las últimas veinte versiones y su configuración de entonces. Guarda las decisiones, no el resultado, y por eso recomponer ya no destruye lo editado a mano. Ver P1-04 y D-088. |
 | Atajos configurables | ➖ | Sólo atajos fijos. |
 
 ### Traducción
@@ -208,17 +208,17 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 | --- | --- | --- |
 | UI de escritorio completa | ✅ | Importar→configurar→cola→resultado→revisar. |
 | Temas claro/oscuro | ✅ | Persistidos. |
-| 9 idiomas de interfaz | ✅ | Separados del idioma de audio. |
+| 9 idiomas de interfaz | ✅ | Separados del idioma de audio. Y completos desde el 26 de agosto de 2026: hasta ese día 348 textos del estudio, el registro y el diagnóstico caían al inglés en silencio. `pnpm i18n:gaps` da cero y hay pruebas que lo mantienen. Ver D-089 y D-090. |
 | Etiqueta nativa / Language | ✅ | Pedido específico implementado. |
 | Ajustes avanzados plegados | ✅ | Reduce carga visual. |
 | Presets y Personalizado | ✅ | Entregables. |
 | Modelos técnicos visibles | ✅ | Texto secundario. |
 | Versión visible | ✅ | Al pie de Configuración › General, junto a los dos botones de soporte, seleccionable. También en la cabecera del registro exportado y en el diagnóstico. Ver D-081. |
-| Onboarding primer uso | ⬜ | Falta flujo guiado para modelos/HF/GPU. |
-| Accesibilidad completa | 🧪 | Semántica y foco parcial; falta auditoría WCAG/teclado. |
-| Reduced motion | 🧪 | Dirección definida; comprobar cobertura real. |
+| Onboarding primer uso | ⬜ | Falta flujo guiado para modelos/HF/GPU. Es lo único de P1-07 que no es una corrección sino una función nueva, y sus preguntas son de producto: espera decisión del usuario. |
+| Accesibilidad completa | 🧪 | Auditada y corregida en la aplicación viva el 26 de agosto de 2026 (D-092): contraste AA en los dos temas, anillo de foco en toda la aplicación, los ocho diálogos atrapan el foco y lo devuelven, y ningún objetivo por debajo de 24×24. **Falta un repaso con lector de pantalla de verdad** —NVDA o Narrador—, que es otra cosa que tener puestos los roles. |
+| Reduced motion | 🧪 | Universal desde el 26 de agosto de 2026; antes cubría una animación de trece. Falta encender la preferencia en el sistema y mirar: desde el navegador de pruebas no se puede forzar. |
 | UI E2E automatizada | ⬜ | No Playwright/Spectron equivalente. |
-| Localización de errores backend | 🧪 | Muchos detalles siguen en español desde main/workers. |
+| Localización de errores backend | ✅ | Desde el 26 de agosto de 2026 el código viaja dentro del mensaje —es lo único que sobrevive al puente de Electron— y la interfaz lo traduce. Llevan código los 22 errores que una persona encuentra usando el programa; los 227 de validación del puente no, porque sólo salen cuando hay un defecto. Ver D-091. |
 
 ### NLE
 
@@ -491,7 +491,7 @@ El proyecto anota la huella de la transcripción. Si el material se vuelve a tra
 
 Cambiar `translationTarget` único a colección, ejecutar modelos eficientemente, checkpoints por idioma y exportar sidecars/tracks múltiples. Aceptación: original + N idiomas, nombres/language tags correctos, fallar un idioma no borra los demás.
 
-#### P1-06 — Exportar audio original
+#### P1-06 — Exportar audio original — ✅ completado el 24 de agosto de 2026
 
 Reutilizar media-core para copiar la pista elegida sin recodificar y, cuando se elige canal individual, explicar que ese canal sí requiere un nuevo archivo PCM/codec. Aceptación: códec original conservado en copia de pista completa y verificación ffprobe.
 
@@ -621,11 +621,21 @@ Es la función diferencial del producto y también la de mayor riesgo técnico: 
 
 **Frontera de confianza declarada:** `qc:export` recibe el informe ya medido, no los cues, así que el proceso principal no puede volver a medirlo. Lo que el informe **declara sobre sí mismo** —severidad, recuentos, códigos no comprobados, formato de los códigos de tiempo— se re-deriva y no se acepta; lo que el informe **mide** se acepta del renderer, que es código propio detrás de `contextIsolation` y `sandbox`. Cerrar también eso pediría enviar los cues junto al informe.
 
-#### P1-15 — Detección de cambios de plano y snap
+#### P1-15 — Detección de cambios de plano y snap — ✅ completado el 26 de agosto de 2026
 
 Detectar cortes de plano con FFmpeg y permitir que los cues se imanten a ellos con tolerancia configurable. **Sólo lectura de video:** analizar fotogramas no viola D-002 porque no se escribe ni se recodifica nada; dejarlo explícito para que nadie lo “corrija” después. Aceptación: los cambios detectados se muestran en la timeline del estudio, el imán respeta el mínimo de separación entre cues, la detección se cachea por medio y desactivarla deja el comportamiento actual intacto.
 
-#### P1-16 — Formatos de entrega profesionales
+**Hecho, y lo primero es lo que decidió el diseño:** la receta que traen todos los manuales —terminar en `-f null -`— **falla con el FFmpeg que se distribuye**, porque ese binario se compiló recortado por D-002 y trae un solo codificador de video, `png`. La cadena termina en `select=0`, que descarta todos los fotogramas para que el codificador nunca llegue a codificar. Se midió antes de escribir una línea, que es la lección del 23 de agosto, y `tests/shots-e2e.test.ts` corre contra el sidecar de verdad para que volver atrás se ponga rojo.
+
+Detección con `scdet` (umbral 10, el de fábrica), a petición del usuario con un botón —analizar noventa minutos decodifica el video entero— cancelable y con avance. Caché por medio en `studio-cache`, **suelta y con prefijo, no en subcarpeta**: dentro de una carpeta, un análisis de hoy habría mantenido vivas todas las cachés del año pasado, porque el escaneo de Disco sólo lista el primer nivel y le pone a una carpeta la fecha de su hijo más nuevo.
+
+El imán **no es código nuevo**: `editStudioCueTiming` ya recibía una lista de candidatos y los cortes se suman a ella, así que las cotas que ya garantizaban la separación mínima siguen mandando. La tolerancia va en fotogramas —doce de fábrica— porque quien subtitula piensa así. Con el imán apagado o sin cortes el editor se comporta **exactamente** como antes, comprobado contra los catorce casos literales de la versión anterior y un barrido de 2.222.640 combinaciones.
+
+Núcleo en `packages/media-core/src/shots.ts` y `apps/desktop/src/shot-cache.ts`; interfaz en `apps/ui/src/shots-i18n.ts` y el panel del estudio. Sesenta y ocho pruebas entre los cinco archivos `shots-*`. Tres auditorías con lentes distintas encontraron siete defectos reales que se corrigieron después, incluidos que **cerrar el estudio no cancelaba el análisis** y que un error alcanzable con dos clics llegaba en español crudo. Ver D-093.
+
+**Falta:** validarlo con material real del usuario. Lo medido llega a treinta minutos sintéticos, y con el umbral de fábrica ni el ruido ni el grano producen cortes falsos, pero una película de verdad sigue sin pasar por aquí.
+
+#### P1-16 — Formatos de entrega profesionales — 🧪 escritos, probados y cableados; falta abrirlos en una herramienta profesional de verdad
 
 Añadir TTML/iTT y EBU-STL como entregables de primera clase, y ASS/SSA sin estilos avanzados. Serializar desde cues ya validados, respetando el plan transaccional de D-014. Aceptación: cada formato se valida contra su especificación, los tiempos coinciden con el SRT dentro de la precisión del formato, y un archivo generado abre en una herramienta externa de referencia.
 
@@ -727,7 +737,7 @@ Una tarea no se considera terminada hasta que:
 7. Si afecta distribución, se probó fuera del árbol de desarrollo.
 8. La afirmación de calidad está respaldada por evidencia real, no sólo por compatibilidad declarada del modelo.
 
-#### P1-20 — El compositor separa los caracteres CJK con espacios
+#### P1-20 — El compositor separa los caracteres CJK con espacios — ✅ completado el 23 de agosto de 2026
 
 **Encontrado el 11 de agosto de 2026 mientras se medía el alcance de D-036.** No es un problema de control de calidad sino de composición, y por eso queda fuera de P1-14.
 

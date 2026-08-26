@@ -37,7 +37,12 @@ const en: ErrorUiCopy = {
   source_changed_during_export: "The source media changed while exporting. Nothing was overwritten; run the export again.",
   conform_same_file: "The new version is the same file you are reviewing.",
   conform_no_cues: "There are no subtitles to move.",
-  conform_too_long: "The cut is too long to compare."
+  conform_too_long: "The cut is too long to compare.",
+  shots_no_video: "This file has no video track, so its shot changes cannot be detected.",
+  shots_analysis_failed: "The video could not be analysed for shot changes. Check that the file plays, and try again.",
+  shots_cancelled: "Shot change detection was cancelled, so no cuts are shown.",
+  shots_too_many: "This video produced more cuts than a real one can have, so the result was discarded.",
+  shots_already_running: "This review is already being analysed for shot changes. Wait for it to finish, or stop it."
 };
 
 const es: ErrorUiCopy = {
@@ -62,7 +67,12 @@ const es: ErrorUiCopy = {
   source_changed_during_export: "El medio original cambió durante la exportación. No se sobrescribió nada; vuelve a exportar.",
   conform_same_file: "La versión nueva es el mismo archivo que se está revisando.",
   conform_no_cues: "No hay subtítulos que trasladar.",
-  conform_too_long: "El corte es demasiado largo para compararlo."
+  conform_too_long: "El corte es demasiado largo para compararlo.",
+  shots_no_video: "Este archivo no tiene pista de video, así que no se pueden detectar sus cambios de plano.",
+  shots_analysis_failed: "No se pudo analizar el video en busca de cambios de plano. Comprueba que el archivo se reproduce y vuelve a intentarlo.",
+  shots_cancelled: "Se canceló la detección de cambios de plano, así que no se muestra ningún corte.",
+  shots_too_many: "Este video produjo más cortes de los que puede tener uno real, así que se descartó el resultado.",
+  shots_already_running: "Ya se están analizando los cortes de plano de esta revisión. Espera a que termine, o párala."
 };
 
 const de: ErrorUiCopy = {
@@ -87,7 +97,12 @@ const de: ErrorUiCopy = {
   source_changed_during_export: "Das Ausgangsmedium hat sich während des Exports geändert. Es wurde nichts überschrieben; exportiere noch einmal.",
   conform_same_file: "Die neue Fassung ist dieselbe Datei, die du gerade prüfst.",
   conform_no_cues: "Es gibt keine Untertitel zum Übertragen.",
-  conform_too_long: "Der Schnitt ist zu lang für einen Vergleich."
+  conform_too_long: "Der Schnitt ist zu lang für einen Vergleich.",
+  shots_no_video: "Diese Datei hat keine Videospur, daher lassen sich ihre Schnitte nicht erkennen.",
+  shots_analysis_failed: "Das Video konnte nicht auf Schnitte untersucht werden. Prüfe, ob sich die Datei abspielen lässt, und versuche es erneut.",
+  shots_cancelled: "Die Schnitterkennung wurde abgebrochen, daher werden keine Schnitte angezeigt.",
+  shots_too_many: "Dieses Video ergab mehr Schnitte, als ein echtes haben kann, daher wurde das Ergebnis verworfen.",
+  shots_already_running: "Diese Fassung wird bereits auf Schnitte untersucht. Warte, bis es fertig ist, oder brich es ab."
 };
 
 const fr: ErrorUiCopy = {
@@ -112,7 +127,12 @@ const fr: ErrorUiCopy = {
   source_changed_during_export: "Le média source a changé pendant l'export. Rien n'a été écrasé ; relance l'export.",
   conform_same_file: "La nouvelle version est le fichier que tu es en train de réviser.",
   conform_no_cues: "Il n'y a aucun sous-titre à déplacer.",
-  conform_too_long: "Le montage est trop long pour être comparé."
+  conform_too_long: "Le montage est trop long pour être comparé.",
+  shots_no_video: "Ce fichier n'a pas de piste vidéo : ses changements de plan ne peuvent pas être détectés.",
+  shots_analysis_failed: "La vidéo n'a pas pu être analysée à la recherche de changements de plan. Vérifie que le fichier se lit, puis réessaie.",
+  shots_cancelled: "La détection des changements de plan a été annulée : aucune coupe n'est affichée.",
+  shots_too_many: "Cette vidéo a produit plus de coupes qu'une vidéo réelle peut en avoir : le résultat a été écarté.",
+  shots_already_running: "Cette révision est déjà en cours d'analyse. Attends la fin, ou interromps-la."
 };
 
 const it: ErrorUiCopy = {
@@ -137,7 +157,12 @@ const it: ErrorUiCopy = {
   source_changed_during_export: "Il file di origine è cambiato durante l'esportazione. Non è stato sovrascritto nulla; esporta di nuovo.",
   conform_same_file: "La nuova versione è lo stesso file che stai revisionando.",
   conform_no_cues: "Non ci sono sottotitoli da spostare.",
-  conform_too_long: "Il montaggio è troppo lungo per confrontarlo."
+  conform_too_long: "Il montaggio è troppo lungo per confrontarlo.",
+  shots_no_video: "Questo file non ha una traccia video, quindi i suoi cambi di inquadratura non si possono rilevare.",
+  shots_analysis_failed: "Non è stato possibile analizzare il video in cerca di cambi di inquadratura. Controlla che il file si riproduca e riprova.",
+  shots_cancelled: "Il rilevamento dei cambi di inquadratura è stato annullato, quindi non si mostra nessuno stacco.",
+  shots_too_many: "Questo video ha prodotto più stacchi di quanti ne possa avere uno reale, quindi il risultato è stato scartato.",
+  shots_already_running: "Questa revisione è già in analisi. Aspetta che finisca, oppure fermala."
 };
 
 const pt: ErrorUiCopy = {
@@ -162,7 +187,12 @@ const pt: ErrorUiCopy = {
   source_changed_during_export: "O ficheiro de origem mudou durante a exportação. Não se sobrescreveu nada; exporta de novo.",
   conform_same_file: "A versão nova é o mesmo ficheiro que estás a rever.",
   conform_no_cues: "Não há legendas para transferir.",
-  conform_too_long: "O corte é demasiado longo para o comparar."
+  conform_too_long: "O corte é demasiado longo para o comparar.",
+  shots_no_video: "Este ficheiro não tem faixa de vídeo, por isso não é possível detectar as suas mudanças de plano.",
+  shots_analysis_failed: "Não foi possível analisar o vídeo à procura de mudanças de plano. Verifica se o ficheiro reproduz e tenta de novo.",
+  shots_cancelled: "A detecção de mudanças de plano foi cancelada, por isso não se mostra nenhum corte.",
+  shots_too_many: "Este vídeo produziu mais cortes do que um real pode ter, por isso o resultado foi descartado.",
+  shots_already_running: "Esta revisão já está a ser analisada. Espera que termine, ou para a análise."
 };
 
 const ja: ErrorUiCopy = {
@@ -187,7 +217,12 @@ const ja: ErrorUiCopy = {
   source_changed_during_export: "書き出し中に元の素材が変わりました。上書きは行っていません。もう一度書き出してください。",
   conform_same_file: "新しいバージョンとして、いま確認中のファイルと同じものが選ばれています。",
   conform_no_cues: "移す字幕がありません。",
-  conform_too_long: "この編集版は長すぎて比較できません。"
+  conform_too_long: "この編集版は長すぎて比較できません。",
+  shots_no_video: "このファイルには映像トラックがないため、カット点を検出できません。",
+  shots_analysis_failed: "カット点を探すための動画の解析に失敗しました。ファイルが再生できるか確認して、もう一度お試しください。",
+  shots_cancelled: "カット点の検出を中止したため、カット点は表示されません。",
+  shots_too_many: "実際の映像にはありえない数のカット点が出たため、結果を破棄しました。",
+  shots_already_running: "この版はすでに解析中です。終わるまで待つか、停止してください。"
 };
 
 const ko: ErrorUiCopy = {
@@ -212,7 +247,12 @@ const ko: ErrorUiCopy = {
   source_changed_during_export: "내보내는 동안 원본 소재가 바뀌었습니다. 아무것도 덮어쓰지 않았으니 다시 내보내세요.",
   conform_same_file: "새 버전으로 지금 검토 중인 파일이 선택됐습니다.",
   conform_no_cues: "옮길 자막이 없습니다.",
-  conform_too_long: "이 편집본은 너무 길어서 비교할 수 없습니다."
+  conform_too_long: "이 편집본은 너무 길어서 비교할 수 없습니다.",
+  shots_no_video: "이 파일에는 영상 트랙이 없어 컷 전환을 감지할 수 없습니다.",
+  shots_analysis_failed: "컷 전환을 찾기 위한 영상 분석에 실패했습니다. 파일이 재생되는지 확인하고 다시 시도하세요.",
+  shots_cancelled: "컷 전환 감지를 취소해서 컷을 표시하지 않습니다.",
+  shots_too_many: "실제 영상에 있을 수 없는 수의 컷이 나와서 결과를 버렸습니다.",
+  shots_already_running: "이 검토본은 이미 분석 중입니다. 끝날 때까지 기다리거나 중지하세요."
 };
 
 const zh: ErrorUiCopy = {
@@ -237,7 +277,12 @@ const zh: ErrorUiCopy = {
   source_changed_during_export: "导出期间源素材发生了变化。没有覆盖任何文件，请重新导出。",
   conform_same_file: "选作新版本的，正是你当前正在校对的那个文件。",
   conform_no_cues: "没有可搬移的字幕。",
-  conform_too_long: "这个剪辑太长，无法比较。"
+  conform_too_long: "这个剪辑太长，无法比较。",
+  shots_no_video: "这个文件没有视频轨道，因此无法检测它的镜头切换。",
+  shots_analysis_failed: "无法分析这个视频来寻找镜头切换。请确认文件能正常播放后重试。",
+  shots_cancelled: "镜头切换检测已取消，因此不会显示任何切点。",
+  shots_too_many: "这个视频产生的切点多于真实视频可能有的数量，因此结果已丢弃。",
+  shots_already_running: "这一版正在分析镜头切换。请等待完成，或者停止分析。"
 };
 
 export const ERROR_UI_COPY: Record<UiLanguage, ErrorUiCopy> = { en, es, de, fr, it, pt, ja, ko, zh };
