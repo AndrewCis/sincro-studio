@@ -1,3 +1,4 @@
+import { sincroError } from "./errors.js";
 import { constants } from "node:fs";
 import { access, copyFile, mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
@@ -193,7 +194,7 @@ async function writeDeliveryFormats(
   const pedidos = [plan.ttmlPath, plan.ittPath, plan.stlPath, plan.assPath].some(Boolean);
   if (!pedidos) return;
   if (!srtPath) {
-    throw new Error("Los formatos profesionales se escriben a partir del SRT, y este trabajo no lo entrega.");
+    throw sincroError("professional_without_srt", "Los formatos profesionales se escriben a partir del SRT, y este trabajo no lo entrega.");
   }
   const cues: SubtitleCue[] = parseSrt(await readFile(resolve(srtPath), "utf8"));
   const frameRate = settings.deliveryFrameRate ?? null;
@@ -352,7 +353,7 @@ export async function finalizeDesktopExport(options: FinalizeDesktopExportOption
 
     const originalAfter = await stat(request.sourcePath);
     if (originalBefore.size !== originalAfter.size || originalBefore.mtimeMs !== originalAfter.mtimeMs) {
-      throw new Error("El medio original cambió durante la exportación.");
+      throw sincroError("source_changed_during_export", "El medio original cambió durante la exportación.");
     }
   } catch (error) {
     await Promise.all(created.map((path) => unlink(path).catch(() => undefined)));

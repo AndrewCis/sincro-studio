@@ -1,3 +1,4 @@
+import { sincroError } from "./errors.js";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -524,7 +525,7 @@ async function executeDesktopJob(
   value: unknown,
   onProgress: (progress: DesktopJobProgress) => void
 ) {
-  if (controllers.size > 0) throw new Error("Ya hay un trabajo en curso.");
+  if (controllers.size > 0) throw sincroError("job_already_running", "Ya hay un trabajo en curso.");
   const request = validateStartLocalJobRequest(value);
   const jobId = randomUUID();
   const controller = new AbortController();
@@ -1067,13 +1068,13 @@ function registerIpc(): void {
     // Sólo se compara contra un archivo que el usuario haya elegido e inspeccionado en esta sesión.
     if (!approvedMedia.has(revisedPath)) throw new Error("La versión nueva del corte no está aprobada.");
     if (revisedPath === session.sourcePath) {
-      throw new Error("La versión nueva es el mismo archivo que se está revisando.");
+      throw sincroError("conform_same_file", "La versión nueva es el mismo archivo que se está revisando.");
     }
     if (!Number.isInteger(request.trackOrdinal) || Number(request.trackOrdinal) < 0 || Number(request.trackOrdinal) > 127) {
       throw new RangeError("La pista del reconformado no es válida.");
     }
     if (!Array.isArray(request.cues) || request.cues.length === 0) {
-      throw new TypeError("No hay subtítulos que trasladar.");
+      throw sincroError("conform_no_cues", "No hay subtítulos que trasladar.");
     }
 
     const outcome = await conformStudioSession({

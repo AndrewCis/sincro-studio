@@ -1,3 +1,4 @@
+import { sincroError } from "./errors.js";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { dirname } from "node:path";
@@ -63,7 +64,7 @@ export class SecretStore {
     });
     if (!encrypted) return "";
     if (!safeStorage.isEncryptionAvailable()) {
-      throw new Error("El almacenamiento seguro del sistema no está disponible.");
+      throw sincroError("secure_storage_unavailable", "El almacenamiento seguro del sistema no está disponible.");
     }
     return safeStorage.decryptString(encrypted);
   }
@@ -74,7 +75,7 @@ export class SecretStore {
       return;
     }
     if (!safeStorage.isEncryptionAvailable()) {
-      throw new Error("El almacenamiento seguro del sistema no está disponible.");
+      throw sincroError("secure_storage_unavailable", "El almacenamiento seguro del sistema no está disponible.");
     }
     await mkdir(dirname(this.#path), { recursive: true });
     const encrypted = safeStorage.encryptString(value);

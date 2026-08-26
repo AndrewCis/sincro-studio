@@ -1,3 +1,4 @@
+import { sincroError } from "./errors.js";
 import type {
   DesktopQcEvaluateRequest,
   DesktopQcExportFormat,
@@ -198,7 +199,7 @@ export function validateStartLocalJobRequest(value: unknown): StartLocalJobReque
    */
   const audio = Boolean(request.exportSettings.exportAudio);
   if (!exportSrt && !exportText && !request.exportSettings.embedSubtitles && !profesionales && !audio) {
-    throw new TypeError("Selecciona al menos un entregable.");
+    throw sincroError("no_deliverable_selected", "Selecciona al menos un entregable.");
   }
   /**
    * Y un entregable profesional sin SRT no se puede servir: los tres se escriben **a partir del SRT
@@ -206,7 +207,7 @@ export function validateStartLocalJobRequest(value: unknown): StartLocalJobReque
    * transcribir, y no al final de una hora de trabajo.
    */
   if (profesionales && !exportSrt) {
-    throw new TypeError("Los formatos profesionales se escriben a partir del SRT: márcalo también.");
+    throw sincroError("professional_needs_srt", "Los formatos profesionales se escriben a partir del SRT: márcalo también.");
   }
   return request as StartLocalJobRequest;
 }

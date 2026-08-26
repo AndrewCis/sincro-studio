@@ -1,3 +1,4 @@
+import { sincroError } from "./errors.js";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
@@ -41,7 +42,7 @@ export function isPrivateNetworkAddress(value: string): boolean {
 
 export function validateRemoteVideoUrl(value: unknown): URL {
   if (typeof value !== "string" || value.trim().length === 0) {
-    throw new TypeError("Pega un enlace HTTPS de un video.");
+    throw sincroError("link_not_https", "Pega un enlace HTTPS de un video.");
   }
   let url: URL;
   try {
@@ -50,7 +51,7 @@ export function validateRemoteVideoUrl(value: unknown): URL {
     throw new TypeError("El enlace del video no es valido.");
   }
   if (url.protocol !== "https:") throw new TypeError("El enlace debe usar HTTPS.");
-  if (url.username || url.password) throw new TypeError("El enlace no puede incluir credenciales.");
+  if (url.username || url.password) throw sincroError("link_has_credentials", "El enlace no puede incluir credenciales.");
   const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (!hostname || hostname === "localhost" || hostname.endsWith(".local") || isPrivateNetworkAddress(hostname)) {
     throw new TypeError("El enlace debe apuntar a un sitio publico.");
@@ -64,9 +65,9 @@ export async function assertPublicRemoteVideoUrl(value: unknown): Promise<URL> {
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
   if (isIP(hostname) === 0) {
     const addresses = await lookup(hostname, { all: true, verbatim: true }).catch(() => []);
-    if (addresses.length === 0) throw new Error("No se pudo resolver el sitio del enlace.");
+    if (addresses.length === 0) throw sincroError("link_unresolvable", "No se pudo resolver el sitio del enlace.");
     if (addresses.some(({ address }) => isPrivateNetworkAddress(address))) {
-      throw new TypeError("El enlace resuelve a una red privada y no se puede descargar.");
+      throw sincroError("link_private_network", "El enlace resuelve a una red privada y no se puede descargar.");
     }
   }
   return url;
@@ -140,7 +141,7 @@ async function findDownloadedMedia(directory: string): Promise<string> {
     }));
   candidates.sort((left, right) => right.fileStat.size - left.fileStat.size);
   const selected = candidates[0];
-  if (!selected || selected.fileStat.size === 0) throw new Error("El enlace no produjo un archivo multimedia.");
+  if (!selected || selected.fileStat.size === 0) throw sincroError("link_no_media", "El enlace no produjo un archivo multimedia.");
   if (selected.fileStat.size > MAX_REMOTE_MEDIA_BYTES) throw new Error("El video supera el limite de 2 GB.");
   return selected.path;
 }

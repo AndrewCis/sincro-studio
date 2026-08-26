@@ -12,6 +12,7 @@
  * otro extremo de la película.
  */
 
+import { sincroError } from "./errors.js";
 import { mkdir, readFile, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
@@ -95,7 +96,7 @@ async function extractMono16k(options: {
   }
   const samples = readPcmMono16(await readFile(resolve(options.outputPath)));
   if (samples.length === 0) throw new Error("La pista seleccionada de esta versión del corte está vacía.");
-  if (samples.length > MAXIMUM_SAMPLES) throw new Error("El corte es demasiado largo para compararlo.");
+  if (samples.length > MAXIMUM_SAMPLES) throw sincroError("conform_too_long", "El corte es demasiado largo para compararlo.");
   return samples;
 }
 

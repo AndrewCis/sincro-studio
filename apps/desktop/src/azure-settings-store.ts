@@ -1,3 +1,4 @@
+import { sincroError } from "./errors.js";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { dirname } from "node:path";
@@ -51,7 +52,7 @@ export class AzureSettingsStore {
       throw error;
     });
     if (!encrypted) return { ...EMPTY_AZURE_SETTINGS };
-    if (!safeStorage.isEncryptionAvailable()) throw new Error("El almacenamiento seguro del sistema no está disponible.");
+    if (!safeStorage.isEncryptionAvailable()) throw sincroError("secure_storage_unavailable", "El almacenamiento seguro del sistema no está disponible.");
     try {
       const parsed = JSON.parse(safeStorage.decryptString(encrypted)) as Partial<StoredAzureSettings>;
       return { ...EMPTY_AZURE_SETTINGS, ...parsed, version: 1 };
@@ -65,7 +66,7 @@ export class AzureSettingsStore {
       await this.#windowsCredential("write", JSON.stringify(value));
       return;
     }
-    if (!safeStorage.isEncryptionAvailable()) throw new Error("El almacenamiento seguro del sistema no está disponible.");
+    if (!safeStorage.isEncryptionAvailable()) throw sincroError("secure_storage_unavailable", "El almacenamiento seguro del sistema no está disponible.");
     await mkdir(dirname(this.#path), { recursive: true });
     const encrypted = safeStorage.encryptString(JSON.stringify(value));
     const temporary = `${this.#path}.${process.pid}.tmp`;

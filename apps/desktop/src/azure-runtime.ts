@@ -1,3 +1,4 @@
+import { sincroError } from "./errors.js";
 import type { AzureBatchOptions } from "../../../packages/providers/src/azure.js";
 import { testAzureSpeechConnection } from "../../../packages/providers/src/azure.js";
 import { AzureAccountSession } from "./azure-account-session.js";
@@ -86,7 +87,7 @@ export class AzureRuntime {
   async batchOptions(): Promise<AzureBatchOptions> {
     const settings = await this.#load();
     const publicSettings = toPublicAzureSettings(settings, this.#sessionState(settings));
-    if (!publicSettings.connected) throw new Error("Configura y prueba la conexión con Azure antes de procesar.");
+    if (!publicSettings.connected) throw sincroError("azure_not_configured", "Configura y prueba la conexión con Azure antes de procesar.");
     const auth = await this.#authOptions(settings);
     return {
       ...auth,

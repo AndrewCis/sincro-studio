@@ -499,7 +499,11 @@ Reutilizar media-core para copiar la pista elegida sin recodificar y, cuando se 
 
 **Los textos, cerrados el 26 de agosto de 2026.** Ese día se midió que treinta y siete de las setenta y tres claves del estudio, trece de las quince del registro y cuatro de las siete del diagnóstico se veían **en inglés** en siete idiomas, sin ninguna señal: los bloques hacen `...en` y heredar es silencioso. Se escribieron los 348 textos que faltaban (D-090) y la concordancia de número quedó cerrada antes (D-089).
 
-Ahora `pnpm i18n:gaps` da cero y hay pruebas que lo mantienen así. **Lo que sigue pendiente de P1-07 es lo demás:** recorrido sólo con teclado, foco modal, lector de pantalla, contraste, `prefers-reduced-motion`, tamaños táctiles, primer uso y la traducción de los errores que vienen de `main` y de los workers, que no pasan por estos archivos.
+Ahora `pnpm i18n:gaps` da cero y hay pruebas que lo mantienen así.
+
+**Y los errores de `main` y de los workers también, desde el mismo día.** Sólo el `message` sobrevive al puente de Electron, así que el código viaja dentro del texto y la interfaz lo traduce (D-091). Llevan código los **22 errores que una persona encuentra usando el programa**; los 227 restantes —validación del puente, casi todos— no, porque sólo salen cuando hay un defecto y ahí lo que hace falta es el registro. Un error sin código se enseña con su propio texto: el peor caso es lo que había antes.
+
+**Lo que sigue pendiente de P1-07:** recorrido sólo con teclado, foco modal, lector de pantalla, contraste, `prefers-reduced-motion`, tamaños táctiles y primer uso.
 
 Recorrido sólo teclado, foco modal, lector de pantalla, contraste, reduced motion, tamaños táctiles, primer uso y traducción de errores de main/workers. Aceptación: auditoría WCAG AA y pruebas en los 9 idiomas de interfaz.
 

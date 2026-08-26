@@ -63,7 +63,7 @@ import {
 } from "./i18n.js";
 import { Icon } from "./icons.js";
 import { JOB_LOG_UI_COPY } from "./job-log-i18n.js";
-import { friendlyErrorMessage } from "./errors.js";
+import { localizedErrorMessage } from "./errors.js";
 import { buildSubtitlePreview, channelPositionLabel, formatBytes, formatDuration, formatJobLogTime, formatMemoryMiB, outputFormatForDeliverables, precisionFacts, STAGE_IDS, transcriptionModelLabel, transcriptionPrecisionNote } from "./presentation.js";
 import { fillPrecisionSentence, PRECISION_LABELS, PRECISION_UI_COPY } from "./precision-i18n.js";
 import { QC_UI_COPY } from "./qc-i18n.js";
@@ -175,10 +175,6 @@ function fileStem(filename: string): string {
 /** Tamaños de modelo en GB con un decimal: los MiB exactos no ayudan a decidir si cabe. */
 function formatGigabytes(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-}
-
-function errorMessage(error: unknown): string {
-  return friendlyErrorMessage(error);
 }
 
 /**
@@ -452,6 +448,17 @@ export function App() {
   const recordingStartedAtRef = useRef(0);
 
   const desktopAvailable = Boolean(window.sincro);
+  /**
+   * El texto de un fallo, en el idioma de la interfaz.
+   *
+   * Vive dentro del componente y no fuera porque necesita `uiLanguage`, que es estado. Estaba fuera
+   * cuando todos los errores salían en español; ahora que se traducen, el idioma es un dato de la
+   * llamada.
+   */
+  function errorMessage(error: unknown): string {
+    return localizedErrorMessage(error, uiLanguage);
+  }
+
   const copy = UI_COPY[uiLanguage];
   const azureCopy = AZURE_UI_COPY[uiLanguage];
   const audioChannelCopy = AUDIO_CHANNEL_UI_COPY[uiLanguage];
@@ -740,7 +747,7 @@ export function App() {
       // cualquiera que mire la pantalla.
       setTokenDraft("");
     } catch (error) {
-      setTokenError(friendlyErrorMessage(error));
+      setTokenError(errorMessage(error));
     } finally {
       setTokenBusy(false);
     }
@@ -753,7 +760,7 @@ export function App() {
     try {
       setTokenPresent((await window.sincro.clearHuggingFaceToken()).present);
     } catch (error) {
-      setTokenError(friendlyErrorMessage(error));
+      setTokenError(errorMessage(error));
     } finally {
       setTokenBusy(false);
     }
@@ -795,9 +802,11 @@ export function App() {
     try {
       setQcProfiles(await window.sincro.listQcProfiles());
     } catch (caught) {
-      setQcError(friendlyErrorMessage(caught));
+      // Va explícito y no por `errorMessage` porque esto es un `useCallback`: sin declarar
+      // el idioma en las dependencias, el aviso saldría en el idioma que hubiera al montar.
+      setQcError(localizedErrorMessage(caught, uiLanguage));
     }
-  }, []);
+  }, [uiLanguage]);
 
   async function runQcProfileAction(
     action: (bridge: NonNullable<typeof window.sincro>) => Promise<DesktopQcProfilesSnapshot>
@@ -809,7 +818,7 @@ export function App() {
       setQcProfiles(await action(window.sincro));
       return true;
     } catch (caught) {
-      setQcError(friendlyErrorMessage(caught));
+      setQcError(errorMessage(caught));
       return false;
     } finally {
       setQcBusy(false);

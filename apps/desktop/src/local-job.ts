@@ -1,3 +1,4 @@
+import { errorCodeFromWorker, sincroError } from "./errors.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { buildBenchmarkReport, wordsOutsideSpeech, writeBenchmarkReport } from "../../../packages/benchmark-core/src/index.js";
@@ -160,8 +161,7 @@ export async function runLocalDesktopJob(
    */
   const pythonPath = await findPythonExecutable();
   if (!pythonPath) {
-    throw new Error(
-      "No se encontró el motor local en este equipo. Instálalo desde Configuración → Modelos."
+    throw sincroError("engine_missing", "No se encontró el motor local en este equipo. Instálalo desde Configuración → Modelos."
     );
   }
   process.env.HF_HOME ??= huggingFaceCacheDirectory();
@@ -271,6 +271,13 @@ export async function runLocalDesktopJob(
             : {})
         }
       });
+      /**
+       * El worker ya nombró su fallo —`gpu_memory_exhausted` y compañía— para decidir la política
+       * de reintento (D-027). Ese mismo nombre viaja ahora hasta la interfaz para que el aviso salga
+       * en el idioma del usuario: son tres consejos distintos y sólo uno de ellos es «reintenta».
+       */
+      const codigo = error instanceof LocalWorkerError ? errorCodeFromWorker(error.code) : null;
+      if (codigo) throw sincroError(codigo, error instanceof Error ? error.message : String(error));
       throw error;
     }
     const blockResult = restoreSegmentPunctuation(rawResult);

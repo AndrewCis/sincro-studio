@@ -731,6 +731,53 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-091 — El error viaja con un código dentro del mensaje, porque es lo único que sobrevive al puente
+
+**Fecha:** 26 de agosto de 2026. **Estado:** 22 códigos, 198 textos, diez pruebas y comprobado en vivo.
+
+### Por qué la etiqueta va dentro del texto
+
+El proceso principal y los workers escriben en español. Sus mensajes van al registro del trabajo y al informe de diagnóstico —donde un idioma fijo es una ventaja para quien da soporte— pero también acaban en la pantalla de una persona que eligió japonés.
+
+Lo evidente sería poner un `code` en el error. **No llega:** un error lanzado dentro de `ipcMain.handle` cruza el puente serializado, el renderer recibe `Error invoking remote method 'x': Error: …` y ninguna propiedad propia sobrevive. La prueba de que es así llevaba tiempo en el repositorio: `friendlyErrorMessage` existe justamente para quitar ese envoltorio.
+
+La alternativa limpia —devolver un sobre `{ ok, error }` en cada canal— obligaba a tocar los sesenta manejadores, el preload entero y cada llamada del renderer para arreglar un texto. Así que el código viaja **dentro del mensaje**, en una etiqueta al principio: `[sincro:engine_missing] No se encontró el motor local…`. El proceso principal sigue lanzando `Error` corriente, el texto español se conserva entero detrás de la etiqueta, y el renderer separa las dos cosas.
+
+**La etiqueta se quita siempre**, tenga traducción o no. Un código de otra versión sólo puede venir de un ejecutable distinto, y ahí lo correcto es enseñar el texto —que sigue siendo cierto— y no un corchete con una palabra en inglés dentro.
+
+### Qué se traduce, y qué no, con el número delante
+
+**Se traducen los errores que una persona encuentra usando el programa**: 22 códigos. No hay motor, la GPU se quedó sin memoria —transcribiendo, alineando o traduciendo, que son tres consejos distintos—, el enlace no es descargable, Azure sin configurar, ya hay un trabajo en curso, formatos profesionales sin SRT.
+
+**Los 227 mensajes que quedan no llevan código.** «El identificador de la cola no es válido» sólo puede salir si el renderer manda algo imposible, o sea si hay un defecto. Traducirlos a nueve idiomas son más de dos mil textos para pantallas que nadie debería ver nunca, y cuando se vean lo que hace falta es el registro, no el idioma. Se quedan en español y el usuario los ve tal cual, que es lo que pasaba antes con **todos**.
+
+Ésa es también la garantía que sostiene el cambio: **el peor caso es lo que había antes**. Un error sin código se enseña con su propio texto; nunca una pantalla en blanco ni una etiqueta técnica.
+
+### Los códigos del worker ya existían
+
+`gpu_memory_exhausted`, `alignment_memory_exhausted`, `host_memory_exhausted`, `translation_oom` y `quantization_unavailable` los nombraron los workers hace tiempo para decidir la política de reintento por memoria (D-027). Se reutilizan tal cual en vez de inventar otros: dos vocabularios para la misma cosa terminan divergiendo, y el del worker es el que ya está escrito en los checkpoints y en el registro.
+
+La etiqueta se pone **al salir del bloque**, en `local-job.ts` y `translation-job.ts`, y no dentro del proveedor: el proveedor no sabe nada del puente de Electron, que es la única razón por la que la etiqueta existe.
+
+### Un detalle del renderer que no era cosmético
+
+`errorMessage` vivía **fuera** del componente, porque cuando todos los errores salían en español no necesitaba nada de dentro. Ahora necesita el idioma, que es estado, así que se movió adentro. Los dos casos de QC que están en un `useCallback` con dependencias vacías reciben el idioma explícito y lo declaran: sin eso, el aviso saldría en el idioma que hubiera al montar la ventana, y nadie lo notaría hasta que alguien cambiara de idioma con la aplicación abierta.
+
+### Otra prueba que me corrigió
+
+Escribí que cada texto tuviera más de diez caracteres, para cazar traducciones vacías. Falló señalando el chino: «没有可搬移的字幕。» son diez. **Un mínimo de caracteres mide el alfabeto, no el contenido**, y un umbral pensado en latín obliga a inflar el texto para pasar en verde. Se cambió por «que no esté vacío». Es la segunda vez en esta tanda que una prueba mía imponía una regla del español a los nueve idiomas; la primera fue exigir que singular y plural fueran distintos (D-089).
+
+### Lo que sí protegen las pruebas
+
+- El código sobrevive al envoltorio exacto de Electron, con el texto de `ipcMain.handle` reproducido.
+- Un código desconocido no llega a pantalla como etiqueta.
+- Los 22 están traducidos en los nueve idiomas, y **ninguno repite el texto inglés**, que es como se cuela un código nuevo sin traducir.
+- **Todo código declarado se lanza desde algún sitio**, leyendo las fuentes: un código que nadie lanza es una traducción que nadie va a leer.
+
+### Comprobado en vivo
+
+Con el envoltorio del puente puesto: «Auf diesem Computer ist keine lokale Engine installiert», «Le lien pointe vers une adresse d'un réseau privé», «量子化された翻訳モデルには NVIDIA の GPU が必要です». Un error sin código sale en español tal cual, y la etiqueta no aparece en ninguno.
+
 ## D-090 — La mitad del estudio se veía en inglés, y nada lo decía
 
 **Fecha:** 26 de agosto de 2026. **Estado:** 348 textos escritos, cuatro pruebas nuevas y un informe repetible.

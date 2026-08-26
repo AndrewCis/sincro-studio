@@ -1,3 +1,4 @@
+import { sincroError } from "./errors.js";
 import { DeviceCodeCredential, type AuthenticationRecord } from "@azure/identity";
 import type { AzureDeviceCodePrompt } from "./contracts.js";
 import type { StoredAzureSettings } from "./azure-config.js";
@@ -44,7 +45,7 @@ export class AzureAccountSession {
   async authorizationHeader(settings: StoredAzureSettings): Promise<string> {
     const configurationKey = `${settings.tenantId}:${settings.clientId}`;
     if (!this.#credential || !this.#record || this.#configurationKey !== configurationKey) {
-      throw new Error("Conecta tu cuenta de Azure antes de usar este motor.");
+      throw sincroError("azure_account_missing", "Conecta tu cuenta de Azure antes de usar este motor.");
     }
     const token = await this.#credential.getToken(COGNITIVE_SERVICES_SCOPE);
     if (!token?.token) throw new Error("Microsoft Entra no devolvió un token para Azure Speech.");

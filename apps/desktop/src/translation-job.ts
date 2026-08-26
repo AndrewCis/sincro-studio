@@ -1,3 +1,4 @@
+import { errorCodeFromWorker, sincroError } from "./errors.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
@@ -52,6 +53,26 @@ export interface RunDesktopTranslationOptions {
   onProgress: (event: TranslationProgress) => void;
 }
 
+/**
+ * Traduce y, si el worker falla con un código conocido, lo etiqueta.
+ *
+ * El proveedor ya reintenta solo con un modelo más pequeño cuando puede (ver `LocalTranslationProvider`);
+ * cuando llega aquí un error es que ya no había salida automática, y entonces lo único que queda es
+ * decirle a la persona qué hacer, en su idioma.
+ */
+async function traducirConCodigo(
+  provider: LocalTranslationProvider,
+  request: Parameters<LocalTranslationProvider["translate"]>[0]
+): Promise<Awaited<ReturnType<LocalTranslationProvider["translate"]>>> {
+  try {
+    return await provider.translate(request);
+  } catch (error: unknown) {
+    const codigo = errorCodeFromWorker((error as { code?: string | null } | null)?.code ?? null);
+    if (codigo) throw sincroError(codigo, error instanceof Error ? error.message : String(error));
+    throw error;
+  }
+}
+
 export async function runDesktopTranslation(
   options: RunDesktopTranslationOptions
 ): Promise<DesktopTranslationResult | null> {
@@ -65,8 +86,7 @@ export async function runDesktopTranslation(
   // verdad, no relativos al directorio de trabajo, que instalada la aplicación no apunta al proyecto.
   const pythonPath = await findPythonExecutable();
   if (!pythonPath) {
-    throw new Error(
-      "No se encontró el motor local en este equipo. Instálalo desde Configuración → Modelos."
+    throw sincroError("engine_missing", "No se encontró el motor local en este equipo. Instálalo desde Configuración → Modelos."
     );
   }
   process.env.HF_HOME ??= huggingFaceCacheDirectory();
@@ -79,7 +99,7 @@ export async function runDesktopTranslation(
     mkdir(artifactDirectory, { recursive: true }),
     mkdir(options.outputDirectory, { recursive: true })
   ]);
-  const translated = await provider.translate({
+  const translated = await traducirConCodigo(provider, {
     texts: options.sourceComposition.cues.map((cue) => cue.text),
     ...(options.protectedTerms?.length ? { protectedTerms: options.protectedTerms } : {}),
     sourceLanguage,
