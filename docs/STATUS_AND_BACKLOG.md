@@ -503,7 +503,13 @@ Ahora `pnpm i18n:gaps` da cero y hay pruebas que lo mantienen así.
 
 **Y los errores de `main` y de los workers también, desde el mismo día.** Sólo el `message` sobrevive al puente de Electron, así que el código viaja dentro del texto y la interfaz lo traduce (D-091). Llevan código los **22 errores que una persona encuentra usando el programa**; los 227 restantes —validación del puente, casi todos— no, porque sólo salen cuando hay un defecto y ahí lo que hace falta es el registro. Un error sin código se enseña con su propio texto: el peor caso es lo que había antes.
 
-**Lo que sigue pendiente de P1-07:** recorrido sólo con teclado, foco modal, lector de pantalla, contraste, `prefers-reduced-motion`, tamaños táctiles y primer uso.
+**Y la accesibilidad, el 26 de agosto de 2026** (D-092): veinte colores corregidos al mínimo que cumple AA en los dos temas, medidos en la aplicación viva; anillo de foco en toda la aplicación —había nueve reglas que lo apagaban y sólo el estudio lo devolvía—; los ocho diálogos atrapan el foco, cierran con Escape y lo devuelven al botón que los abrió; movimiento reducido universal, que antes cubría una animación de trece; y el único objetivo de puntero por debajo de 24×24 agrandado. Siete pruebas lo sostienen.
+
+**Lo que sigue pendiente de P1-07:**
+
+- **El primer uso**, que es la única pieza que no es una corrección sino una función nueva. Sus preguntas son de producto: si aparece siempre o sólo sin motor, si se puede saltar, cuántos pasos. Espera decisión.
+- **Encender `prefers-reduced-motion` en el sistema y mirar**, que desde el navegador de pruebas no se puede forzar.
+- **Un repaso con lector de pantalla de verdad.** Las etiquetas y los roles están puestos y medidos; escuchar el recorrido completo con NVDA o Narrador es otra cosa.
 
 Recorrido sólo teclado, foco modal, lector de pantalla, contraste, reduced motion, tamaños táctiles, primer uso y traducción de errores de main/workers. Aceptación: auditoría WCAG AA y pruebas en los 9 idiomas de interfaz.
 

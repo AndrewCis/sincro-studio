@@ -28,6 +28,7 @@ import {
 import { Icon } from "./icons.js";
 import type { UiLanguage } from "./i18n.js";
 import { counted } from "./plural.js";
+import { useModalFocus } from "./use-modal-focus.js";
 import { QcReportPanel, selectedQcProfile } from "./QcReport.js";
 import { STUDIO_UI_COPY } from "./studio-i18n.js";
 import {
@@ -244,6 +245,13 @@ export function SubtitleStudio({
   const [conformTrack, setConformTrack] = useState(document.trackOrdinal);
   const [conformProgress, setConformProgress] = useState<DesktopConformProgress | null>(null);
   const [conformError, setConformError] = useState("");
+  /**
+   * El reconformado es un diálogo encima del estudio, y sin esto el teclado se paseaba por los
+   * controles de detrás. Escape no se le pasa: el estudio ya lo maneja para todas sus ventanas y
+   * atenderlo dos veces cerraría también lo de debajo.
+   */
+  const conformRef = useRef<HTMLElement | null>(null);
+  useModalFocus(conformRef, { active: conformOpen });
   const [versions, setVersions] = useState(document.versions);
   const [versionsOpen, setVersionsOpen] = useState(false);
   /** `null` mientras no se haya intentado guardar el proyecto en esta sesión. */
@@ -1242,9 +1250,9 @@ export function SubtitleStudio({
                 </div>)}
               </div>
             </div>}
-            <button type="button" onClick={(event) => { event.stopPropagation(); toggleCuePlayback(index); }} title={copy.replay}><Icon name={playing && index === activeCueIndex ? "pause" : "play"}/></button>
-            <button type="button" onClick={(event) => { event.stopPropagation(); splitCue(index); }} title={copy.split}><Icon name="split"/></button>
-            <button type="button" onClick={(event) => { event.stopPropagation(); mergePrevious(index); }} disabled={index === 0} title={copy.mergePrevious}><Icon name="merge"/></button>
+            <button type="button" onClick={(event) => { event.stopPropagation(); toggleCuePlayback(index); }} aria-label={copy.replay} title={copy.replay}><Icon name={playing && index === activeCueIndex ? "pause" : "play"}/></button>
+            <button type="button" onClick={(event) => { event.stopPropagation(); splitCue(index); }} aria-label={copy.split} title={copy.split}><Icon name="split"/></button>
+            <button type="button" onClick={(event) => { event.stopPropagation(); mergePrevious(index); }} disabled={index === 0} aria-label={copy.mergePrevious} title={copy.mergePrevious}><Icon name="merge"/></button>
           </div>
         </article>;
         })}
@@ -1267,7 +1275,7 @@ export function SubtitleStudio({
     </footer>
 
     {conformOpen && <div className="studio-modal-backdrop">
-      <section className="studio-conform-modal" role="dialog" aria-modal="true" aria-labelledby="studio-conform-title">
+      <section className="studio-conform-modal" ref={conformRef} role="dialog" aria-modal="true" aria-labelledby="studio-conform-title">
         <header>
           <span className="eyebrow">{copy.conform}</span>
           <h2 id="studio-conform-title">{copy.conformTitle}</h2>

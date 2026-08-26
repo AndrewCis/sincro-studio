@@ -64,6 +64,7 @@ import {
 import { Icon } from "./icons.js";
 import { JOB_LOG_UI_COPY } from "./job-log-i18n.js";
 import { localizedErrorMessage } from "./errors.js";
+import { useModalFocus } from "./use-modal-focus.js";
 import { buildSubtitlePreview, channelPositionLabel, formatBytes, formatDuration, formatJobLogTime, formatMemoryMiB, outputFormatForDeliverables, precisionFacts, STAGE_IDS, transcriptionModelLabel, transcriptionPrecisionNote } from "./presentation.js";
 import { fillPrecisionSentence, PRECISION_LABELS, PRECISION_UI_COPY } from "./precision-i18n.js";
 import { QC_UI_COPY } from "./qc-i18n.js";
@@ -458,6 +459,24 @@ export function App() {
   function errorMessage(error: unknown): string {
     return localizedErrorMessage(error, uiLanguage);
   }
+
+  /**
+   * Los diálogos, cada uno con su referencia para atrapar el foco.
+   *
+   * `aria-modal` le dice al lector de pantalla que lo de detrás no cuenta, pero **no impide que el
+   * teclado se vaya allí**. Medido antes de esto: al abrir Configuración el foco se quedaba en el
+   * botón de detrás, cinco controles del fondo seguían alcanzables y Escape no cerraba. Ver D-092.
+   */
+  const settingsRef = useRef<HTMLElement | null>(null);
+  const queueEditorRef = useRef<HTMLElement | null>(null);
+  const jobLogRef = useRef<HTMLElement | null>(null);
+  const recordingRef = useRef<HTMLElement | null>(null);
+  const precisionRef = useRef<HTMLElement | null>(null);
+  useModalFocus(settingsRef, { active: settingsOpen, onClose: () => setSettingsOpen(false) });
+  // `queueEditorItem` se calcula mucho más abajo; aquí basta con que el editor esté abierto, que es
+  // lo mismo salvo un render intermedio en el que el elemento ya no existe y el diálogo tampoco.
+  useModalFocus(queueEditorRef, { active: queueEditor !== null, onClose: () => setQueueEditor(null) });
+  useModalFocus(jobLogRef, { active: jobLogOpen, onClose: () => setJobLogOpen(false) });
 
   const copy = UI_COPY[uiLanguage];
   const azureCopy = AZURE_UI_COPY[uiLanguage];
@@ -2226,7 +2245,7 @@ export function App() {
       frameRate={studioTarget.inspection.frameRate}
     />}
     {recordingOutputOpen && <div className="modal-backdrop recording-output-backdrop">
-      <section className="recording-output-modal" role="dialog" aria-modal="true" aria-labelledby="recording-output-title">
+      <section className="recording-output-modal" ref={recordingRef} role="dialog" aria-modal="true" aria-labelledby="recording-output-title">
         <header>
           <span className="recording-output-icon"><Icon name="microphone"/></span>
           <div><span className="eyebrow">{recordingCopy.selectedRecording}</span><h2 id="recording-output-title">{recordingCopy.chooseOutputTitle}</h2><p>{recordingCopy.chooseOutputHint}</p></div>
@@ -2247,7 +2266,7 @@ export function App() {
       </section>
     </div>}
     {queueEditor && queueEditorItem && <div className="modal-backdrop queue-editor-backdrop" role="presentation" onMouseDown={() => setQueueEditor(null)}>
-      <section className="queue-editor-modal" role="dialog" aria-modal="true" aria-labelledby="queue-editor-title" onMouseDown={(event) => event.stopPropagation()}>
+      <section className="queue-editor-modal" ref={queueEditorRef} role="dialog" aria-modal="true" aria-labelledby="queue-editor-title" onMouseDown={(event) => event.stopPropagation()}>
         <header>
           <div className="queue-editor-heading">
             <span className="queue-editor-file-icon"><Icon name={queueEditorItem.inspection.sourceType === "recording" ? "microphone" : queueEditorItem.inspection.sourceType === "url" ? "link" : "file"}/></span>
@@ -2309,7 +2328,7 @@ export function App() {
         es justo lo que no se hace. Cancelar deja el trabajo en la cola, que es lo que ya prometía
         el mensaje anterior y sigue siendo verdad. */}
     {precisionOffer && <div className="modal-backdrop" role="presentation">
-      <section className="settings-modal precision-offer" role="dialog" aria-modal="true" aria-labelledby="precision-offer-title" onMouseDown={(event) => event.stopPropagation()}>
+      <section className="settings-modal precision-offer" ref={precisionRef} role="dialog" aria-modal="true" aria-labelledby="precision-offer-title" onMouseDown={(event) => event.stopPropagation()}>
         <header><div><span className="eyebrow"><Icon name="warning"/></span><h2 id="precision-offer-title">{precisionCopy.offerTitle}</h2></div></header>
         <div className="settings-modal-scroll">
           <p>{fillPrecisionSentence(precisionCopy.offerIntro, {
@@ -2337,7 +2356,7 @@ export function App() {
       </section>
     </div>}
     {settingsOpen && <div className="modal-backdrop" role="presentation" onMouseDown={() => setSettingsOpen(false)}>
-      <section className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" onMouseDown={(event) => event.stopPropagation()}>
+      <section className="settings-modal" ref={settingsRef} role="dialog" aria-modal="true" aria-labelledby="settings-title" onMouseDown={(event) => event.stopPropagation()}>
         <header><div><span className="eyebrow">{copy.preferences}</span><h2 id="settings-title">{copy.settings}</h2></div><button type="button" aria-label={copy.closeSettings} onClick={() => setSettingsOpen(false)}><Icon name="x"/></button></header>
         <div className="settings-tabs" role="tablist"><button className={settingsTab === "general" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "general"} onClick={() => setSettingsTab("general")}>{azureCopy.generalTab}</button><button className={settingsTab === "export" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "export"} onClick={() => setSettingsTab("export")}>{exportCopy.exportTab}</button><button className={settingsTab === "qc" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "qc"} onClick={() => { setSettingsTab("qc"); void refreshQcProfiles(); }}>{qcCopy.tab}</button><button className={settingsTab === "models" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "models"} onClick={() => { setSettingsTab("models"); void refreshModels(); }}>{modelsCopy.modelsTab} <i className={models && models.missingRequired === 0 ? "connected" : ""}/></button><button className={settingsTab === "storage" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "storage"} onClick={() => { setSettingsTab("storage"); void refreshStorage(); void refreshRetentionPolicy(); }}>{storageCopy.storageTab}</button><button className={settingsTab === "azure" ? "active" : ""} type="button" role="tab" aria-selected={settingsTab === "azure"} onClick={() => setSettingsTab("azure")}>Azure Speech <i className={azureReady ? "connected" : ""}/></button></div>
         <div className="settings-modal-scroll">
@@ -2559,7 +2578,7 @@ export function App() {
                 <small>{engineProgress.detail}{engineProgress.fraction !== null && ` · ${Math.round(engineProgress.fraction * 100)} %`}</small>
               </div>}
               <div className="engine-buttons">
-                <button type="button" onClick={() => { void installLocalEngine(); }} disabled={engineInstalling || !desktopAvailable}>
+                <button type="button" className="secondary-button" onClick={() => { void installLocalEngine(); }} disabled={engineInstalling || !desktopAvailable}>
                   {engineInstalling ? engineCopy.installing : engineCopy.install}
                 </button>
                 {engineInstalling && <button type="button" className="secondary-button" onClick={() => { void window.sincro?.cancelLocalEngineInstall(); }}>
@@ -2583,6 +2602,7 @@ export function App() {
                 <input
                   type="password"
                   className="token-input"
+                  aria-label={modelsCopy.tokenTitle}
                   placeholder="hf_..."
                   autoComplete="off"
                   spellCheck={false}
@@ -2773,7 +2793,7 @@ export function App() {
       </section>
     </div>}
     {jobLogOpen && <div className="modal-backdrop" role="presentation" onMouseDown={() => setJobLogOpen(false)}>
-      <section className="job-log-modal" role="dialog" aria-modal="true" aria-labelledby="job-log-title" onMouseDown={(event) => event.stopPropagation()}>
+      <section className="job-log-modal" ref={jobLogRef} role="dialog" aria-modal="true" aria-labelledby="job-log-title" onMouseDown={(event) => event.stopPropagation()}>
         <header>
           <div><span className="eyebrow">{copy.preferences}</span><h2 id="job-log-title">{jobLogCopy.title}</h2></div>
           <button type="button" aria-label={jobLogCopy.close} onClick={() => setJobLogOpen(false)}><Icon name="x"/></button>

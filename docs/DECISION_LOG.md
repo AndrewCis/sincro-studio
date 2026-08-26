@@ -731,6 +731,70 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-092 — Accesibilidad: lo que midió el navegador, y las tres veces que el medidor era yo
+
+**Fecha:** 26 de agosto de 2026. **Estado:** contraste, foco y movimiento cerrados con siete pruebas; el primer uso sigue abierto y es decisión de producto.
+
+### Medir antes de tocar, y desconfiar de la medida
+
+La primera pasada del auditor dio **ocho fallos de contraste** en la pantalla de inicio. Seis eran míos: el medidor se quedaba en el primer `backgroundColor` que encontraba subiendo por el árbol, sin componer el alfa y sin ver que el carril lleva un degradado. Estaba comparando texto claro contra un fondo claro que no estaba debajo. Si llego a «arreglarlo», habría oscurecido cinco colores que cumplían.
+
+Ocurrió **tres veces** en esta tanda, y las tres se cazaron comprobando en vez de creyendo:
+
+1. **El fondo sin componer.** Corregido componiendo las capas translúcidas hacia arriba y evaluando los degradados contra todos sus extremos, con el peor caso como veredicto.
+2. **«Privado por diseño» a 1,19:1.** Texto claro sobre el carril oscuro, que en realidad ronda 11:1. Salía de componer las capas sobre blanco *antes* de saber qué había debajo.
+3. **Nueve botones «sin nombre» en el estudio.** Los nueve tenían `title`. La cadena `?? el.textContent?.trim() ?? el.getAttribute("title")` no llegaba nunca al `title`, porque `textContent` devuelve cadena vacía y `??` sólo salta con nulo.
+
+La lección que queda escrita: **un medidor de accesibilidad es código, y el código tiene defectos**. Cada cifra de las de abajo se comprobó con dos implementaciones distintas —una en el navegador y otra aritmética— antes de cambiar un color.
+
+### Contraste: veinte colores, todos al mínimo que cumple
+
+Se corrigieron sólo los que fallaban de verdad, moviéndolos **en luminosidad y no en tono**: estos grises tienen una desviación verde deliberada, y volverlos gris puro sería arreglar una cosa rompiendo otra.
+
+| dónde | antes | después |
+| --- | --- | --- |
+| `.step-number`, `.rail-step small` | 3,53 · 3,58 | 4,56 · 4,50 |
+| `.source-tabs button`, `.drop-card small` | 3,62 · 2,96 | 4,50 · 4,56 |
+| notas de Configuración (13 reglas) | 3,32–4,29 | ≥ 4,50 |
+| pestañas y notas en **tema oscuro** | 3,64 · 4,47 | 4,54 · 4,70 |
+| `IN`/`OUT` y códigos de tiempo del estudio | 3,35 · 2,67 | 4,61 |
+| «Revisar» en la cabecera del estudio | 2,50 | 4,62 |
+
+**Y un caso donde aclarar no servía.** El texto del bloque activo de la línea de tiempo está sobre verde claro: 2,11:1, y el blanco puro sólo llega a 2,6. La única salida era oscurecerlo, y da 6,4:1. Se hace **sólo en ese estado**; los otros dos bloques tienen fondo oscuro y su texto claro ya cumplía.
+
+### El foco: nueve reglas lo apagaban
+
+`outline: 0` aparecía nueve veces y `:focus-visible` sólo ocho, todas dentro del estudio. Fuera de él, **quien navega con el teclado no veía dónde estaba**.
+
+Esas líneas se escribieron para que un clic con el ratón no dejara el anillo puesto, y eso ya lo resuelve `:focus-visible`, que significa «llegué aquí con el teclado». Se cambian por `outline-color: transparent` —mantiene el ancho reservado, así que el elemento no salta al recibir el foco— y se añade un anillo propio para toda la aplicación, con su variante clara para los fondos oscuros.
+
+### Los diálogos: `aria-modal` no es un cerrojo
+
+Los ocho diálogos ya declaraban `role="dialog"`, `aria-modal="true"` y su etiqueta. Medido en la aplicación viva, al abrir Configuración: **el foco se quedaba en el botón de detrás**, cinco controles del fondo seguían alcanzables tabulando y **Escape no cerraba**. `aria-modal` le dice al lector de pantalla que lo de detrás no cuenta; no impide que el teclado se vaya allí.
+
+`useModalFocus` hace las tres cosas: entrar, quedarse y salir devolviendo el foco al botón que abrió. Dos detalles que costaron:
+
+- **La lista de enfocables se recalcula en cada Tab.** Estos diálogos cambian de contenido mientras están abiertos —pestañas, campos que aparecen al marcar una casilla— y una lista congelada atraparía el foco en controles que ya no existen.
+- **`document.body` cuenta como «sigue siendo nuestro».** Al desmontarse el diálogo el foco cae en `body`, y sin ese caso la devolución no ocurría **nunca**. Lo encontró la comprobación en vivo, no el razonamiento.
+
+La prueba que lo protege encontró **dos diálogos más** que se me habían pasado: el de reconformado y el del reporte de QC. A esos no se les pasa `onClose`: el estudio ya maneja Escape para todas sus ventanas y atenderlo dos veces cerraría también lo de debajo.
+
+### Movimiento reducido: cubría un elemento de trece
+
+El bloque `prefers-reduced-motion` existía y afectaba a **una** animación, de trece animaciones y transiciones. Ahora es universal, y no apaga con `animation: none` —que dejaría a medias una animación que lleva significado— sino que la deja correr en un tiempo en el que no hay movimiento pero sí estado final.
+
+**No pude activarlo desde aquí.** Se comprueba leyendo el CSS servido y con una prueba; encender la preferencia del sistema y mirar la aplicación queda pendiente de hacerse a mano.
+
+### Tamaño de objetivo
+
+Un solo control por debajo de los 24×24 de WCAG 2.5.8: la casilla de la precisión, que medía 19×19. Se agranda el cuadro en vez de envolverlo en un área invisible: agrandar lo que se ve es más honesto que hacer que responda un espacio vacío.
+
+Las casillas dibujadas miden 20 y **se quedan así a propósito**, porque el objetivo real es la etiqueta entera que las envuelve. Esa decisión está escrita junto a la regla para que la próxima medición no la vuelva a levantar.
+
+### Lo que queda, y por qué no lo hice
+
+**El primer uso.** Es lo único de P1-07 que no es una corrección sino una función nueva, y las preguntas que abre son de producto, no de código: si aparece siempre o sólo sin motor instalado, si se puede saltar, cuántos pasos, qué promete. Inventar ese recorrido y dejarlo escrito sería decidir por el usuario en el único punto donde su criterio manda de verdad.
+
 ## D-091 — El error viaja con un código dentro del mensaje, porque es lo único que sobrevive al puente
 
 **Fecha:** 26 de agosto de 2026. **Estado:** 22 códigos, 198 textos, diez pruebas y comprobado en vivo.

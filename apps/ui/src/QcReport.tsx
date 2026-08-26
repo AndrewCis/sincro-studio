@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   DesktopQcEvaluateRequest,
   DesktopQcExportFormat,
@@ -13,6 +13,7 @@ import {
 } from "../../../packages/subtitle-core/src/index.js";
 import { friendlyErrorMessage } from "./errors.js";
 import { Icon } from "./icons.js";
+import { useModalFocus } from "./use-modal-focus.js";
 import type { UiLanguage } from "./i18n.js";
 import { QC_UI_COPY } from "./qc-i18n.js";
 import {
@@ -54,6 +55,7 @@ const EVALUATION_DEBOUNCE_MS = 350;
 
 type QcPanelStatus = "idle" | "measuring" | "ready" | "failed";
 
+/** El reporte se abre encima del estudio: sin atrapar el foco, el teclado se va a lo de detrás. */
 interface QcReportPanelProps {
   language: UiLanguage;
   profiles: readonly QcProfile[];
@@ -90,12 +92,18 @@ export function QcReportPanel({
   onSeekCue
 }: QcReportPanelProps) {
   const copy = QC_UI_COPY[language];
+  /**
+   * El reporte se abre encima del estudio. Escape no se le pasa porque el estudio ya lo maneja para
+   * todas sus ventanas; atenderlo aquí también cerraría dos cosas de una pulsación.
+   */
+  const qcModalRef = useRef<HTMLElement | null>(null);
   const [report, setReport] = useState<QcReport | null>(null);
   const [status, setStatus] = useState<QcPanelStatus>("idle");
   const [failure, setFailure] = useState("");
   const [exporting, setExporting] = useState<DesktopQcExportFormat | null>(null);
   const [exportMessage, setExportMessage] = useState("");
   const [exportFailure, setExportFailure] = useState("");
+  useModalFocus(qcModalRef, { active: open && report !== null });
 
   useEffect(() => {
     if (!desktopAvailable || !selectedProfileId) return;
@@ -221,7 +229,7 @@ export function QcReportPanel({
         con el posicionamiento heredado la ventana del reporte salía encajada dentro de esa columna
         de 310 px. Ver `.studio-qc-backdrop`. */}
     {open && report && <div className="studio-modal-backdrop studio-qc-backdrop">
-      <section className="studio-qc-modal" role="dialog" aria-modal="true" aria-labelledby="studio-qc-title">
+      <section className="studio-qc-modal" ref={qcModalRef} role="dialog" aria-modal="true" aria-labelledby="studio-qc-title">
         <header>
           <div>
             <span className="eyebrow">{copy.reportTitle}</span>
