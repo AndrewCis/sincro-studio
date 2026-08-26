@@ -731,6 +731,48 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-090 — La mitad del estudio se veía en inglés, y nada lo decía
+
+**Fecha:** 26 de agosto de 2026. **Estado:** 348 textos escritos, cuatro pruebas nuevas y un informe repetible.
+
+### El silencio era la función
+
+Los archivos de textos declaran el inglés entero y los demás idiomas con `...en` más lo que sí se tradujo. Eso hace que **añadir una clave no rompa nunca nada** —y que tampoco avise—: la clave se queda en inglés y no hay una sola señal. Medido el 26 de agosto:
+
+| archivo | claves sin traducir | idiomas |
+| --- | --- | --- |
+| `studio-i18n.ts` | 37 de 73 | de · fr · it · pt · ja · ko · zh |
+| `job-log-i18n.ts` | 13 de 15 | los mismos siete |
+| `diagnostics-i18n.ts` | 4 de 7 | los mismos siete |
+
+Más de la mitad de la pantalla de revisión —guardar, reconformar, la ayuda del editor, los motivos por los que un subtítulo se quedó huérfano— se veía en inglés para un usuario alemán, francés, italiano, portugués, japonés, coreano o chino. **La interfaz se anuncia en nueve idiomas.**
+
+### Se traduce desde el español, no desde el inglés
+
+Estas pantallas se escribieron en español y el inglés ya era una traducción. Traducir desde el inglés habría sido copiar la copia: se usa el español como fuente, y el tuteo se mantiene donde el idioma lo tiene —`du`, `tu`, `tu`, `tu`— porque así está el resto de la interfaz.
+
+Los objetos anidados —`conformStages`, `conformOrphanReasons`, `outcome`— se traducen enteros. Sus **claves** siguen en español (`material-eliminado`, `cue-partido-por-un-corte`) porque son identificadores del contrato, no texto.
+
+### Dos textos contados más, que el barrido anterior no vio
+
+`conformMoved` y `conformRegions` decían «1 subtítulos trasladados» y «1 regiones conservadas». No los cazó D-089 porque el número entra por `{count}` y no pegado al sustantivo: el barrido buscaba adyacencia. Ahora son `CountedText` como los demás.
+
+### Un informe que da cero, y una prueba que lo mantiene
+
+`pnpm i18n:gaps` compara cada idioma con el inglés **por identidad de valor** y sale con código 1 si queda algo. No es un criterio perfecto —«Zoom» y «WebVTT» coinciden por derecho propio— así que hay una lista de excepciones y **cada una lleva su motivo escrito**, con dos pruebas que lo exigen: una comprueba que el motivo existe, y otra que **ninguna excepción sobra**. Una excepción que ya no hace falta deja de proteger y empieza a tapar: si mañana alguien rompe esa traducción, la lista diría que estaba previsto.
+
+La lista vive en `apps/ui/src/i18n-accepted-identities.ts` y no en `scripts/`, porque la prueba tenía que poder leerla sin ejecutar el informe: importarlo la mataba con su propio `process.exit`.
+
+Hay además una segunda prueba que mira lo que la identidad de valor no ve: **que ningún idioma se deje una clave sin declarar**. Ese caso no se ve como «texto en inglés» sino como un hueco en pantalla.
+
+### Un error de React que no era un error
+
+Durante la comprobación en vivo apareció «Objects are not valid as a React child» y parecía un `CountedText` pintado donde va texto. No lo era: **el servidor de desarrollo tenía los archivos de textos nuevos y el componente viejo**, porque forcé la recarga de unos y no del otro. Se descartó de dos maneras, no de una: enganchando `console.error` durante el recorrido completo —cero capturas— y recargando sin tocar nada, donde el mismo listado seguía apareciendo aunque la página ni siquiera tuviera puente para producirlo. El visor de consola acumula entre recargas.
+
+### Comprobado en vivo
+
+Los siete idiomas dicen lo suyo, anidados incluidos: «An einen neuen Schnitt anpassen», «Recherche de ce qui a survécu», «il materiale non è più nel montaggio», «A localizar o que sobreviveu», «残っている部分を探しています», «남아 있는 부분을 찾는 중», «正在寻找保留下来的部分».
+
 ## D-089 — «1 subtítulos»: la concordancia deja de depender de que alguien se acuerde
 
 **Fecha:** 26 de agosto de 2026. **Estado:** implementado, seis pruebas nuevas y comprobado en vivo en cinco idiomas.

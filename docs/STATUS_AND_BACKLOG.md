@@ -497,7 +497,9 @@ Reutilizar media-core para copiar la pista elegida sin recodificar y, cuando se 
 
 #### P1-07 — Accesibilidad, onboarding e i18n backend
 
-**Medido el 26 de agosto de 2026, para que el tamaño no sea una sorpresa:** treinta y nueve de las setenta y tres claves de `studio-i18n.ts` y once de las quince de `job-log-i18n.ts` **no están traducidas** en alemán, francés, italiano, portugués, japonés, coreano ni chino. Esos bloques hacen `...en` y heredan el inglés, así que más de la mitad del estudio se ve en inglés en siete de los nueve idiomas. Son unas trescientas cincuenta cadenas. La concordancia de número sí está cerrada (D-089).
+**Los textos, cerrados el 26 de agosto de 2026.** Ese día se midió que treinta y siete de las setenta y tres claves del estudio, trece de las quince del registro y cuatro de las siete del diagnóstico se veían **en inglés** en siete idiomas, sin ninguna señal: los bloques hacen `...en` y heredar es silencioso. Se escribieron los 348 textos que faltaban (D-090) y la concordancia de número quedó cerrada antes (D-089).
+
+Ahora `pnpm i18n:gaps` da cero y hay pruebas que lo mantienen así. **Lo que sigue pendiente de P1-07 es lo demás:** recorrido sólo con teclado, foco modal, lector de pantalla, contraste, `prefers-reduced-motion`, tamaños táctiles, primer uso y la traducción de los errores que vienen de `main` y de los workers, que no pasan por estos archivos.
 
 Recorrido sólo teclado, foco modal, lector de pantalla, contraste, reduced motion, tamaños táctiles, primer uso y traducción de errores de main/workers. Aceptación: auditoría WCAG AA y pruebas en los 9 idiomas de interfaz.
 

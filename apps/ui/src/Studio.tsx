@@ -1099,7 +1099,7 @@ export function SubtitleStudio({
           <header>
             <div>
               <strong>{copy.conformResultTitle}</strong>
-              <span>{copy.conformCoverage.replace("{percent}", String(Math.round(conform.targetCoverage * 100)))} · {copy.conformMoved.replace("{count}", String(conform.cues.length))} · {copy.conformRegions.replace("{count}", String(conform.runs))}</span>
+              <span>{copy.conformCoverage.replace("{percent}", String(Math.round(conform.targetCoverage * 100)))} · {counted(language, conform.cues.length, copy.conformMoved).replace("{count}", String(conform.cues.length))} · {counted(language, conform.runs, copy.conformRegions).replace("{count}", String(conform.runs))}</span>
             </div>
             <button type="button" onClick={onDismissConform} aria-label={copy.conformDismiss}><Icon name="x"/></button>
           </header>
