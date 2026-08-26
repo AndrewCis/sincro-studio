@@ -42,7 +42,7 @@ La diferencia importante es:
 | 2. Azure completo | Implementado, no validado en producción | Configuración segura, Batch, polling, reanudación, coste, normalización y limpieza con pruebas simuladas. | Prueba real con cuenta del usuario, >1 h, cierre/reanudación, caducidad SAS y auditoría de limpieza/coste. |
 | 3. Local completo | Implementado, parcialmente validado | VAD/Cohere/Qwen secuenciales, checkpoints, 10 min reales en RTX 3070, gestor de modelos con descarga reanudable y verificación. | Recuperación automática de OOM, 60–90 min reales, comparación contra referencia/Azure. |
 | 4. Escritorio | Implementado como build de desarrollo | Electron seguro, React, cola, ajustes, temas, i18n, errores y flujos de entrada. | Onboarding, auditoría completa de teclado/WCAG, pruebas UI/Electron y distribución autónoma. |
-| 5. Editor y exportación | Avanzado | Reproductor, waveform, timeline editable, QA, recomposición, SRT/TXT/VTT/JSON. | Diccionario/glosario de proyecto, confianza/silencio mejor integrados y pruebas con proyectos largos reales. |
+| 5. Editor y exportación | Avanzado | Reproductor, waveform, timeline editable, QA, recomposición, SRT/TXT/VTT/JSON, TTML/ITT/STL/ASS, pista de audio original y glosario de proyecto. | Proyecto persistente (nombres propios, decisiones, versiones), glosario en la traducción, confianza/silencio mejor integrados y pruebas con proyectos largos reales. |
 | 6. Empaquetado y beta | Inicial | Diagnóstico redactado, icono y lanzador local. | Instalador firmado, runtimes incluidos, modelos postinstalación, updater, desinstalación, clean-machine E2E y beta. |
 
 ## 4. Funciones implementadas
@@ -188,7 +188,7 @@ Límites de QA:
 
 - La confianza existe en el contrato, pero todavía no se presenta como una regla integral de baja confianza en el editor.
 - “Texto en silencio” se calcula en benchmark, pero no es un diagnóstico semántico ni está completamente integrado en cada cue del editor.
-- No hay diccionario de proyecto, lista de términos ni glosario editorial.
+- **Sí hay glosario** desde el 26 de agosto de 2026, en Configuración → General: una línea por término (`de → a`), aplicado sobre las palabras con sus tiempos antes de componer, con vista previa y con cada sustitución anotada en el registro del trabajo. Lo que sigue faltando es el **proyecto**: nombres propios, decisiones revisadas y versiones que sobrevivan a reabrir. Ver D-086 y P1-04.
 - El mínimo de 1 ms entre cues se produce literalmente cuando el habla es continua, y el estándar profesional de entrega son ~80 ms (dos fotogramas a 25 fps). Medido sobre la primera muestra real en inglés: 43 de 78 pares consecutivos por debajo, invisibles para el QA propio porque cumplen el contrato. Ver P1-18.
 
 ### 4.7 Traducción
@@ -223,7 +223,7 @@ Límites actuales:
 
 - Un único idioma destino por trabajo.
 - La lista amplia de M2M100 expresa compatibilidad técnica, no calidad validada.
-- No existe glosario, memoria de traducción, traducción por nube ni comparación automática con referencia.
+- **El glosario del proyecto no llega al traductor.** Existe y se aplica a la transcripción (D-086), pero una traducción vuelve a nombrar los términos como decida el modelo. Tampoco hay memoria de traducción, traducción por nube ni comparación automática con referencia.
 - La edición de una traducción terminada no está enlazada bidireccionalmente con el original.
 
 ### 4.8 Cola
@@ -259,6 +259,7 @@ Límites actuales:
 - Vista previa con texto editable que usa el compositor real.
 - Progreso por etapas y errores normalizados para quitar envoltorios IPC técnicos.
 - El indicador redundante “Motor local listo” fue retirado de la cabecera.
+- **Glosario del proyecto en Configuración › General**: una línea por término, `de → a`, con `→`, `->` o `=>` como separadores (`=` queda fuera a propósito). Se guarda entre sesiones, enseña cuántos términos entendió y qué líneas no, y trae una vista previa en vivo para probar una frase antes de gastar un trabajo. Se aplica a la transcripción, no a la traducción. Ver D-086.
 - **La versión se lee al pie de Configuración › General**, junto a los dos botones de soporte, y se puede seleccionar y copiar. Sale de `app.getVersion()` por el canal `app:version`, nunca escrita a mano. También viaja en la cabecera del registro exportado y en el informe de diagnóstico, que son los dos archivos que salen de la máquina cuando alguien reporta un fallo. Hasta el 23 de agosto de 2026 no aparecía en ninguna parte y un informe de fallo no se podía atar a una compilación (ver D-081).
 
 Pendiente de producto:

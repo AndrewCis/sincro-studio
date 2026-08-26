@@ -121,6 +121,12 @@ export interface UiCopy {
   interfaceLanguageHint: string;
   audioLanguageHint: string;
   localProcessing: string;
+  glossaryTitle: string;
+  glossaryHint: string;
+  glossaryPlaceholder: string;
+  glossaryCount: string;
+  glossaryProblems: string;
+  glossaryPreviewLabel: string;
   localPreferenceHint: string;
   saveSettings: string;
   startingLocalJob: string;
@@ -155,6 +161,11 @@ const en: UiCopy = {
   reviewHint: "These are reading-speed warnings; the SRT has no overlaps.", stepFailed: "This step could not be completed", back: "Back",
   preferences: "Preferences", closeSettings: "Close settings", interfaceLanguageHint: "Changes the Sincro Studio interface. Audio language remains independent.",
   audioLanguageHint: "Cohere transcribes and Qwen aligns using this language. Automatic detection is not used.", localProcessing: "Local processing",
+    glossaryTitle: "Project glossary",
+    glossaryHint: "One term per line, as «what it says → what it should say». Applied exactly as written, before composing: nothing is rewritten on its own.",
+    glossaryPlaceholder: "coeur → Cohere\nsincro studio → Sincro Studio\n# a hash starts a comment",
+    glossaryCount: "Terms", glossaryProblems: "Unreadable lines",
+    glossaryPreviewLabel: "Preview",
   localPreferenceHint: "These preferences are stored on this computer and contain no credentials.", saveSettings: "Save settings",
   startingLocalJob: "Starting local job", previewText: "Ecuadorian cocoa transforms knowledge, work and the future. Every word appears exactly as it will in the final SRT file."
 };
@@ -187,6 +198,11 @@ const es: UiCopy = {
   reviewHint: "Son avisos de velocidad de lectura; el SRT no tiene solapamientos.", stepFailed: "No se pudo completar el paso", back: "Volver",
   preferences: "Preferencias", closeSettings: "Cerrar configuración", interfaceLanguageHint: "Cambia la interfaz de Sincro Studio. El idioma del audio permanece independiente.",
   audioLanguageHint: "Cohere transcribe y Qwen alinea usando este idioma. No se realiza detección automática.", localProcessing: "Procesamiento local",
+    glossaryTitle: "Glosario del proyecto",
+    glossaryHint: "Un término por línea, como «lo que dice → lo que debe decir». Se aplica tal cual, antes de componer: nada se reescribe solo.",
+    glossaryPlaceholder: "coeur → Cohere\nsincro studio → Sincro Studio\n# la almohadilla abre un comentario",
+    glossaryCount: "Términos", glossaryProblems: "Líneas ilegibles",
+    glossaryPreviewLabel: "Vista previa",
   localPreferenceHint: "Estas preferencias se guardan en este equipo y no contienen credenciales.", saveSettings: "Guardar configuración",
   startingLocalJob: "Iniciando trabajo local", previewText: "El cacao ecuatoriano transforma conocimiento, trabajo y futuro. Cada palabra aparece exactamente como quedará en el archivo SRT final."
 };
@@ -219,6 +235,11 @@ const de: UiCopy = {
   reviewHint: "Dies sind Lesegeschwindigkeitswarnungen; die SRT enthält keine Überlappungen.", stepFailed: "Dieser Schritt konnte nicht abgeschlossen werden", back: "Zurück",
   preferences: "Präferenzen", closeSettings: "Einstellungen schließen", interfaceLanguageHint: "Ändert die Oberfläche von Sincro Studio. Die Audiosprache bleibt unabhängig.",
   audioLanguageHint: "Cohere transkribiert und Qwen richtet mit dieser Sprache aus. Es gibt keine automatische Erkennung.", localProcessing: "Lokale Verarbeitung",
+    glossaryTitle: "Projektglossar",
+    glossaryHint: "Ein Begriff pro Zeile, als «was gesagt wird → was stehen soll». Wird genau so angewendet, vor dem Setzen: nichts wird von selbst umgeschrieben.",
+    glossaryPlaceholder: "coeur → Cohere\nsincro studio → Sincro Studio\n# die Raute beginnt einen Kommentar",
+    glossaryCount: "Begriffe", glossaryProblems: "Unlesbare Zeilen",
+    glossaryPreviewLabel: "Vorschau",
   localPreferenceHint: "Diese Einstellungen werden auf diesem Computer gespeichert und enthalten keine Zugangsdaten.", saveSettings: "Einstellungen speichern",
   startingLocalJob: "Lokaler Auftrag wird gestartet", previewText: "Ecuadorianischer Kakao verwandelt Wissen, Arbeit und Zukunft. Jedes Wort erscheint genau wie in der endgültigen SRT-Datei."
 };
@@ -251,6 +272,11 @@ const fr: UiCopy = {
   reviewHint: "Ce sont des alertes de vitesse de lecture ; le SRT ne comporte aucun chevauchement.", stepFailed: "Cette étape n’a pas pu être terminée", back: "Retour",
   preferences: "Préférences", closeSettings: "Fermer les paramètres", interfaceLanguageHint: "Modifie l’interface de Sincro Studio. La langue audio reste indépendante.",
   audioLanguageHint: "Cohere transcrit et Qwen aligne avec cette langue. La détection automatique n’est pas utilisée.", localProcessing: "Traitement local",
+    glossaryTitle: "Glossaire du projet",
+    glossaryHint: "Un terme par ligne, sous la forme «ce qui est dit → ce qu'il faut écrire». Appliqué tel quel, avant la composition : rien n'est réécrit tout seul.",
+    glossaryPlaceholder: "coeur → Cohere\nsincro studio → Sincro Studio\n# le dièse ouvre un commentaire",
+    glossaryCount: "Termes", glossaryProblems: "Lignes illisibles",
+    glossaryPreviewLabel: "Aperçu",
   localPreferenceHint: "Ces préférences sont stockées sur cet ordinateur et ne contiennent aucun identifiant.", saveSettings: "Enregistrer les paramètres",
   startingLocalJob: "Démarrage du traitement local", previewText: "Le cacao équatorien transforme le savoir, le travail et l’avenir. Chaque mot apparaît exactement comme dans le fichier SRT final."
 };
@@ -283,6 +309,11 @@ const it: UiCopy = {
   reviewHint: "Sono avvisi sulla velocità di lettura; il SRT non presenta sovrapposizioni.", stepFailed: "Non è stato possibile completare questo passaggio", back: "Indietro",
   preferences: "Preferenze", closeSettings: "Chiudi impostazioni", interfaceLanguageHint: "Cambia l’interfaccia di Sincro Studio. La lingua audio rimane indipendente.",
   audioLanguageHint: "Cohere trascrive e Qwen allinea usando questa lingua. Il rilevamento automatico non viene utilizzato.", localProcessing: "Elaborazione locale",
+    glossaryTitle: "Glossario del progetto",
+    glossaryHint: "Un termine per riga, come «quel che dice → quel che deve dire». Applicato così com'è, prima di comporre: niente si riscrive da solo.",
+    glossaryPlaceholder: "coeur → Cohere\nsincro studio → Sincro Studio\n# il cancelletto apre un commento",
+    glossaryCount: "Termini", glossaryProblems: "Righe illeggibili",
+    glossaryPreviewLabel: "Anteprima",
   localPreferenceHint: "Queste preferenze vengono salvate su questo computer e non contengono credenziali.", saveSettings: "Salva impostazioni",
   startingLocalJob: "Avvio elaborazione locale", previewText: "Il cacao ecuadoriano trasforma conoscenza, lavoro e futuro. Ogni parola appare esattamente come nel file SRT finale."
 };
@@ -315,6 +346,11 @@ const pt: UiCopy = {
   reviewHint: "São avisos de velocidade de leitura; o SRT não tem sobreposições.", stepFailed: "Não foi possível concluir esta etapa", back: "Voltar",
   preferences: "Preferências", closeSettings: "Fechar configurações", interfaceLanguageHint: "Altera a interface do Sincro Studio. O idioma do áudio permanece independente.",
   audioLanguageHint: "O Cohere transcreve e o Qwen alinha usando este idioma. A detecção automática não é usada.", localProcessing: "Processamento local",
+    glossaryTitle: "Glossário do projeto",
+    glossaryHint: "Um termo por linha, como «o que diz → o que deve dizer». Aplicado tal e qual, antes de compor: nada se reescreve sozinho.",
+    glossaryPlaceholder: "coeur → Cohere\nsincro studio → Sincro Studio\n# o cardinal abre um comentário",
+    glossaryCount: "Termos", glossaryProblems: "Linhas ilegíveis",
+    glossaryPreviewLabel: "Pré-visualização",
   localPreferenceHint: "Estas preferências são salvas neste computador e não contêm credenciais.", saveSettings: "Salvar configurações",
   startingLocalJob: "Iniciando processamento local", previewText: "O cacau equatoriano transforma conhecimento, trabalho e futuro. Cada palavra aparece exatamente como no arquivo SRT final."
 };
@@ -347,6 +383,11 @@ const ja: UiCopy = {
   reviewHint: "読み速度に関する警告です。SRTに重なりはありません。", stepFailed: "この手順を完了できませんでした", back: "戻る",
   preferences: "環境設定", closeSettings: "設定を閉じる", interfaceLanguageHint: "Sincro Studioの表示言語を変更します。音声言語とは別に設定できます。",
   audioLanguageHint: "Cohereが文字起こしし、Qwenがこの言語で整列します。自動検出は使用しません。", localProcessing: "ローカル処理",
+    glossaryTitle: "プロジェクト用語集",
+    glossaryHint: "1行に1語、「聞こえたまま → 正しい表記」の形式で。組版の前にそのまま適用されます。勝手に書き換えることはありません。",
+    glossaryPlaceholder: "coeur → Cohere\nsincro studio → Sincro Studio\n# 番号記号でコメント",
+    glossaryCount: "用語", glossaryProblems: "読めない行",
+    glossaryPreviewLabel: "プレビュー",
   localPreferenceHint: "設定はこのコンピューターに保存され、認証情報は含まれません。", saveSettings: "設定を保存",
   startingLocalJob: "ローカル処理を開始中", previewText: "エクアドルのカカオは、知識、仕事、未来を変えます。各単語は最終SRTファイルとまったく同じように表示されます。"
 };
@@ -379,6 +420,11 @@ const ko: UiCopy = {
   reviewHint: "읽기 속도 경고이며 SRT에는 겹침이 없습니다.", stepFailed: "이 단계를 완료할 수 없습니다", back: "뒤로",
   preferences: "환경설정", closeSettings: "설정 닫기", interfaceLanguageHint: "Sincro Studio 인터페이스를 변경합니다. 오디오 언어와는 별도로 설정됩니다.",
   audioLanguageHint: "Cohere가 전사하고 Qwen이 이 언어로 정렬합니다. 자동 감지는 사용하지 않습니다.", localProcessing: "로컬 처리",
+    glossaryTitle: "프로젝트 용어집",
+    glossaryHint: "한 줄에 한 항목씩 «들린 대로 → 표기할 대로» 형식으로. 조판 전에 그대로 적용되며, 임의로 다시 쓰지 않습니다.",
+    glossaryPlaceholder: "coeur → Cohere\nsincro studio → Sincro Studio\n# 우물 정 기호는 주석",
+    glossaryCount: "항목", glossaryProblems: "읽을 수 없는 줄",
+    glossaryPreviewLabel: "미리 보기",
   localPreferenceHint: "이 설정은 컴퓨터에 저장되며 자격 증명을 포함하지 않습니다.", saveSettings: "설정 저장",
   startingLocalJob: "로컬 작업 시작 중", previewText: "에콰도르 카카오는 지식과 노동, 미래를 변화시킵니다. 모든 단어는 최종 SRT 파일과 똑같이 표시됩니다."
 };
@@ -411,6 +457,11 @@ const zh: UiCopy = {
   reviewHint: "这些是阅读速度警告；SRT没有重叠。", stepFailed: "无法完成此步骤", back: "返回",
   preferences: "偏好设置", closeSettings: "关闭设置", interfaceLanguageHint: "更改Sincro Studio界面语言。音频语言可独立设置。",
   audioLanguageHint: "Cohere使用此语言转录，Qwen使用此语言对齐。不使用自动检测。", localProcessing: "本地处理",
+    glossaryTitle: "项目术语表",
+    glossaryHint: "每行一条，格式为「听到的 → 应写成的」。在排版前原样应用，不会自行改写任何内容。",
+    glossaryPlaceholder: "coeur → Cohere\nsincro studio → Sincro Studio\n# 井号开始注释",
+    glossaryCount: "术语", glossaryProblems: "无法解析的行",
+    glossaryPreviewLabel: "预览",
   localPreferenceHint: "这些设置保存在此电脑上，不包含任何凭据。", saveSettings: "保存设置",
   startingLocalJob: "正在启动本地任务", previewText: "厄瓜多尔可可改变着知识、工作与未来。每个词都会与最终SRT文件中的显示完全一致。"
 };

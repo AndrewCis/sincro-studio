@@ -28,6 +28,7 @@ import {
   type LocalProviderOptions
 } from "../../../packages/providers/src/index.js";
 import { composeSubtitles } from "../../../packages/subtitle-core/src/index.js";
+import { applyGlossary } from "../../../packages/subtitle-core/src/glossary.js";
 import type {
   DesktopJobProgress,
   DesktopJobResult,
@@ -299,7 +300,27 @@ export async function runLocalDesktopJob(
   // siempre, con sus milisegundos o con los del compositor. El armado vive en `subtitleConfigForJob`
   // para que este punto —el número que de verdad compone el archivo— esté cubierto por una prueba.
   const config = subtitleConfigForJob(request, inspection, durationMs);
-  const composition = composeSubtitles(result.words, config);
+  /**
+   * **El glosario, antes de componer y nunca después** (P1-04).
+   *
+   * Se aplica sobre las palabras temporizadas para que sobreviva a recomponer: si se aplicara al
+   * texto ya compuesto, el estudio o un cambio de caracteres por línea lo desharían, porque los dos
+   * vuelven a componer desde las palabras.
+   *
+   * Y se registra lo que cambió. La invariante 6 prohíbe reescrituras automáticas; un glosario es lo
+   * contrario —una lista del usuario aplicada de forma determinista— pero sólo si se puede ver qué
+   * hizo. Un reemplazo silencioso es indistinguible de un modelo opinando por su cuenta.
+   */
+  const glosario = applyGlossary(result.words, request.glossary ?? []);
+  for (const cambio of glosario.changes) {
+    log.record({
+      stage: "composing",
+      event: "glossary_applied",
+      detail: `«${cambio.from}» → «${cambio.to}» ${cambio.count} ${cambio.count === 1 ? "vez" : "veces"}`,
+      data: { from: cambio.from, to: cambio.to, count: cambio.count }
+    });
+  }
+  const composition = composeSubtitles(glosario.words, config);
   const srtPath = request.outputFormat === "text" && !request.exportSettings.embedSubtitles
     ? null
     : join(outputDirectory, "local.srt");

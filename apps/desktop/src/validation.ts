@@ -10,6 +10,7 @@ import {
   isTranslationLanguage
 } from "../../../packages/translation-core/src/index.js";
 import { isTranscriptionPrecision } from "../../../packages/provider-contracts/src/index.js";
+import { MAXIMUM_GLOSSARY_ENTRIES, MAXIMUM_GLOSSARY_TERM_LENGTH } from "../../../packages/subtitle-core/src/glossary.js";
 import {
   FRAME_RATE_RANGE,
   isMinGapMode,
@@ -135,6 +136,34 @@ export function validateStartLocalJobRequest(value: unknown): StartLocalJobReque
   if (request.exportSettings.exportText !== undefined && typeof request.exportSettings.exportText !== "boolean") {
     throw new TypeError("La opción de exportar texto no es válida.");
   }
+  /**
+   * El glosario (P1-04). Se valida entrada a entrada porque lo escribe una persona y llega por el
+   * puente: el tipo describe lo que se espera, no lo que llega.
+   *
+   * **Un término vacío se rechaza y un destino vacío no**: el destino vacío es la forma de borrar
+   * una muletilla, y es deliberado; un origen vacío casaría con todo.
+   */
+  if (request.glossary !== undefined) {
+    if (!Array.isArray(request.glossary)) throw new TypeError("El glosario no es válido.");
+    if (request.glossary.length > MAXIMUM_GLOSSARY_ENTRIES) {
+      throw new RangeError(`El glosario admite ${MAXIMUM_GLOSSARY_ENTRIES} términos como máximo.`);
+    }
+    for (const entrada of request.glossary) {
+      if (typeof entrada !== "object" || entrada === null) throw new TypeError("El glosario no es válido.");
+      const { from, to, caseSensitive } = entrada as unknown as Record<string, unknown>;
+      if (typeof from !== "string" || from.trim().length === 0) {
+        throw new TypeError("Un término del glosario no tiene qué buscar.");
+      }
+      if (typeof to !== "string") throw new TypeError("Un término del glosario no tiene reemplazo.");
+      if (from.length > MAXIMUM_GLOSSARY_TERM_LENGTH || to.length > MAXIMUM_GLOSSARY_TERM_LENGTH) {
+        throw new RangeError(`Un término del glosario pasa de ${MAXIMUM_GLOSSARY_TERM_LENGTH} caracteres.`);
+      }
+      if (caseSensitive !== undefined && typeof caseSensitive !== "boolean") {
+        throw new TypeError("La distinción de mayúsculas del glosario no es válida.");
+      }
+    }
+  }
+
   /**
    * Los formatos profesionales (P1-16). Se validan uno a uno y no como grupo porque cada uno es una
    * casilla independiente en la interfaz, y porque `undefined` tiene que seguir significando «no» para

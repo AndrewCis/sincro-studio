@@ -731,6 +731,34 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-086 — El glosario sustituye palabras, no reescribe frases: por qué eso no rompe el invariante 6
+
+**Fecha:** 26 de agosto de 2026. **Estado:** implementado, probado con once pruebas y verificado en la aplicación viva. Cubre la mitad de glosario de P1-04; la persistencia de proyecto y la recomposición no destructiva siguen pendientes.
+
+**El invariante 6 prohíbe que un LLM reescriba la transcripción por su cuenta, y esto no es eso.** La distinción no es de tamaño sino de naturaleza, y merece quedar escrita porque la próxima persona que lea «se cambia el texto transcrito» va a mirar el invariante con razón. Un glosario cumple las cuatro condiciones que lo separan:
+
+- **Es determinista.** La misma entrada da la misma salida siempre. No hay modelo, ni temperatura, ni nada que decida.
+- **Lo escribe el usuario.** Las reglas no se infieren de nada: se teclean una por línea.
+- **No hay nada implícito.** Sólo se cambia lo que está escrito en el glosario, tal cual, y nada más.
+- **No es silencioso.** Cada sustitución deja su línea en el registro del trabajo con el término, el reemplazo y cuántas veces se aplicó.
+
+Quítale cualquiera de las cuatro y sí sería una reescritura automática. Ese es el listón para lo que venga después.
+
+**Se aplica sobre las palabras con sus tiempos, antes de componer**, no sobre el SRT ya escrito. Es lo que hace que el cambio no descuadre nada: un término de varias palabras se funde en una sola que abarca desde el comienzo de la primera hasta el final de la última, y el resto de la línea conserva sus tiempos intactos. Hacerlo después, con una búsqueda y reemplazo sobre el archivo, habría dejado los tiempos hablando de un texto que ya no está.
+
+**El signo igual no es un separador.** Se aceptan `→`, `->` y `=>`, y `=` se dejó fuera a propósito: aparece dentro de fórmulas, de nombres de archivo y de código, y un glosario que parta `x=y` por la mitad convierte una línea legítima en una regla que nadie escribió. Lo que no se entiende no se descarta callando: el número de línea sale en pantalla.
+
+**Gana el término más largo.** Con `estudio → Estudio` y `sincro studio → Sincro Studio` presentes a la vez, la frase completa se lleva la coincidencia. Es la única resolución que no obliga al usuario a ordenar sus propias reglas.
+
+**Un reemplazo vacío borra.** `eh → ` es la forma corta de quitar muletillas, y salió gratis de tratar el destino vacío como válido mientras el origen no lo sea.
+
+**Y dos defectos que sólo se ven mirando la aplicación encendida**, los dos de la misma familia que ya cazó la revisión de las casillas de exportación:
+
+- **«1 líneas ilegibles».** El número y el nombre concordaban mal en cuanto había uno solo. Se resuelve como ya lo hace la cabecera de la cola —nombre, dos puntos, número— y así no hay concordancia que fallar en ninguno de los nueve idiomas, incluidos los tres que no tienen plural. La alternativa, dos formas por idioma, eran dieciocho textos más para lo mismo.
+- **La caja del glosario salía blanca en el tema oscuro.** La regla que da color a los campos de Configuración nombra `input` y `select`, y un `textarea` no es ninguno de los dos: se quedaba con el blanco de fábrica del navegador dentro de un panel oscuro. Medido: texto negro sobre blanco donde todo lo demás era claro sobre `#1b201c`. Ahora comparte los colores de los demás campos en los dos temas, 14,95:1 en claro y 14,59:1 en oscuro.
+
+**Lo que todavía NO hace:** el glosario no viaja al traductor. Si se traduce, los términos vuelven a salir como el traductor quiera. Queda anotado aquí para que no se dé por hecho al leer que «hay glosario».
+
 ## D-085 — La pausa real es un estado, no un botón: P1-01
 
 **Fecha:** 26 de agosto de 2026. **Estado:** implementado, probado y verificado en la aplicación viva.

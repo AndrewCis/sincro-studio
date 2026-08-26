@@ -100,6 +100,7 @@ import {
   type MinGapMode
 } from "../../../packages/subtitle-core/src/index.js";
 import { deliveryFormatsForFrameRate } from "../../../packages/subtitle-core/src/delivery-formats.js";
+import { parseGlossary, previewGlossary } from "../../../packages/subtitle-core/src/glossary.js";
 import {
   DEFAULT_TRANSCRIPTION_PRECISION,
   LOCAL_ENGINE_OBSERVED_RUNNING_FLOOR_MIB,
@@ -333,6 +334,16 @@ export function App() {
   const [exportAss, setExportAss] = useState(() => localStorage.getItem("sincro.exportAss") === "true");
   /** La pista de audio original (P1-06). No sale de la transcripcion sino del medio. */
   const [exportAudio, setExportAudio] = useState(() => localStorage.getItem("sincro.exportAudio") === "true");
+  /**
+   * El glosario del proyecto (P1-04), tal y como lo escribio el usuario.
+   *
+   * Se guarda el TEXTO y no las entradas ya leidas: asi el usuario recupera exactamente lo que
+   * escribio --sus comentarios, su orden, sus lineas a medias-- en vez de una version normalizada
+   * que no reconoce. Las entradas se derivan al vuelo.
+   */
+  const [glossaryText, setGlossaryText] = useState(() => localStorage.getItem("sincro.glossary") ?? "");
+  /** La linea de prueba de la vista previa. No se guarda: es un banco, no un ajuste. */
+  const [glossaryPreview, setGlossaryPreview] = useState("");
   const [exportPreset, setExportPreset] = useState<ExportPreset>(() => {
     const saved = localStorage.getItem("sincro.exportPreset");
     return saved === "files" || saved === "all" || saved === "custom" ? saved : "subtitles";
@@ -508,6 +519,9 @@ export function App() {
    * que usa la exportación, importada del núcleo: dos copias de estas reglas acabarían ofreciendo una
    * casilla que el proceso principal rechaza.
    */
+  /** El glosario leido, con sus problemas, para poder ensenar ambas cosas sin releerlo en cada render. */
+  const glossary = useMemo(() => parseGlossary(glossaryText), [glossaryText]);
+
   const formatosAdmitidos = useMemo(
     () => deliveryFormatsForFrameRate(resolvedMinGap.frameRate),
     [resolvedMinGap.frameRate]
@@ -889,6 +903,7 @@ export function App() {
   useEffect(() => localStorage.setItem("sincro.exportStl", String(exportStl)), [exportStl]);
   useEffect(() => localStorage.setItem("sincro.exportAss", String(exportAss)), [exportAss]);
   useEffect(() => localStorage.setItem("sincro.exportAudio", String(exportAudio)), [exportAudio]);
+  useEffect(() => localStorage.setItem("sincro.glossary", glossaryText), [glossaryText]);
   useEffect(() => localStorage.setItem("sincro.exportPreset", exportPreset), [exportPreset]);
 
   useEffect(() => {
@@ -943,6 +958,10 @@ export function App() {
       // tiene que transcribirse con lo que se decidió ayer, aunque hoy el ajuste esté en otra cosa.
       precision,
       precisionFallback,
+      // Una instantanea de lo que hay AHORA: el trabajo se reanudara con este glosario aunque el
+      // usuario lo cambie despues. Vacio se omite, para que una peticion sin glosario siga siendo
+      // identica a las de antes de que esto existiera.
+      ...(glossary.entries.length > 0 ? { glossary: glossary.entries } : {}),
       exportSettings: {
         destination: exportDestination,
         exportSrt,
@@ -2305,6 +2324,43 @@ export function App() {
               <small>{precisionCopy.fallbackHint}</small>
             </label>
             <div className="settings-info"><Icon name="lock"/><span><strong>{copy.localProcessing}</strong><small>{copy.localPreferenceHint}</small></span></div>
+            {/**
+              * El glosario del proyecto (P1-04). Va en General y no en Exportación porque no decide
+              * en qué archivo sale el texto sino **qué dice**, que es una decisión de contenido.
+              *
+              * Se enseñan tres cosas y las tres importan: cuántos términos leyó, cuántas líneas no
+              * pudo leer —una línea mal escrita que desaparece en silencio es peor que una que se
+              * queja— y una vista previa, que es lo que permite comprobar un término sin volver a
+              * transcribir una hora de audio.
+              */}
+            <fieldset className="glossary-setting">
+              <legend>{copy.glossaryTitle}</legend>
+              <p>{copy.glossaryHint}</p>
+              <textarea
+                className="glossary-input"
+                rows={6}
+                spellCheck={false}
+                value={glossaryText}
+                placeholder={copy.glossaryPlaceholder}
+                onChange={(event) => setGlossaryText(event.target.value)}
+              />
+              <div className="glossary-summary">
+                <span>{copy.glossaryCount}: {glossary.entries.length}</span>
+                {glossary.problems.length > 0 && <span className="glossary-problems">
+                  {copy.glossaryProblems}: {glossary.problems.length} ({glossary.problems.map((problema) => problema.line).join(", ")})
+                </span>}
+              </div>
+              {glossary.entries.length > 0 && <label className="glossary-preview">
+                <span>{copy.glossaryPreviewLabel}</span>
+                <input
+                  type="text"
+                  value={glossaryPreview}
+                  onChange={(event) => setGlossaryPreview(event.target.value)}
+                  placeholder={copy.glossaryPlaceholder.split("\n")[0]}
+                />
+                <output>{previewGlossary(glossaryPreview, glossary.entries)}</output>
+              </label>}
+            </fieldset>
             <div className="diagnostics-setting">
               <span className="diagnostics-icon"><Icon name="file"/></span>
               <span><strong>{diagnosticsCopy.title}</strong><small>{diagnosticsCopy.description}</small>{diagnosticMessage && <em>{diagnosticMessage}</em>}</span>

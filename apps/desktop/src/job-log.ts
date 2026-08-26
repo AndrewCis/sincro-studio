@@ -130,6 +130,11 @@ export type JobLogEventName =
   | "block_completed"
   | "block_failed"
   | "checkpoint_written"
+  // El glosario del usuario, uno por termino aplicado (P1-04). Va al registro porque la invariante 6
+  // prohibe reescrituras automaticas: un glosario es lo contrario --una lista suya, determinista--
+  // pero solo si se puede ver que hizo. Un reemplazo que no deja rastro es indistinguible de un
+  // modelo opinando por su cuenta.
+  | "glossary_applied"
   | "memory_retry"
   // Los dos peldaños que no son reintentos: bajar los bits cambia el texto que se entrega, y
   // arrancar con menos memoria de la que pide la precisión explica por qué el trabajo tardó el

@@ -9,6 +9,7 @@ import type {
   QcReport
 } from "../../../packages/subtitle-core/src/index.js";
 import type { TranscriptionPrecision } from "../../../packages/provider-contracts/src/index.js";
+import type { GlossaryEntry } from "../../../packages/subtitle-core/src/glossary.js";
 import type {
   LocalEngineLauncher,
   LocalEngineMemoryReport
@@ -160,6 +161,17 @@ export interface StartLocalJobRequest {
    * instrucción de cerrar ese NLE: es desde donde se lanzó.
    */
   launchedFrom?: LocalEngineLauncher;
+  /**
+   * Glosario del proyecto aplicado a esta transcripción (P1-04).
+   *
+   * Viaja **dentro de la petición** y no se lee del ajuste al ejecutar, por el mismo motivo que la
+   * precisión: un trabajo encolado se reanuda con el glosario con el que se encoló. Si se leyera al
+   * ejecutar, cambiar un término dejaría media cola compuesta con un criterio y la otra media con
+   * otro, sin que nada lo dijera.
+   *
+   * Ausente es «ninguno», y ninguno no cambia una sola letra (invariante 6).
+   */
+  glossary?: GlossaryEntry[];
   exportSettings: ExportSettings;
 }
 
