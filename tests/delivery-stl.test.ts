@@ -412,3 +412,59 @@ test("una fecha del GSI que no sea AAMMDD se rechaza", () => {
 test("la serialización es determinista", () => {
   assert.deepEqual([...serializeStl(CUES, PAL)], [...serializeStl(CUES, PAL)]);
 });
+
+test("una fila demasiado larga nombra el subtitulo, no un campo de cabecera", () => {
+  /**
+   * El campo MNC del GSI son dos digitos, asi que una fila de mas de 99 caracteres no se puede
+   * declarar y el archivo no se puede escribir. Fallar es correcto; lo que no lo era es el mensaje:
+   * lo lanzaba `putNumber` hablando de «el campo MNC del GSI», que no le dice nada a quien tiene que
+   * arreglarlo y ni siquiera decia QUE subtitulo mirar.
+   *
+   * El caso llega solo: P1-14 existe justo para abrir la entrega de otra casa y medirla, y un SRT
+   * ajeno con una linea larga sin partir es lo mas normal del mundo.
+   */
+  const error = (() => {
+    try {
+      serializeStl([
+        { id: 1, startMs: 0, endMs: 1_000, lines: ["corta"] },
+        { id: 2, startMs: 2_000, endMs: 3_000, lines: ["a".repeat(105)] }
+      ], { frameRate: 25 });
+      return null;
+    } catch (motivo) { return motivo as Error; }
+  })();
+  assert.ok(error, "una fila de 105 caracteres no se puede escribir en EBU-STL");
+  assert.match(error.message, /subtitulo 2|subtítulo 2/u, "tiene que decir CUAL es el subtitulo");
+  assert.match(error.message, /105/u, "y cuanto mide de mas");
+  assert.ok(!/MNC/u.test(error.message), "nombrar el campo de cabecera no ayuda a quien lo arregla");
+
+  // Y 99 justos si entran: el limite es el del campo, no una redondez elegida a ojo.
+  assert.doesNotThrow(() => serializeStl(
+    [{ id: 1, startMs: 0, endMs: 1_000, lines: ["a".repeat(99)] }],
+    { frameRate: 25 }
+  ));
+});
+
+test("un subtitulo antes del inicio de programa se rechaza en vez de entregarse", () => {
+  /**
+   * El TCP del GSI y los codigos de tiempo de cada TTI viven en la MISMA linea de tiempo. Declarar
+   * un arranque a las 10 h con el primer cue en 00:00:01:00 describe un archivo imposible: el
+   * subtitulo cae diez horas antes de que empiece el programa.
+   *
+   * Nadie lo comprobaba. El archivo salia y la incoherencia la descubria la emisora, que es el
+   * peor sitio y el mas tarde. Lo encontro la lente de especificacion del 23 de agosto de 2026.
+   */
+  const cues = [{ id: 1, startMs: 1_000, endMs: 3_000, lines: ["Hola"] }];
+  assert.throws(
+    () => serializeStl(cues, { frameRate: 25, startOfProgrammeMs: 36_000_000 }),
+    /antes de que empiece/u
+  );
+
+  // Con los cues ya desplazados a esa linea, el archivo sale: es la forma correcta de entregarlo.
+  assert.doesNotThrow(() => serializeStl(
+    [{ id: 1, startMs: 36_001_000, endMs: 36_003_000, lines: ["Hola"] }],
+    { frameRate: 25, startOfProgrammeMs: 36_000_000 }
+  ));
+
+  // Y sin declarar arranque no hay nada que comprobar: es el caso de siempre.
+  assert.doesNotThrow(() => serializeStl(cues, { frameRate: 25 }));
+});

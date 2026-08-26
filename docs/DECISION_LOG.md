@@ -731,6 +731,33 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-084 — Cerrar lo que quedaba vivo de la auditoría, y una decisión vieja que cayó de paso
+
+**Fecha:** 25 de agosto de 2026. **Estado:** los cinco hallazgos comprobados uno a uno antes de tocar nada, arreglados y con prueba.
+
+**Se verificaron ejecutando, no leyendo**, porque un hallazgo de un agente es una afirmación:
+
+```text
+joinTokens(["こんにちは","。","元気"])  →  "こんにちは 。 元気"
+TTML con U+FFFE y U+FFFF             →  salen crudos
+STL con una fila de 105 caracteres   →  «El campo MNC del GSI son 2 dígitos…»
+encodeIso6937("—Hola")               →  no falla; primer byte 0xD0
+```
+
+**1. La puntuación del este de Asia reintroducía los espacios que P1-20 quitó.** `。`, `，` y `「` son `Script=Common` —no pertenecen a ninguna escritura, igual que la coma latina—, así que en cuanto el alineador los devuelve como token **suelto**, la regla no encontraba escritura a ninguno de sus dos lados y caía al espacio. La prueba de P1-20 cubría el punto **pegado** al token, y por eso la suite no lo veía.
+
+Se arregla haciendo que un token sin escritura propia **herede la del contexto**, en vez de listar la puntuación signo a signo —una lista así se queda corta el día que aparezca un signo nuevo—. Y se mira también hacia adelante, porque en japonés un diálogo empieza por `「` y sin eso el cue salía con un espacio detrás de la comilla.
+
+**Y esto tumbó una limitación declarada, sin buscarlo.** El compositor escribía «東京 2026 年» porque una cifra tampoco declara escritura; el comentario de la prueba lo llamaba «el lado conservador» y admitía que la forma correcta es «東京2026年». Con la herencia, las cifras entran por la misma regla y salen pegadas. **Se acepta a propósito** en vez de añadir una excepción para los dígitos: el propio comentario que se sustituye ya decía cuál era la forma buena. La frontera que sí conserva el espacio sigue siendo la de dos escrituras que existen y se escriben distinto —«世界otra» no es una palabra en ninguna de las dos—.
+
+**2. Los no-caracteres de XML se escapaban del filtro.** `U+FFFE`, `U+FFFF` y el bloque `FDD0–FDEF` no son caracteres XML válidos y un parser estricto **aborta el documento entero**: no se pierde ese cue, se pierde la entrega. El módulo ya neutralizaba controles y sustitutos sueltos —y su propio comentario describía exactamente este modo de fallo— pero le faltaba la tercera clase.
+
+**3. Una fila demasiado larga nombraba un campo de cabecera.** El MNC del GSI son dos dígitos, así que una fila de más de 99 caracteres no se puede declarar y el archivo no se puede escribir; **fallar es correcto**. Lo que no lo era es el mensaje: hablaba de «el campo MNC del GSI», que no le dice nada a quien tiene que arreglarlo y ni siquiera decía **qué** subtítulo mirar. Ahora nombra el cue, su longitud y qué hacer. El caso llega solo: P1-14 existe para abrir la entrega de otra casa y medirla.
+
+**4. Un subtítulo podía caer antes del inicio del programa.** El TCP del GSI y los códigos de tiempo de cada TTI viven en la **misma** línea, así que declarar un arranque a las 10 h con el primer cue en 00:00:01:00 describe un archivo imposible. Nadie lo comprobaba: el archivo salía y la incoherencia la descubría la emisora. Ahora se rechaza, y la opción **dice** que los tiempos son absolutos sobre esa línea. No se corrige desplazando porque el módulo no puede distinguir unos cues relativos al medio de unos ya absolutos, y desplazar los segundos rompería una entrega correcta.
+
+**5. Dos comentarios que mentían.** `encodeIso6937` se documentaba como «estricto: falla ante lo que no está en la tabla» y en realidad aplica los equivalentes declarados —la raya de diálogo sale como la barra horizontal 0xD0, que es lo correcto y lo que hace el formato utilizable en español—. Y el DSC se llamaba «indefinido», cuando `"0"` es **subtitulado abierto** en EBU Tech 3264 y el indefinido es el campo en blanco. **El byte era correcto en los dos casos; la etiqueta no.** Un comentario que describe mal lo que hace el código es una trampa para el siguiente que lo lea.
+
 ## D-083 — La pista de audio original ya se puede pedir, y dice cuándo NO es la original
 
 **Fecha:** 24 de agosto de 2026. **Estado:** cableado y probado; casilla verificada en la aplicación viva.

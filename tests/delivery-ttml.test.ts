@@ -365,3 +365,20 @@ test("las extensiones de archivo de cada entrega son las del formato", () => {
   assert.equal(TTML_FILE_EXTENSION, ".ttml");
   assert.equal(ITT_FILE_EXTENSION, ".itt");
 });
+
+test("los no-caracteres de XML se neutralizan, o se pierde la entrega entera", () => {
+  /**
+   * La produccion `Char` de XML 1.0 excluye `#xFFFE` y `#xFFFF` de cada plano, ademas del bloque
+   * `FDD0-FDEF`. Un parser estricto **aborta el documento** al encontrarlos: no se pierde ese cue,
+   * se pierde el archivo. Llegan por la misma puerta que un sustituto suelto —texto recortado a
+   * mitad de un caracter, un pegado desde un editor que no valida— y el modulo ya neutralizaba los
+   * sustitutos y los controles, pero no estos. Lo encontro la lente de robustez.
+   */
+  const xml = serializeTtml([{ startMs: 0, endMs: 1_000, lines: ["hola\uFFFEadios\uFFFF y \uFDD0"] }]);
+  assert.ok(!/[\uFFFE\uFFFF]/u.test(xml), "U+FFFE o U+FFFF salieron crudos al archivo");
+  assert.ok(!/[\uFDD0-\uFDEF]/u.test(xml), "el bloque FDD0-FDEF salio crudo al archivo");
+  // Se sustituyen y no se borran, igual que los sustitutos sueltos: quitar caracteres cambiaria la
+  // longitud de una linea que el informe de QC ya midio.
+  assert.ok(xml.includes("\uFFFD"), "tienen que sustituirse por U+FFFD, no desaparecer");
+  assert.ok(xml.includes("hola") && xml.includes("adios"), "el texto legible se conserva");
+});

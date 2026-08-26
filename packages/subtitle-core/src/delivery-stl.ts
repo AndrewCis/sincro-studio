@@ -12,9 +12,12 @@ import type { SubtitleCue } from "./index.js";
  * Es un subconjunto **declarado**, no una implementación entera a medias. Fuera quedan, a propósito:
  *
  * - **Doble altura, colores, cajas y códigos de teletexto.** Por eso el DSC (código de norma de
- *   presentación) va fijo en `"0"`, «indefinido / subtitulado abierto». Declarar `"1"` o `"2"` sería
- *   afirmar compatibilidad con teletexto nivel 1/2, y un archivo de teletexto necesita los códigos de
- *   caja (0x84/0x85) alrededor de cada fila; sin emitirlos, ese DSC sería mentira.
+ *   presentación) va fijo en `"0"`, que en EBU Tech 3264 es **subtitulado abierto** —y no
+ *   «indefinido», que es el campo en blanco (0x20); el comentario anterior mezclaba los dos—.
+ *   Subtitulado abierto es exactamente lo que este módulo produce: texto plano, sin códigos de caja.
+ *   Declarar `"1"` o `"2"` sería afirmar compatibilidad con teletexto nivel 1/2, y un archivo de
+ *   teletexto necesita los códigos de caja (0x84/0x85) alrededor de cada fila; sin emitirlos, ese DSC
+ *   sería mentira.
  * - **Posicionamiento por cue.** Todos los subtítulos se anclan abajo: la última fila cae en
  *   `bottomRow` y VP se calcula hacia arriba. No hay forma de subir un cue concreto para no tapar un
  *   rótulo.
@@ -67,7 +70,7 @@ export const STL_FRAME_RATES = [25, 30] as const;
 
 export type StlFrameRate = (typeof STL_FRAME_RATES)[number];
 
-/** Norma de presentación declarada: «indefinido / subtitulado abierto». Ver la cabecera del módulo. */
+/** Norma de presentación declarada: **subtitulado abierto**. Ver la cabecera del módulo. */
 export const STL_DISPLAY_STANDARD_CODE = "0";
 
 /** Tabla de caracteres declarada: latín según ISO 6937/2. Las otras cuatro no están implementadas. */
@@ -93,6 +96,9 @@ const STL_EXTENSION_MAX = 0xef;
 
 /** Bloques por subtítulo: 240 de continuación (0x00–0xEF) más el final (0xFF). */
 const STL_MAX_BLOCKS_PER_SUBTITLE = STL_EXTENSION_MAX + 2;
+
+/** Tope de los campos del GSI que son de dos dígitos, como MNC y MNR. */
+const MAX_GSI_TWO_DIGIT = 99;
 
 /** SN es un entero de 16 bits, así que no caben más subtítulos que éstos. */
 const STL_MAX_SUBTITLES = 65_536;
@@ -167,7 +173,19 @@ export interface StlOptions {
   creationDate?: string | undefined;
   revisionDate?: string | undefined;
   revisionNumber?: number | undefined;
-  /** TCP: código de tiempo de inicio de programa. Cero por defecto. */
+  /**
+   * TCP: código de tiempo de inicio de programa. Cero por defecto.
+   *
+   * **Los tiempos de los cues son absolutos sobre esta misma línea de tiempo**, no relativos a ella.
+   * Es lo que significan en EBU Tech 3264, y por eso no se les suma nada: un cue en 1.000 ms sigue
+   * escribiéndose en 00:00:01:00 aunque el programa empiece a las 10 h. Se dice aquí porque lo
+   * natural es suponer lo contrario, y suponerlo produce un archivo que declara que el programa
+   * empieza a las 10 h con todos los subtítulos diez horas antes.
+   *
+   * Quien tenga los cues relativos al medio y quiera entregarlos sobre el arranque de emisión, los
+   * desplaza **antes** de llamar aquí; este módulo no lo hace por su cuenta porque no puede saber
+   * cuál de las dos cosas le están dando, y adivinarlo desplazaría dos veces una entrega ya correcta.
+   */
   startOfProgrammeMs?: number | undefined;
   /** MNC. Ausente se mide sobre el propio archivo, que es lo que el campo dice ser. */
   maxCharactersPerRow?: number | undefined;
@@ -525,9 +543,19 @@ function encodeRow(row: string, mode: StlUnrepresentableMode): EncodedRow {
 }
 
 /**
- * Texto en ISO 6937, estricto: falla ante lo que no está en la tabla.
+ * Texto en ISO 6937. Falla ante lo que no tiene forma de escribirse **y no tiene equivalente**.
  *
- * Se exporta suelto porque es lo que permite avisar **antes** de escribir el archivo —la interfaz
+ * La distinción importa y el comentario anterior la borraba: decía «estricto: falla ante lo que no
+ * está en la tabla», y no es cierto. Los equivalentes de `ISO6937_EQUIVALENTS` **sí** se aplican —la
+ * raya de diálogo `—` sale como la barra horizontal 0xD0, que es lo correcto y lo que hace que el
+ * formato sea utilizable en español— y sólo se falla cuando no hay ni forma directa ni equivalente.
+ *
+ * Lo que esta función **no** devuelve es el informe de esas traducciones, así que quien necesite
+ * saber cuáles se aplicaron tiene que usar `serializeStlWithReport`. Se dice aquí porque la cabecera
+ * del módulo promete que los equivalentes «siempre se avisan», y ésta es la única puerta por la que
+ * salen callados.
+ *
+ * Se exporta suelta porque es lo que permite avisar **antes** de escribir el archivo —la interfaz
  * puede recorrer los cues y enseñar cuáles no se pueden entregar— y porque es lo único de aquí que se
  * puede comprobar byte a byte contra la norma sin montar un STL entero.
  */
@@ -775,6 +803,45 @@ export function serializeStlWithReport(
 
   const measuredCharacters = encoded.reduce((maximum, entry) => Math.max(maximum, entry.maxCharactersPerRow), 0);
   const measuredRows = encoded.reduce((maximum, entry) => Math.max(maximum, entry.rowCount), 0);
+
+  /**
+   * **El límite se comprueba aquí para poder nombrar el cue.**
+   *
+   * El campo MNC del GSI son dos dígitos, así que una fila de más de 99 caracteres no se puede
+   * declarar y el archivo no se puede escribir. Fallar es correcto. Lo que no lo era es el mensaje:
+   * lo lanzaba `putNumber` hablando de «el campo MNC del GSI», que no le dice nada a quien tiene que
+   * arreglarlo y ni siquiera dice **qué** subtítulo mirar.
+   *
+   * Y el caso llega solo: P1-14 existe justo para abrir la entrega de otra casa y medirla, y un SRT
+   * ajeno con una línea larga sin partir es lo más normal del mundo.
+   */
+  /**
+   * **Un subtítulo no puede caer antes de que empiece el programa.**
+   *
+   * El TCP y los códigos de tiempo de cada TTI viven en la misma línea (ver `startOfProgrammeMs`),
+   * así que declarar un arranque a las 10 h con el primer cue en 00:00:01:00 describe un archivo
+   * imposible. Nadie lo comprobaba: el archivo salía, y la incoherencia la descubría la emisora.
+   *
+   * No se corrige desplazando, y el motivo está en la opción: este módulo no puede distinguir unos
+   * cues relativos al medio de unos ya absolutos, y desplazar los segundos los rompería.
+   */
+  const inicioDePrograma = options.startOfProgrammeMs ?? 0;
+  const primerCue = cues[0]?.startMs ?? 0;
+  if (inicioDePrograma > 0 && primerCue < inicioDePrograma) {
+    throw new RangeError(
+      `El programa se declara empezando en ${formatStlTimecode(inicioDePrograma, frameRate)} y el primer `
+      + `subtítulo cae en ${formatStlTimecode(primerCue, frameRate)}, o sea antes de que empiece. Los tiempos `
+      + "de los cues son absolutos sobre esa misma línea: desplázalos antes de exportar o deja el inicio en cero."
+    );
+  }
+
+  if (measuredCharacters > MAX_GSI_TWO_DIGIT) {
+    const culpable = encoded.find((entry) => entry.maxCharactersPerRow === measuredCharacters);
+    throw new RangeError(
+      `El subtítulo ${culpable?.cue.id ?? "?"} tiene una fila de ${measuredCharacters} caracteres y EBU-STL `
+      + `admite ${MAX_GSI_TWO_DIGIT} como máximo por fila. Pártela en dos líneas antes de exportar.`
+    );
+  }
   const gsi = buildGsi(options, frameRate, {
     ttiBlockCount: ttiBlocks.length,
     subtitleCount: cues.length,

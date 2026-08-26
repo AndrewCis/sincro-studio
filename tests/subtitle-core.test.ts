@@ -559,11 +559,22 @@ test("la mezcla de latino y CJK conserva los espacios del tramo latino", () => {
   // único que no pierde información, porque un SRT no sabe expresar el cuarto de cuadratín japonés.
   assert.deepEqual(wrapWords(["Hola", "世界", "otra", "vez"], 42, 2), ["Hola 世界 otra vez"]);
   assert.deepEqual(wrapWords(["世界", "Netflix", "字幕"], 42, 2), ["世界 Netflix 字幕"]);
-  // Limitación conocida, escrita aquí para que se sepa que es una decisión y no un descuido: una
-  // cifra no declara escritura, así que se une con espacio y sale «東京 2026 年» donde el chino
-  // escribiría «東京2026年». Es el lado conservador: un espacio de más se ve y se corrige a mano;
-  // dos palabras de idiomas distintos pegadas, no.
-  assert.deepEqual(wrapWords(["東京", "2026", "年"], 42, 2), ["東京 2026 年"]);
+  /**
+   * **Y una cifra dentro de texto japonés ya sale pegada**, que es como se escribe: «東京2026年».
+   *
+   * Esto era una limitación declarada —el comentario anterior decía que salía «東京 2026 年» y lo
+   * llamaba «el lado conservador»— y se cerró el 25 de agosto de 2026 sin buscarlo: al hacer que un
+   * token sin escritura propia herede la del contexto para arreglar la puntuación suelta, las cifras
+   * entraron por la misma regla. Se acepta a propósito en vez de añadir una excepción para los
+   * dígitos: el propio comentario que se sustituye ya decía cuál era la forma correcta.
+   *
+   * La frontera que **sí** conserva el espacio es la de dos escrituras que existen y se escriben
+   * distinto, que es la de arriba: pegar «世界otra» no es una palabra en ninguna de las dos.
+   */
+  assert.deepEqual(wrapWords(["東京", "2026", "年"], 42, 2), ["東京2026年"]);
+  // Y la cifra entre latino y CJK sigue decidiéndose por lo que la rodea, no por sí misma.
+  assert.deepEqual(wrapWords(["世界", "2026", "Netflix"], 42, 2), ["世界2026 Netflix"]);
+  assert.deepEqual(wrapWords(["Hola", "2026", "世界"], 42, 2), ["Hola 2026 世界"]);
 });
 
 test("una línea china ya no cuenta los espacios que nadie escribe", () => {
@@ -661,4 +672,31 @@ test("un cue releído no gana un espacio que el archivo no tiene", () => {
   // Y el latino conserva el espacio entre líneas, que ahí sí separa dos palabras.
   const latino = parseSrt("1\r\n00:00:01,000 --> 00:00:03,000\r\nPrimera línea\r\nsegunda línea\r\n");
   assert.equal(latino[0]?.text, "Primera línea segunda línea");
+});
+
+test("la puntuacion del este de Asia no reintroduce los espacios que P1-20 quito", () => {
+  /**
+   * El mismo defecto que P1-20, en el mismo idioma, entrando por la puerta de al lado: `。`, `，` y
+   * `「` son `Script=Common` —no pertenecen a ninguna escritura, igual que la coma latina—, asi que
+   * en cuanto el alineador los devuelve como token SUELTO la regla no encontraba escritura a ninguno
+   * de sus dos lados y caia al espacio: `こんにちは 。 元気`.
+   *
+   * La prueba de P1-20 cubria el punto PEGADO al token, asi que la suite no lo veia. Lo encontro la
+   * lente de robustez del 23 de agosto de 2026.
+   */
+  assert.equal(joinTokens(["こんにちは", "。", "元気"]), "こんにちは。元気");
+  assert.equal(joinTokens(["字", "，", "字"]), "字，字");
+  assert.equal(joinTokens(["字", "「", "字", "」"]), "字「字」");
+
+  // Un cue que EMPIEZA por puntuacion no tiene escritura anterior de la que heredar, asi que se
+  // mira hacia adelante. El caso no es raro: en japones un dialogo empieza por `「`.
+  assert.equal(joinTokens(["「", "元気", "」"]), "「元気」");
+
+  // Y el latino NO cambia: lo que rodea a su coma tambien se escribe con espacios.
+  assert.equal(joinTokens(["Hola", ",", "mundo"]), "Hola , mundo");
+  assert.equal(joinTokens(["Hola", "que", "tal"]), "Hola que tal");
+  // El coreano tampoco: separa palabras con espacio aunque parta lineas entre silabas.
+  assert.equal(joinTokens(["안녕", ".", "하세요"]), "안녕 . 하세요");
+  // Y la frontera mixta conserva su espacio, que es la decision de P1-20.
+  assert.equal(joinTokens(["Hola", "世界", "otra"]), "Hola 世界 otra");
 });

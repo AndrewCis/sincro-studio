@@ -861,6 +861,24 @@ function tokensJoinWithoutSpace(left: string, right: string): boolean {
 }
 
 /**
+ * Un token que no declara escritura propia hereda la del texto que lo rodea.
+ *
+ * **La puntuación del este de Asia es `Script=Common`**: `。`, `、`, `，`, `「` y `」` no pertenecen a
+ * ninguna escritura, exactamente igual que la coma latina. Mientras el alineador la devuelva pegada a
+ * su palabra no hay problema, pero en cuanto llega como token suelto —y llega— la regla de arriba no
+ * encuentra escritura en ninguno de sus dos lados y cae al espacio: `こんにちは 。 元気`. Es el mismo
+ * defecto que P1-20 elimina, en el mismo idioma, entrando por la puerta de al lado.
+ *
+ * Heredar del contexto lo resuelve sin listar puntuación signo a signo —una lista así se queda corta
+ * el día que aparezca un signo nuevo— y **no toca el latino**: allí lo que rodea también es latino,
+ * que se escribe con espacios, así que `Hola , mundo` sigue saliendo como salía. Lo que cambia es
+ * sólo lo que ya se escribía seguido.
+ */
+function scriptOfTokenOr(token: string, heredada: string | undefined): string | undefined {
+  return scriptEdgeCharacter(token, "start") === undefined ? heredada : scriptEdgeCharacter(token, "end");
+}
+
+/**
  * Une los tokens de una línea. **Sustituye a `join(" ")` en todo el compositor** (P1-20).
  *
  * El alineador devuelve tokens y el compositor los pegaba siempre con un espacio, así que un cue
@@ -888,10 +906,25 @@ export function joinTokens(tokens: readonly string[]): string {
   const [first, ...rest] = tokens;
   if (first === undefined) return "";
   let joined = first;
-  let previous = first;
+  /**
+   * Se arrastra la última escritura CONOCIDA, no el último token: un token de pura puntuación no
+   * declara ninguna, y sin esta memoria la decisión caería al espacio a los dos lados del signo. Ver
+   * `scriptOfTokenOr`.
+   *
+   * Y si el primer token tampoco la declara se mira hacia adelante, porque el caso no es raro: en
+   * japonés un diálogo empieza por `「`, y sin esto el cue saldría con un espacio detrás de la
+   * comilla de apertura.
+   */
+  let escrituraPrevia = scriptEdgeCharacter(first, "end")
+    ?? tokens.map((token) => scriptEdgeCharacter(token, "start")).find((escritura) => escritura !== undefined);
   for (const token of rest) {
-    joined += tokensJoinWithoutSpace(previous, token) ? token : ` ${token}`;
-    previous = token;
+    const inicio = scriptEdgeCharacter(token, "start") ?? escrituraPrevia;
+    const pegan = inicio !== undefined
+      && escrituraPrevia !== undefined
+      && isSpacelessScriptCharacter(escrituraPrevia)
+      && isSpacelessScriptCharacter(inicio);
+    joined += pegan ? token : ` ${token}`;
+    escrituraPrevia = scriptOfTokenOr(token, escrituraPrevia);
   }
   return joined;
 }

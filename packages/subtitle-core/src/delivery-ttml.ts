@@ -171,6 +171,19 @@ const NTSC_TOLERANCE = 0.02;
  */
 const LONE_SURROGATE = /[\uD800-\uDFFF]/gu;
 
+/**
+ * Los **no-caracteres** que XML 1.0 tampoco admite, y que no son controles ni sustitutos.
+ *
+ * La producción `Char` de XML deja fuera `#xFFFE` y `#xFFFF` de cada plano, y un parser estricto
+ * aborta el documento entero al encontrarlos: no se pierde ese cue, se pierde la entrega. Llegan por
+ * la misma puerta que un sustituto suelto —texto recortado a mitad de un carácter, un pegado desde
+ * un editor que no valida— así que se neutralizan por el mismo sitio.
+ *
+ * Se listan sólo los del plano básico y los `FFFE`/`FFFF` de los planos altos; el bloque
+ * `FDD0–FDEF` también es no-carácter y entra igual, que es una expresión más y ningún riesgo.
+ */
+const XML_NONCHARACTER = /[﷐-﷯￾￿]|[\uD800-\uDBFF][\uDFFE\uDFFF]/gu;
+
 /** Cualquier fin de línea, venga como venga. Dentro de un cue se convierte en `<br/>`, nunca en un salto real. */
 const ANY_LINE_BREAK = /\r\n?|\n/u;
 
@@ -186,7 +199,9 @@ const ANY_LINE_BREAK = /\r\n?|\n/u;
 function xmlSafeText(value: string): string {
   // U+FFFD escrito como escape y no como el carácter: el reemplazo tiene que sobrevivir a que este
   // archivo pase por una herramienta que no respete UTF-8, que es como nacen los mojibake del proyecto.
-  return neutralizeQcControlCharacters(value).replace(LONE_SURROGATE, "\uFFFD");
+  return neutralizeQcControlCharacters(value)
+    .replace(LONE_SURROGATE, "\uFFFD")
+    .replace(XML_NONCHARACTER, "\uFFFD");
 }
 
 /**
