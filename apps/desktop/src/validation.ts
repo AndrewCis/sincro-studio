@@ -376,7 +376,10 @@ export function validateQcCues(value: unknown): DesktopStudioCue[] {
       text,
       lines,
       warningCodes: [],
-      manuallyEdited: cue.manuallyEdited === true
+      manuallyEdited: cue.manuallyEdited === true,
+      // Se conserva la marca que traiga, pero **no cambia nada de lo que se mide** (P1-03): medir es
+      // comprobar el documento contra el perfil, y que alguien lo haya mirado no altera un límite.
+      reviewed: cue.reviewed === true
     };
   });
 }

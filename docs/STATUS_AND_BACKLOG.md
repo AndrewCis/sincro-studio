@@ -21,7 +21,7 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 | Repositorio Git inicializado | ✅ | Línea base `baseline-0.0.1` creada el 1 de agosto de 2026 con la suite en verde. |
 | Lockfile y versiones Node | ✅ | pnpm lock, Node >=22, pnpm 10.12.4. |
 | TypeScript estricto | ✅ | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`. |
-| Pruebas TypeScript | ✅ | 884 pruebas el 26 de agosto de 2026, 883 en verde y 1 saltada donde el sistema de archivos ignora `chmod`. |
+| Pruebas TypeScript | ✅ | 962 pruebas el 26 de agosto de 2026, 961 en verde y 1 saltada donde el sistema de archivos ignora `chmod`. |
 | Pruebas Python | ✅ | 139 pruebas el 26 de agosto de 2026, repartidas en los tres bancos que ejecuta `pnpm test:python` (20 + 90 + 29). |
 | Build Electron/React de desarrollo | ✅ | `pnpm build` y `pnpm desktop:start`. |
 | CI en GitHub/otro proveedor | ⬜ | No hay workflow. |
@@ -140,7 +140,9 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 | Undo/redo | ✅ | Hasta 100 estados. |
 | Explicación clara de avisos | ✅ | Medida, límite y recomendación. |
 | Separación mínima profesional entre cues | ✅ | Cerrado el 9 de agosto de 2026. Es un tercer parámetro de recomposición junto a caracteres por línea y líneas por cue, con 80 ms de fábrica, y se abre recortando el final del cue anterior y nunca retrasando el inicio del siguiente. Antes: 43 de 78 pares clavados en 1 ms en la muestra real en inglés, invisibles para el QA propio. Con `--gap 1` la salida reproduce byte a byte lo ya entregado. Ver P1-18, P1-19 y D-029. |
-| Marcar aviso como revisado | ⬜ | No hay estado editorial persistente. |
+| Marcar cue como revisado | ✅ | Desde el 26 de agosto de 2026 (D-094). Se marca por cue y vive en el archivo de proyecto, que sube a esquema 2, anclado a tiempos como las ediciones. Al recomponer sobrevive sólo si el intervalo sigue existiendo igual, y cuando se pierde se avisa. Ver P1-03. |
+| Pistas editoriales por cue | ✅ | Baja confianza y texto sobre silencio, con **tres** estados por carril: medido y limpio, medido con hallazgos, y **no se pudo medir**. El tercero es el caso normal —cada motor da una de las dos señales y ninguno las dos— y no se enseña como limpio. Una pista no tiene severidad: no es un fallo, es una sospecha. Ver P1-03 y D-094. |
+| Filtrar y navegar la revisión | ✅ | Cuatro filtros y salto circular a la siguiente coincidencia. El filtro **atenúa, no oculta**: esconder cues rompe la noción de qué va antes y después de qué. |
 | Edición por palabra | ➖ | No requisito inicial. |
 | Proyecto persistente/versiones | ✅ | `<medio>.sincro-proyecto.json` junto a los subtítulos desde el 26 de agosto de 2026, con las últimas veinte versiones y su configuración de entonces. Guarda las decisiones, no el resultado, y por eso recomponer ya no destruye lo editado a mano. Ver P1-04 y D-088. |
 | Atajos configurables | ➖ | Sólo atajos fijos. |
@@ -461,9 +463,23 @@ Estado `paused` en la cola y en SQLite (migración 2, D-085). Pausar no marca fa
 
 Cubierto por `workers/local-asr/tests/test_worker_oom.py` y `tests/local-provider.test.ts`, con un motor falso: no hacen falta ni modelos ni GPU. Ver D-027.
 
-#### P1-03 — QA editorial completo
+#### P1-03 — QA editorial completo — 🧪 hecho salvo los avisos de traducción, que dependen de P1-05
 
 Integrar baja confianza, texto sobre silencio, final del medio y avisos de traducción por cue; permitir marcar “revisado”, filtrar y navegar. Aceptación: cero falsos “errores” presentados como definitivos; distinguir consejo de fallo.
+
+**Hecho el 26 de agosto de 2026** (D-094). Lo que decidió el diseño se midió antes de escribirlo: **cada motor da una de las dos señales y ninguno da las dos**. El local trae intervalos de habla y ni una medida de confianza; Azure trae confianza en todas las palabras y ningún intervalo. O sea que «no se pudo medir» no es el caso raro, es el normal, y de ahí salen los **tres estados** por carril.
+
+**La separación entre hecho y sospecha es estructural, no cosmética:** una pista **no tiene campo de severidad** —lo que no existe no se puede pintar con el vocabulario del fallo— y no entra en `QC_WARNING_CODES`, ni en `DELIVERY_BLOCKING_WARNING_CODES`, ni en el reporte, ni en el `.qa.json`.
+
+**Y aun así el parte de buena salud falso se coló dos veces por debajo del estado**, y lo cazaron los tres auditores a la vez: `clean` prometía «se midió en todo el archivo» aunque los cues escritos a mano quedaran fuera del reparto, y una palabra señalada que cae en el hueco entre dos cues se descartaba en silencio. El carril lleva ahora `skipped` y `unplaced`, que dicen **sobre cuánto** se midió sin ser una severidad. Otros dos defectos de la misma familia: un intervalo de habla ilegible hacía medir con un mapa agujereado —inventando sospechas donde no pasa nada—, y una pista sobrevivía a que el usuario reescribiera el cue, citando entre comillas las palabras que acababa de borrar.
+
+Lo revisado vive en el proyecto, **esquema 2**, anclado a tiempos. Cuatro filtros y salto circular, con el filtro atenuando y no ocultando. Núcleo en `packages/subtitle-core/src/editorial.ts`, `apps/ui/src/studio-filter.ts` y `apps/desktop/src/project-store.ts`. Setenta y ocho pruebas nuevas.
+
+**Lo que queda, y por qué:**
+
+- **Los avisos de traducción por cue.** El estudio no tiene pista de traducción: no se puede revisar lo que no se abre. Los avisos ya se escriben en `<base>.translation.json`, y enseñarlos exige construir la revisión de traducciones, que es **P1-05**.
+- **La confianza del motor local.** El worker no la produce. El alineador sí calcula logits y derivar un número saldría casi gratis, pero mediría **certeza de colocación en el tiempo**, no certeza del texto: venderlo como «confianza» sería la afirmación falsa que esta tanda existe para no hacer. Item propio.
+- **El filtro «con incidencias» funde bloqueante y consejo.** Los dos son hechos, así que no miente, pero el único sitio donde se navega el documento no los separa.
 
 #### P1-04 — Proyecto, diccionario y glosario — ✅ completado el 26 de agosto de 2026
 

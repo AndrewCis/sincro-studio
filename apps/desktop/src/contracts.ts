@@ -287,6 +287,52 @@ export interface DesktopStudioCue {
   lines: string[];
   warningCodes: string[];
   manuallyEdited: boolean;
+  /** El usuario marcó este cue como revisado. Se guarda en el proyecto. Ver P1-03. */
+  reviewed: boolean;
+}
+
+/**
+ * Una sospecha sobre un cue, ya calculada, tal como cruza el puente (P1-03).
+ *
+ * **No tiene severidad, y no es un campo que falte.** Un `warningCode` de `warningCodes` es un hecho
+ * medido contra una regla; esto es un indicio —unas palabras que caen fuera del habla que detectó el
+ * VAD, una confianza baja del motor— y puede ser el detector equivocándose con una respiración. Lo
+ * que no existe no se puede pintar con el vocabulario del fallo, así que la interfaz no tiene con
+ * qué pintarlo aunque quiera. Ver `packages/subtitle-core/src/editorial.ts`. **No lo añadas.**
+ *
+ * `kind` es una cadena y no la unión de `EditorialHintKind` a propósito: lo que llega por IPC es JSON
+ * de un proceso principal que puede ser más nuevo que la ventana que lo dibuja, y un tipo que no
+ * conozca debe poder enseñarse en genérico en vez de romper la vista. El vocabulario cerrado vive en
+ * el núcleo, que es quien lo produce.
+ */
+export interface DesktopEditorialHint {
+  kind: string;
+  words: number;
+  worst: number;
+  sample: string[];
+}
+
+/**
+ * Qué se sabe de un carril entero.
+ *
+ * Los tres estados son tres respuestas distintas y ninguna se puede sustituir por otra:
+ * `not-measured` es «esta señal no existe en este resultado» —el motor local no mide confianza y
+ * Azure no entrega intervalos de habla, así que es el estado normal de un carril—, y decirlo `clean`
+ * sería un parte de buena salud sobre algo que nadie comprobó. Un «todo bien» falso miente igual que
+ * un error falso.
+ */
+export interface DesktopEditorialLane {
+  kind: string;
+  state: "clean" | "flagged" | "not-measured";
+  cues: number;
+  /**
+   * Cues que quedaron fuera de la medición —los escritos a mano, cuyas palabras ya no respaldan su
+   * texto—. Viaja hasta aquí porque la afirmación «se midió todo el archivo» la hace la interfaz, y
+   * sin este número la haría sobre un archivo mirado a medias.
+   */
+  skipped: number;
+  /** Palabras señaladas que no caen en ningún cue: se midieron y salieron, pero no hay dónde verlas. */
+  unplaced: number;
 }
 
 /** Una versión guardada del proyecto, tal como la enseña la lista. Sin las ediciones dentro. */
@@ -314,6 +360,10 @@ export interface DesktopStudioDocument {
   minGapMs: number;
   cues: DesktopStudioCue[];
   warningCount: number;
+  /** Pistas editoriales por cue, en el mismo orden que `cues`. Ver P1-03. */
+  hints: DesktopEditorialHint[][];
+  /** Estado de cada carril. Siempre los dos, aunque no se hayan podido medir. */
+  lanes: DesktopEditorialLane[];
   /** Cuántos cues se recuperaron del proyecto guardado. Cero cuando se abre por primera vez. */
   restoredEdits: number;
   /**
@@ -352,6 +402,13 @@ export interface DesktopStudioSaveRequest extends DesktopStudioRecomposeRequest 
  *
  * Existe para que cerrar la aplicación a mitad de una revisión no cueste la sesión entera. Exportar
  * es una decisión del usuario; no perder lo hecho no debería serlo.
+ *
+ * **Las marcas de «revisado» viajan aquí dentro, en `cues`, y no en un canal propio (P1-03).** Un
+ * canal aparte tendría dos estados que guardar por caminos distintos y momentos distintos, y bastaría
+ * con que uno de los dos fallara para dejar en disco un proyecto que dice que se revisó un texto que
+ * no es el que había. El cue lleva su texto y su marca juntos, se escriben en la misma pasada o no se
+ * escribe ninguno de los dos, y el temporizador de guardado automático que ya existe sirve igual para
+ * las dos cosas.
  */
 export interface DesktopStudioPersistRequest {
   sessionId: string;
@@ -365,7 +422,24 @@ export interface DesktopStudioPersistResult {
   /** Dónde quedó el proyecto, o `null` si no se pudo escribir. La interfaz lo avisa. */
   projectPath: string | null;
   editCount: number;
+  /** Cuántas marcas de «revisado» quedaron guardadas. El gemelo de `editCount`. */
+  reviewCount: number;
 }
+
+/**
+ * Lo que devuelve volver a componer: recomponer y restaurar una versión dan la misma forma.
+ *
+ * **Lleva las pistas dentro, y por eso no es sólo `cues`.** Recomponer mueve los bordes de los cues,
+ * y con ellos qué palabras caen dentro de cada uno; las pistas del documento anterior describirían
+ * un reparto que ya no existe, y una pista colgada del cue equivocado es exactamente el falso
+ * hallazgo que P1-03 existe para no producir. Los carriles viajan con ellas porque resumen los cues:
+ * devolver las pistas nuevas dejando el recuento viejo enseñaría «tres cues con pistas» sobre un
+ * documento que ya tiene otros.
+ */
+export type DesktopStudioRecomposeResult = Pick<
+  DesktopStudioDocument,
+  "cues" | "warningCount" | "hints" | "lanes" | "charactersPerLine" | "maxLines" | "minGapMs"
+>;
 
 /** Volver a una versión guardada: se recompone con la configuración que tenía entonces. */
 export interface DesktopStudioRestoreRequest {
@@ -408,6 +482,17 @@ export interface DesktopConformResult {
   waveformDataUrl: string | null;
   durationMs: number;
   cues: DesktopStudioCue[];
+  /**
+   * Las pistas recalculadas contra el corte nuevo, en el orden de `cues`.
+   *
+   * Viajan aunque el contrato de P1-03 no las pidiera aquí porque el reconformado renumera y mueve
+   * todos los cues: quedarse con las del corte anterior colgaría cada pista de un cue que no es el
+   * suyo, y una pista mal colgada afirma algo falso sobre el archivo con la misma cara que una bien
+   * puesta. **El carril del silencio sale `not-measured`**, y es la verdad: el VAD corrió sobre el
+   * corte viejo y sus intervalos ya no describen esta línea de tiempo.
+   */
+  hints: DesktopEditorialHint[][];
+  lanes: DesktopEditorialLane[];
   orphans: DesktopConformOrphan[];
   warningCount: number;
   /** Proporción del corte nuevo explicada por material del anterior, de 0 a 1. */
@@ -880,9 +965,9 @@ export interface SincroDesktopApi {
   loadExportQueue(): Promise<DesktopQueueItemRecord[]>;
   saveExportQueue(items: DesktopQueueItemRecord[]): Promise<void>;
   openStudio(request: DesktopStudioOpenRequest): Promise<DesktopStudioDocument>;
-  recomposeStudio(request: DesktopStudioRecomposeRequest): Promise<Pick<DesktopStudioDocument, "cues" | "warningCount" | "charactersPerLine" | "maxLines" | "minGapMs">>;
+  recomposeStudio(request: DesktopStudioRecomposeRequest): Promise<DesktopStudioRecomposeResult>;
   persistStudioProject(request: DesktopStudioPersistRequest): Promise<DesktopStudioPersistResult>;
-  restoreStudioVersion(request: DesktopStudioRestoreRequest): Promise<Pick<DesktopStudioDocument, "cues" | "warningCount" | "charactersPerLine" | "maxLines" | "minGapMs">>;
+  restoreStudioVersion(request: DesktopStudioRestoreRequest): Promise<DesktopStudioRecomposeResult>;
   saveStudio(request: DesktopStudioSaveRequest): Promise<DesktopStudioSaveResult>;
   conformStudio(request: DesktopConformRequest): Promise<DesktopConformResult>;
   onConformProgress(listener: (progress: DesktopConformProgress) => void): () => void;

@@ -87,11 +87,13 @@ import type {
   DesktopStoragePlan,
   DesktopStorageUsage,
   DesktopStudioCue,
+  DesktopStudioDocument,
   DesktopProjectVersion,
   DesktopStudioOpenRequest,
   DesktopStudioPersistRequest,
   DesktopStudioPersistResult,
   DesktopStudioRecomposeRequest,
+  DesktopStudioRecomposeResult,
   DesktopStudioRestoreRequest,
   DesktopStudioSaveRequest,
   DesktopDiagnosticRequest,
@@ -117,9 +119,11 @@ import {
   frozenFromEdits,
   projectEditsFrom,
   projectPathFor,
+  projectReviewsFrom,
   readProject,
   transcriptDigest,
   withNewVersion,
+  withReviewed,
   writeProject,
   type ProjectEdit,
   type ProjectLayout,
@@ -157,6 +161,7 @@ import { readShotCache, shotCachePath, sweepShotCacheTemporaries, writeShotCache
 import { ShotOverflowError } from "../../../packages/media-core/src/shots.js";
 import {
   createWaveformDataUrl,
+  editorialReviewFor,
   readStudioSource,
   recomposeStudioSource,
   saveEditedStudioOutputs,
@@ -201,6 +206,15 @@ const studioSessions = new Map<string, {
    */
   minGapMs: number;
   words: StudioSourceDocument["words"];
+  /**
+   * El habla que detectó el VAD, tal como venía en el resultado normalizado.
+   *
+   * Viaja en la sesión porque recomponer recalcula las pistas y necesita volver a preguntarse qué
+   * palabras caen fuera del habla; sin esto, cambiar el ancho de línea convertiría un carril que
+   * decía algo en un `not-measured` de mentira. `null` cuando el resultado no la trae —Azure no la
+   * entrega—, que es el `not-measured` verdadero.
+   */
+  speechIntervals: Awaited<ReturnType<typeof readStudioSource>>["speechIntervals"];
   /**
    * Con qué se transcribió el texto que se está revisando, leído del resultado normalizado.
    *
@@ -816,7 +830,17 @@ function validateConformCues(value: readonly unknown[]): DesktopStudioCue[] {
       text: cue.text,
       lines: Array.isArray(cue.lines) ? cue.lines.filter((line): line is string => typeof line === "string") : [],
       warningCodes: [],
-      manuallyEdited: cue.manuallyEdited === true
+      manuallyEdited: cue.manuallyEdited === true,
+      /**
+       * La marca de revisado viaja con el cue al corte nuevo.
+       *
+       * No la borra la regla del «tramo idéntico», que es de recomponer: allí un cue cambia de
+       * bordes porque el texto se repartió de otra forma, y el resultado es un cue que nadie leyó.
+       * Aquí el cue es literalmente el mismo —mismo texto, mismas líneas— y sólo se le traslada a
+       * donde quedó su material en el montaje nuevo, así que lo que esa persona aprobó sigue en pie.
+       * Lo que cambia es el sitio, no lo revisado.
+       */
+      reviewed: cue.reviewed === true
     };
   });
 }
@@ -956,6 +980,7 @@ async function openStudio(value: unknown) {
     durationMs,
     minGapMs,
     words: source.words,
+    speechIntervals: source.speechIntervals,
     transcription: source.transcription,
     projectPath,
     project
@@ -971,12 +996,20 @@ async function openStudio(value: unknown) {
     charactersPerLine: layout.charactersPerLine,
     maxLines: layout.maxLines,
     minGapMs,
-    cues: source.cues,
+    // Las marcas guardadas se vuelven a poner sobre los cues recién compuestos, y sobreviven sólo
+    // las que caen en un tramo idéntico: un cue cuyos bordes cambiaron ya no es el que se revisó.
+    cues: withReviewed(source.cues, project.reviews),
     warningCount: source.warningCount,
+    hints: source.hints,
+    lanes: source.lanes,
     restoredEdits: source.preserved,
     transcriptChanged,
     versions: versionSummaries(project)
-  };
+    // `satisfies` y no un tipo de retorno declarado: así el objeto se comprueba contra el contrato
+    // —olvidar un campo nuevo deja de compilar— sin que el tipo inferido se estreche y sin obligar a
+    // los `Pick` de recomponer a repetir la lista. Hasta P1-03 esto no se comprobaba en ninguna
+    // parte: el documento se armaba a mano y quitarle un campo pasaba en silencio.
+  } satisfies DesktopStudioDocument;
 }
 
 /**
@@ -1242,24 +1275,35 @@ function registerIpc(): void {
      * Antes esto recomponía desde las palabras y se llevaba por delante el trabajo manual; la
      * interfaz lo avisaba con una pregunta, que no es lo mismo que resolverlo. Ver D-088.
      */
+    const cues = (value as Partial<DesktopStudioRecomposeRequest>).cues;
     const recomposed = recomposeStudioSource(
       session.words,
       layout.charactersPerLine,
       layout.maxLines,
       session.durationMs,
       minGapMs,
-      frozenFromEdits(projectEditsFrom((value as Partial<DesktopStudioRecomposeRequest>).cues))
+      frozenFromEdits(projectEditsFrom(cues)),
+      session.speechIntervals
     );
     // La sesión se queda con la separación recién elegida: guardar después sin repetirla debe
     // exportar lo que el usuario está viendo, no lo que traía el trabajo.
     studioSessions.set(id, { ...session, minGapMs });
     return {
-      cues: recomposed.cues,
+      /**
+       * Las marcas salen de los cues que manda la interfaz, no del proyecto en disco.
+       *
+       * Es lo mismo que se hace unas líneas más arriba con las ediciones manuales, y por lo mismo:
+       * el usuario pudo marcar tres cues y cambiar el ancho antes de que corriera el guardado
+       * automático. Leer el proyecto aquí perdería esas tres marcas sin decírselo a nadie.
+       */
+      cues: withReviewed(recomposed.cues, projectReviewsFrom(cues)),
       warningCount: recomposed.warningCount,
+      hints: recomposed.hints,
+      lanes: recomposed.lanes,
       charactersPerLine: layout.charactersPerLine,
       maxLines: layout.maxLines,
       minGapMs
-    };
+    } satisfies DesktopStudioRecomposeResult;
   });
   ipcMain.handle("studio:conform", async (event, value: unknown) => {
     const { id, session } = studioSession(value);
@@ -1300,7 +1344,16 @@ function registerIpc(): void {
       sourceStartMs: 0,
       durationMs: outcome.revisedDurationMs,
       minGapMs,
-      words: outcome.words
+      words: outcome.words,
+      /**
+       * El habla detectada se queda en el corte anterior.
+       *
+       * El VAD corrió sobre aquel archivo y sus intervalos están en aquella línea de tiempo; en la
+       * nueva señalan sitios que no existen. Arrastrarlos daría pistas verosímiles y falsas —lo peor
+       * de las dos cosas—, así que el carril del silencio pasa a `not-measured`, que es la verdad:
+       * en este corte nadie ha medido dónde hay voz.
+       */
+      speechIntervals: null
     });
 
     const recomposed = recomposeStudioSource(
@@ -1314,19 +1367,31 @@ function registerIpc(): void {
     // las ediciones manuales, que es justo lo que el reconformado existe para no perder. La
     // recomposición sólo sirve aquí para contar los avisos del texto ya colocado.
     const warningsById = new Map(recomposed.cues.map((cue) => [cue.id, cue.warningCodes]));
+    const trasladados = outcome.cues.map((item, index) => ({
+      ...item.cue,
+      id: index + 1,
+      startMs: item.startMs,
+      endMs: item.endMs,
+      warningCodes: warningsById.get(index + 1) ?? [],
+      manuallyEdited: item.cue.manuallyEdited
+    }));
+    /**
+     * Las pistas se calculan sobre los cues trasladados, no sobre los recompuestos.
+     *
+     * Son los trasladados los que se devuelven y los que el usuario va a ver, y están en otros
+     * sitios: una pista sacada de la recomposición señalaría un cue que la interfaz no enseña. Las
+     * palabras son las del corte nuevo, y sin intervalos de habla el carril del silencio queda en
+     * `not-measured` —ver arriba— en vez de dar por bueno lo que nadie ha medido.
+     */
+    const editorial = editorialReviewFor(trasladados, outcome.words, null);
 
     return {
       mediaUrl: previewUrlFor(revisedPath),
       waveformDataUrl: await studioWaveform(revisedPath, Number(request.trackOrdinal), 0, outcome.revisedDurationMs / 1_000),
       durationMs: outcome.revisedDurationMs,
-      cues: outcome.cues.map((item, index) => ({
-        ...item.cue,
-        id: index + 1,
-        startMs: item.startMs,
-        endMs: item.endMs,
-        warningCodes: warningsById.get(index + 1) ?? [],
-        manuallyEdited: item.cue.manuallyEdited
-      })),
+      cues: trasladados,
+      hints: editorial.hints,
+      lanes: editorial.lanes,
       orphans: outcome.orphans.map((item) => ({
         startMs: item.cue.startMs,
         endMs: item.cue.endMs,
@@ -1373,7 +1438,18 @@ function registerIpc(): void {
   ipcMain.handle("studio:persist", async (_event, value: unknown): Promise<DesktopStudioPersistResult> => {
     const { id, session } = studioSession(value);
     const layout = studioLayout(value);
-    const edits = projectEditsFrom((value as Partial<DesktopStudioPersistRequest>).cues);
+    const cues = (value as Partial<DesktopStudioPersistRequest>).cues;
+    const edits = projectEditsFrom(cues);
+    /**
+     * Las marcas de «revisado» salen de los mismos cues que las ediciones (P1-03).
+     *
+     * No hay canal nuevo ni campo nuevo en la petición: `DesktopStudioPersistRequest` ya trae los
+     * cues y cada uno lleva su `reviewed` dentro. Inventar un canal aparte habría partido en dos un
+     * estado que es uno solo —este texto, y que alguien lo dio por bueno— y abierto la ventana en la
+     * que uno de los dos guardados falla y el proyecto afirma que se revisó algo distinto de lo que
+     * hay escrito. Aquí o se escriben los dos o no se escribe ninguno.
+     */
+    const reviews = projectReviewsFrom(cues);
     const project: StudioProject = {
       ...session.project,
       updatedAt: new Date().toISOString(),
@@ -1383,10 +1459,15 @@ function registerIpc(): void {
         layout.minGapMs ?? session.minGapMs
       ),
       transcriptDigest: transcriptDigest(session.words),
-      edits
+      edits,
+      reviews
     };
     studioSessions.set(id, { ...session, project });
-    return { projectPath: await persistProject(session.projectPath, project), editCount: edits.length };
+    return {
+      projectPath: await persistProject(session.projectPath, project),
+      editCount: edits.length,
+      reviewCount: reviews.length
+    };
   });
   /**
    * Volver a una versión guardada.
@@ -1406,15 +1487,25 @@ function registerIpc(): void {
       version.layout.maxLines,
       session.durationMs,
       version.layout.minGapMs,
-      frozenFromEdits(version.edits)
+      frozenFromEdits(version.edits),
+      session.speechIntervals
     );
     return {
-      cues: recomposed.cues,
+      /**
+       * Las marcas son las de ahora, no las de aquel día: una versión guarda con qué se compuso lo
+       * que se entregó —ancho, líneas, separación— y «ya lo miré» no es un parámetro de composición.
+       * Se reconcilian solas contra los cues que salgan, y sobreviven las que caen en un tramo
+       * idéntico; volver a una configuración distinta se lleva por delante casi todas, que es lo
+       * correcto: ese texto partido de otra manera no es el que nadie aprobó.
+       */
+      cues: withReviewed(recomposed.cues, session.project.reviews),
       warningCount: recomposed.warningCount,
+      hints: recomposed.hints,
+      lanes: recomposed.lanes,
       charactersPerLine: version.layout.charactersPerLine,
       maxLines: version.layout.maxLines,
       minGapMs: version.layout.minGapMs
-    };
+    } satisfies DesktopStudioRecomposeResult;
   });
   ipcMain.handle("studio:save", async (_event, value: unknown) => {
     const { id, session } = studioSession(value);
@@ -1448,7 +1539,13 @@ function registerIpc(): void {
      */
     const savedAt = new Date().toISOString();
     const project = withNewVersion(
-      { ...session.project, transcriptDigest: transcriptDigest(session.words) },
+      {
+        ...session.project,
+        transcriptDigest: transcriptDigest(session.words),
+        // Guardar también deja las marcas al día. Si sólo las escribiera el guardado automático,
+        // marcar un cue y exportar en seguida dejaría en disco un proyecto que no las tiene.
+        reviews: projectReviewsFrom((value as Partial<DesktopStudioSaveRequest>).cues)
+      },
       {
         savedAt,
         layout: projectLayoutFrom(

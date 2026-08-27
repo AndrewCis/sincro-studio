@@ -529,7 +529,10 @@ const cue = (id: number, startMs: number, endMs: number, text: string) => ({
   text,
   lines: text.split("\n"),
   warningCodes: [] as string[],
-  manuallyEdited: false
+  manuallyEdited: false,
+  // P1-03 añadió el campo a `DesktopStudioCue`. Aquí va en `false` porque nada de lo que mide este
+  // archivo depende de él: un cue revisado incumple el perfil exactamente igual que uno sin mirar.
+  reviewed: false
 });
 
 const strictProfile = (): QcProfile => {

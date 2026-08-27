@@ -59,7 +59,20 @@ function overlapsSpeech(word: WordTiming, interval: VadInterval, toleranceMs: nu
   return word.endMs >= interval.startMs - toleranceMs && word.startMs <= interval.endMs + toleranceMs;
 }
 
-export function wordsOutsideSpeech(words: WordTiming[], intervals: VadInterval[], toleranceMs = 150): WordTiming[] {
+/**
+ * Cuánto puede alejarse una palabra del habla detectada antes de contarla fuera.
+ *
+ * Se exporta porque hay un segundo consumidor —las pistas editoriales de P1-03— y con el número
+ * escrito dos veces bastaba con que alguien afinara uno para que el banco de pruebas y el estudio
+ * dieran respuestas distintas a la misma pregunta sobre el mismo archivo.
+ */
+export const SPEECH_TOLERANCE_MS = 150;
+
+export function wordsOutsideSpeech(
+  words: WordTiming[],
+  intervals: VadInterval[],
+  toleranceMs = SPEECH_TOLERANCE_MS
+): WordTiming[] {
   return words.filter((word) => !intervals.some((interval) => overlapsSpeech(word, interval, toleranceMs)));
 }
 

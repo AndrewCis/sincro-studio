@@ -908,6 +908,50 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .studio-search input { height: 34px; font-size: 9px; }
 .studio-search label > span { min-width: 18px; color: #8e9990; font-size: 8px; text-align: right; }
 .studio-search button { min-height: 30px; padding: 0 8px; }
+/* QA editorial (P1-03). Tiene que leerse a un metro de distancia como algo distinto del bloque de
+   comprobación de entrega, y por eso no comparte nada con él: aquél es un panel de bordes macizos en
+   la familia azul de los hechos medidos, y éste va con **borde punteado** —lo que se dibuja alrededor
+   de lo que todavía está por confirmar— y en el gris de la aplicación. Aquí no entra el ámbar del
+   incumplimiento ni el rojo de nada: una observación que se pinta de ámbar ya es un error a los ojos
+   de quien la lee, y esta tanda existe para que eso no pase.
+
+   Medido componiendo cada color contra su fondo real: el punteado #66736a sobre el #181d19 de la
+   columna da 3,44:1 —WCAG 1.4.11 pide 3:1 a un elemento de interfaz—, el título 12,2:1, el nombre del
+   carril 11,2:1, la explicación 7,4:1 y el verde de «se midió y no hay nada» 9,9:1. El estudio se
+   pinta igual con el tema claro y con el oscuro —no tiene ni una regla bajo `[data-theme]`—, así que
+   estas cifras son las de los dos temas. */
+.studio-editorial { display: grid; gap: 9px; margin-top: 12px; padding: 11px 12px 12px; border: 1px dashed #66736a; border-radius: 10px; background: #1a1f1b; }
+.studio-editorial-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.studio-editorial-head strong { color: #d5ded8; font-size: 11px; }
+.studio-editorial-head span { flex: none; color: #a4b0a7; font-size: 8px; font-variant-numeric: tabular-nums; }
+.studio-editorial-lanes { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.studio-editorial-lanes li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 8px; }
+.studio-editorial-lanes b { min-width: 0; color: #ccd6cf; font-size: 9px; }
+/* El estado, siempre con icono **y** palabra: quien no distingue los colores lee lo mismo. */
+.studio-editorial-lanes i { display: inline-flex; align-items: center; gap: 4px; font-style: normal; font-size: 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.studio-editorial-lanes i svg { width: 11px; height: 11px; }
+.studio-editorial-lanes small { grid-column: 1 / -1; color: #a4b0a7; font-size: 7px; line-height: 1.45; }
+/* Se midió y no salió nada: el mismo verde con el que el reporte dice que un documento está limpio. */
+.studio-editorial-lanes li[data-state="clean"] i { color: #9ed4b0; }
+/* Hay observaciones. Llama la atención con peso, no con alarma: el ámbar es del incumplimiento. */
+.studio-editorial-lanes li[data-state="flagged"] i { color: #e2e8e3; font-weight: 700; }
+/* No se pudo medir. Es el estado normal —el motor local no da confianza y Azure no da intervalos de
+   habla— y por eso se pinta apagado y sin número: donde no hubo medición no puede haber cuenta. */
+.studio-editorial-lanes li[data-state="not-measured"] i { color: #a4b0a7; }
+.studio-editorial-lost { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 7px; margin: 0; padding: 8px 9px; border-radius: 7px; color: #d5ded8; background: #232a24; font-size: 7px; line-height: 1.45; }
+.studio-editorial-lost svg { width: 12px; height: 12px; }
+.studio-editorial-filters { display: flex; flex-wrap: wrap; gap: 5px; }
+.studio-editorial-filters button { min-height: 28px; padding: 0 9px; font-size: 8px; }
+/* El filtro elegido se ve como los dos imanes de arriba: en este estudio, encendido se pinta así. */
+.studio-editorial-filters button.active { color: #ccebd5; border-color: #5c8a6b; background: #294031; }
+/* Igual que la marca de revisado: el `:hover` general de los botones apagaría el estado, así que el
+   elegido se aclara en vez de perderlo. Medido: 7,01:1. */
+.studio-editorial-filters button.active:hover { border-color: #79a687; background: #325039; }
+.studio-editorial-nav { display: grid; grid-template-columns: 34px minmax(0, 1fr) 34px; align-items: center; gap: 7px; }
+.studio-editorial-nav button { width: 34px; padding: 0; }
+.studio-editorial-nav span { min-width: 0; color: #a4b0a7; font-size: 7px; line-height: 1.4; text-align: center; }
+.studio-editorial-back svg { transform: rotate(180deg); }
+
 /* Tres controles de recomposición en una fila: caracteres, líneas y separación entre cues. Los tres
    sólo recomponen datos normalizados, así que viven juntos y sobre el mismo botón (invariante 5). */
 .studio-layout-tools { display: grid; grid-template-columns: minmax(0, 1fr) 54px 74px; gap: 7px; margin-top: 12px; }
@@ -1186,7 +1230,24 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
   background: #181e19;
   cursor: pointer;
 }
+/* Un cue que no pasa el filtro **se hunde, no se apaga**.
+
+   Lo obvio sería bajarle la opacidad, y está medido lo que costaría: con la fila al 60 % sobre el
+   fondo de la lista, las etiquetas IN/OUT caen a 2,89:1 y el número del cue a 2,37:1, o sea por debajo
+   del 4,5:1 que pide un texto normal; y al 40 % —el valor con el que este estudio pinta lo
+   deshabilitado— hasta el texto del subtítulo se queda en 3,34:1. Atenuar bajando el contraste
+   convierte «esto no entra en el filtro» en «esto no se puede leer», y encima lo hace parecer
+   desactivado cuando sigue siendo editable.
+
+   Hundiendo el fondo pasa lo contrario: el número sube de 4,32:1 a 4,65:1 y las etiquetas de 5,8:1 a
+   6,2:1, porque el fondo se aleja del texto en vez de acercarse. La fila recula y todo lo que hay
+   dentro se lee mejor que antes. Va después de la fila par y antes de `:hover` y de `.active`, con la
+   misma especificidad que las tres: así el hundido gana a la alternancia de rayas, y el ratón por
+   encima y el cue que está sonando le ganan a él. El orden es la regla; no lo muevas sin mirarlo. */
 .studio-cues article:nth-child(even) { background: #171c18; }
+.studio-cues article.studio-cue-outside { background: #101410; }
+.studio-cues article.studio-cue-outside .studio-cue-times input,
+.studio-cues article.studio-cue-outside .studio-cue-editor textarea { border-color: #262d27; }
 .studio-cues article:hover { background: #1d241f; }
 .studio-cues article.active { border-left-color: #78b08b; background: #223028; }
 .studio-cues article.match { box-shadow: inset 0 0 0 1px rgba(193,139,103,.58); }
@@ -1198,8 +1259,35 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .studio-cue-times small { grid-column: 1 / -1; color: #8c9890; font-size: 7px; text-align: right; }
 .studio-cue-editor textarea { width: 100%; resize: vertical; padding: 8px 9px; border: 1px solid #343d35; border-radius: 6px; background: #111612; font-size: 11px; line-height: 1.42; }
 .studio-cues article.active textarea { border-color: #52725d; }
+/* Las observaciones del cue (P1-03), debajo de su texto y en toda la anchura del editor.
+
+   **Aquí no hay insignia, ni pastilla, ni color de severidad, y ésa es la función de esta regla.** El
+   incumplimiento vive a la derecha, en un botón ámbar que se abre y que dice «Incumplimiento» o
+   «Consejo» con la palabra del perfil; esto es una sospecha, así que se pinta como una línea de
+   apuntes: una lupa, el nombre de lo observado, cuántas palabras y **las palabras mismas**, que son
+   de lo único que se puede hablar sin concluir nada. Peso normal, sin fondo y sin borde: al lado del
+   aviso tiene que perder, porque un hecho pesa más que un indicio.
+
+   Medido contra las cuatro caras que puede tener la fila —par, impar, con el ratón encima y sonando—:
+   el nombre no baja de 8,58:1, el recuento de 6,01:1 y la muestra de 6,42:1. */
+.studio-cue-hints { grid-column: 1 / -1; margin: 2px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.studio-cue-hints li { min-width: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 7px; }
+.studio-cue-hints svg { width: 11px; height: 11px; align-self: center; color: #a2aea6; }
+.studio-cue-hints b { color: #c3cfc6; font-size: 8px; font-weight: 650; }
+.studio-cue-hints span { color: #a2aea6; font-size: 8px; font-variant-numeric: tabular-nums; }
+/* Las palabras señaladas, tal como salieron del motor. En cursiva y no entre comillas de adorno:
+   `<q>` ya pone las del idioma del lector. */
+.studio-cue-hints q { min-width: 0; overflow: hidden; color: #a8b4aa; font-size: 8px; font-style: italic; text-overflow: ellipsis; white-space: nowrap; }
 .studio-cue-actions { display: flex; align-items: center; gap: 4px; }
 .studio-cue-actions button { width: 32px; min-height: 32px; padding: 0; }
+/* Dado por bueno. Encendido se pinta como los imanes y como el filtro elegido: en este estudio,
+   «esto está activado» es este verde. El botón mide 32×32, por encima de los 24×24 de WCAG 2.5.8, y
+   lleva `aria-pressed`, así que el estado se oye además de verse. */
+.studio-cue-actions .studio-cue-reviewed.active { color: #ccebd5; border-color: #5c8a6b; background: #294031; }
+/* Con el ratón encima sigue viéndose marcado —sólo se aclara—, porque el `:hover` general de los
+   botones del estudio le ganaría la partida al estado y lo apagaría justo cuando lo estás mirando.
+   Medido: 7,01:1 sobre este fondo. */
+.studio-cue-actions .studio-cue-reviewed.active:hover { border-color: #79a687; background: #325039; }
 .studio-cue-warning { position: relative; width: 32px; height: 32px; display: grid; place-items: center; }
 .studio-cue-actions .studio-warning-trigger { color: #e2b16e; border-color: #5f5136; background: #2c281d; }
 .studio-cue-actions .studio-warning-trigger:hover,

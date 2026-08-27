@@ -731,6 +731,133 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-094 — Un hecho y una sospecha no se dicen igual, y «no lo medí» no es «está limpio»
+
+**Fecha:** 26 de agosto de 2026. **Estado:** P1-03 cerrado salvo los avisos de traducción por cue, que dependen de P1-05.
+
+### Lo que decidió el diseño se midió antes de escribirlo
+
+Los dos motores dan señales **complementarias**, y ninguno da las dos:
+
+| | `confidence` por palabra | `speechIntervals` (VAD) |
+| --- | --- | --- |
+| Motor local | **ninguna** | sí |
+| Azure | todas | **ninguno** |
+
+Medido sobre los fixtures del repositorio: las 19 palabras de `local.normalized.json` van sin
+`confidence` y traen 2 intervalos de habla; las 19 de `azure.normalized.json` traen confianza —**0,91
+y 0,94, dos valores y no uno**, que es un dato que el contrato de la tanda daba mal y que corrigió el
+agente al medirlo— y ningún intervalo. `grep confidence workers/local-asr/worker.py` no devuelve nada.
+
+O sea que **en cada resultado uno de los dos carriles no se puede medir**, y ése es el caso normal,
+no el raro. Todo lo demás cuelga de ahí.
+
+### Dos carriles, dos vocabularios, y la separación es estructural
+
+Un `QcIssue` es un **hecho**: que un cue dure 3,2 s a 22 cps se verifica con una regla y una
+calculadora. Una pista editorial es una **sospecha**: que unas palabras caigan fuera del habla
+detectada puede ser un error de sincronización o un detector que no oyó una voz baja, y cuál de los
+dos es no lo sabe nadie hasta escuchar. Presentarlos con las mismas palabras es exactamente el «falso
+error presentado como definitivo» que la aceptación de P1-03 prohíbe.
+
+Por eso **una pista no tiene campo de severidad**. Ninguno. No se puede pintar con el vocabulario del
+fallo porque no hay qué pintar, y hay una prueba que compara las claves del objeto para que quien
+quiera «completar» el tipo tenga que venir a leer el porqué. Las pistas tampoco entran en
+`QC_WARNING_CODES`, ni en `DELIVERY_BLOCKING_WARNING_CODES`, ni en el reporte, ni en el `.qa.json`.
+
+### El espejo del error falso es el parte de buena salud falso
+
+De ahí los **tres estados** por carril: `clean` (se midió y no salió nada), `flagged` (se midió y
+salió), `not-measured` (la señal no existe en este resultado). Si el panel dijera «ninguna palabra
+con baja confianza» sobre un resultado local, donde nadie midió nada, mentiría con la misma soltura
+que un error inventado.
+
+**Y aun así se coló, dos veces, por debajo del estado.** Lo encontraron los tres auditores a la vez:
+
+1. **`clean` prometía el archivo entero.** Un cue escrito a mano queda fuera del reparto —sus
+   palabras ya no respaldan su texto—, así que con un cue revisable y quinientos a mano el carril
+   volvía `clean` y la interfaz lo enseñaba, en los nueve idiomas, como «se midió en todo el archivo
+   y no salió nada». La primera mitad de esa frase era falsa. El carril lleva ahora `skipped`, y la
+   frase se elige con ese número delante.
+2. **Una palabra señalada que cae en el hueco entre dos cues** se descartaba en silencio: se midió,
+   salió algo, y el carril decía que no había salido nada. Se cuenta aparte, en `unplaced`.
+
+Los dos números dicen **sobre cuánto** se midió. Ninguno es una severidad.
+
+### Media medición no es media respuesta
+
+`readSpeechIntervals` descartaba los intervalos ilegibles y medía con los que quedaran. Eso deja el
+mapa del habla con un agujero, y **todas** las palabras del tramo perdido salen «fuera del habla»:
+sospechas nacidas de un archivo mal leído, que mandan a alguien a escuchar momentos donde no pasa
+nada. Ahora, si uno solo no se entiende, no se usa ninguno. La revisión sigue abriéndose entera: el
+texto que se entrega no depende de un campo auxiliar.
+
+Había una prueba que afirmaba lo contrario, y su razonamiento era correcto sólo en la mitad que
+importaba —que la revisión no se caiga—. Se cambió con el porqué escrito al lado.
+
+### La pista no puede sobrevivir a las palabras de las que habla
+
+Las pistas se indexan por los bordes del cue, así que **reteclear el texto no las movía**: la
+observación seguía en pantalla citando entre comillas las palabras que el usuario acababa de borrar,
+hasta la siguiente recomposición. El proceso principal ya se negaba a medir un cue escrito a mano —su
+comentario lo dice— pero la interfaz no aplicaba esa regla entre una recomposición y la siguiente,
+que es justo cuando se teclea. Un cue con `manuallyEdited` se queda sin pistas al instante.
+
+Contraste que lo volvía claramente un defecto: en el mismo cue **el aviso de QC sí se recalcula al
+teclear**. La insignia del hecho se actualizaba y la observación de la sospecha se quedaba congelada.
+
+### `not-measured` tenía tres causas y el texto contaba siempre la primera
+
+El motor no da la señal, el reconformado dejó atrás unos intervalos que son de la línea de tiempo
+anterior, o el archivo los traía ilegibles. El texto decía siempre «el motor no entrega esa señal»,
+así que tras reconformar una transcripción local acusaba al motor de no entregar algo que sí había
+entregado y que sigue en disco. El titular era cierto; la explicación estaba inventada. Ahora dice lo
+que se sabe sin atribuir la causa.
+
+### Lo revisado
+
+Vive en el archivo de proyecto, que sube a **esquema 2**, anclado a `[startMs, endMs]` como las
+ediciones: los índices se renumeran al recomponer y los ids no sobreviven a una transcripción nueva.
+**Al recomponer la marca sobrevive sólo si el intervalo sigue existiendo igual**, y eso parece una
+pérdida y es lo correcto: un cue cuyos bordes cambiaron no es el que esa persona leyó. Se avisa en
+vez de hacerlo callando. Un proyecto de esquema 1 se lee sin marcas, no se rechaza.
+
+**La promesa central no la sujetaba nada.** `withReviewed` y `projectReviewsFrom` tenían sus pruebas
+de unidad, pero ningún sitio comprobaba que `main.ts` las llamara: borrar la llamada de `studio:open`
+dejaba la suite entera en verde y las marcas desaparecían al reabrir. Es el mismo hueco que costó
+caro en D-030. Ahora hay una prueba, y mide sobre el código **sin comentarios**, porque un comentario
+que mencione `withReviewed` no aplica ninguna marca.
+
+### Filtrar sin ocultar
+
+Cuatro filtros —todos, sin revisar, con incidencias, con observaciones— y salto a la siguiente y a la
+anterior, circular. **El filtro atenúa, no oculta**: esconder cues en un editor de subtítulos rompe
+la noción de qué va antes y después de qué, que es la mitad del oficio.
+
+### Lo que queda fuera, y por qué
+
+- **Los avisos de traducción por cue.** El estudio **no tiene pista de traducción**: `grep -i translat`
+  sobre `studio.ts` y `Studio.tsx` no devolvía nada antes de esta tanda. No se puede revisar lo que
+  no se abre. Los avisos ya se escriben en `<base>.translation.json`; enseñarlos exige construir la
+  revisión de traducciones, que es P1-05. Queda entero, no a medias.
+- **La confianza del motor local.** El worker no la produce. El alineador **sí** calcula logits, así
+  que derivar un número saldría casi gratis, pero eso mediría **certeza de colocación en el tiempo**,
+  no certeza del texto, y venderlo como «confianza» sería la misma afirmación falsa que esta tanda
+  existe para no hacer. Es un item propio.
+- **El filtro «con incidencias» funde bloqueante y consejo.** Los dos son hechos, así que no es una
+  afirmación falsa, pero el único sitio donde se navega el documento no los separa. Anotado.
+
+### Una arista de capas que conviene no olvidar
+
+Reutilizar `wordsOutsideSpeech` —que el contrato exigía, para no escribir una segunda definición de
+«fuera del habla» que acabara contradiciendo al banco de pruebas— hace que `subtitle-core/editorial.ts`
+importe `benchmark-core`, que importa `node:fs`. **Hasta hoy ningún archivo de `subtitle-core`
+importaba nada de Node.** Consecuencias: no se puede importar `editorial.ts` desde el renderer, y no
+debe re-exportarse desde `subtitle-core/src/index.ts` —metería `node:fs` en el barril que la ventana
+ya importa en nueve sitios—. No hace falta: las pistas viajan ya calculadas dentro del documento.
+De paso, la tolerancia de 150 ms era **dos literales independientes**; ahora `benchmark-core` exporta
+`SPEECH_TOLERANCE_MS` y hay una sola.
+
 ## D-093 — Los cortes de plano: lo que decidió el binario que se distribuye, no el manual
 
 **Fecha:** 26 de agosto de 2026. **Estado:** P1-15 cerrado salvo la validación con material del usuario.

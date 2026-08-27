@@ -11,6 +11,8 @@ import {
 import type {
   DesktopConformProgress,
   DesktopConformResult,
+  DesktopEditorialHint,
+  DesktopEditorialLane,
   DesktopMediaInspection,
   DesktopQcEvaluateRequest,
   DesktopQcExportRequest,
@@ -29,6 +31,7 @@ import {
   type QcProfile,
   type QcReport
 } from "../../../packages/subtitle-core/src/index.js";
+import { EDITORIAL_UI_COPY, type EditorialUiCopy } from "./editorial-i18n.js";
 import { ERROR_UI_COPY } from "./error-i18n.js";
 import { Icon } from "./icons.js";
 import type { UiLanguage } from "./i18n.js";
@@ -36,6 +39,12 @@ import { counted } from "./plural.js";
 import { useModalFocus } from "./use-modal-focus.js";
 import { QcReportPanel, selectedQcProfile } from "./QcReport.js";
 import { SHOTS_UI_COPY } from "./shots-i18n.js";
+import {
+  STUDIO_FILTERS,
+  filterStudioCues,
+  nextFilteredCue,
+  type StudioFilter
+} from "./studio-filter.js";
 import { STUDIO_UI_COPY } from "./studio-i18n.js";
 import {
   DEFAULT_SHOT_SNAP_FRAMES,
@@ -57,6 +66,19 @@ import {
   studioSeverityLabel
 } from "./studio-warnings.js";
 
+/**
+ * Lo que un recálculo del proceso principal dice del QA editorial: las pistas de cada cue y el estado
+ * de cada carril (P1-03).
+ *
+ * **Los dos campos son opcionales aquí y obligatorios al otro lado del puente**
+ * (`DesktopStudioRecomposeResult`), y no es un descuido. `App.tsx` declara para `onRecompose` y
+ * `onRestoreVersion` el tipo de retorno estrecho que tenían antes de esta tanda, y ese archivo no se
+ * toca aquí; en ejecución los datos llegan igual, porque lo que devuelve es el objeto del IPC entero.
+ * Si algún día dejaran de llegar, la respuesta segura está escrita en `applyEditorial`: decir que no
+ * se midió, nunca dar por buena una medición hecha sobre unos cues que ya no existen.
+ */
+type StudioEditorialOutcome = Partial<Pick<DesktopStudioDocument, "hints" | "lanes">>;
+
 interface SubtitleStudioProps {
   document: DesktopStudioDocument;
   filename: string;
@@ -67,7 +89,7 @@ interface SubtitleStudioProps {
     charactersPerLine: number,
     maxLines: number,
     minGapMs: number
-  ): Promise<Pick<DesktopStudioDocument, "cues" | "warningCount">>;
+  ): Promise<Pick<DesktopStudioDocument, "cues" | "warningCount"> & StudioEditorialOutcome>;
   /** Guarda el trabajo manual sin exportar. Devuelve dónde quedó, o `null` si no se pudo. */
   onPersist(
     cues: DesktopStudioCue[],
@@ -77,7 +99,10 @@ interface SubtitleStudioProps {
   ): Promise<string | null>;
   onRestoreVersion(
     savedAt: string
-  ): Promise<Pick<DesktopStudioDocument, "cues" | "warningCount" | "charactersPerLine" | "maxLines" | "minGapMs">>;
+  ): Promise<
+    Pick<DesktopStudioDocument, "cues" | "warningCount" | "charactersPerLine" | "maxLines" | "minGapMs">
+    & StudioEditorialOutcome
+  >;
   onSave(cues: DesktopStudioCue[], charactersPerLine: number, maxLines: number, minGapMs: number, formats: DesktopStudioSaveFormat[]): Promise<DesktopStudioSaveResult>;
   onPickRevisedCut(): Promise<DesktopMediaInspection | null>;
   onConform(
@@ -237,6 +262,115 @@ function shotSummary(result: DesktopShotResult, language: UiLanguage): string {
   return `${result.shots.length} ${counted(language, result.shots.length, copy.shotsFound)}`;
 }
 
+/**
+ * La lista vacía de pistas, siempre la misma.
+ *
+ * Entra en las dependencias de la memoria del filtro y se devuelve para casi todos los cues de un
+ * documento largo: un `[]` nuevo por cue y por render volvería a filtrar mil cues en cada pulsación.
+ */
+const NO_HINTS: readonly DesktopEditorialHint[] = [];
+
+/**
+ * La clave con la que una pista se cuelga de su cue: **sus bordes, no su posición**.
+ *
+ * Es la misma decisión que ya tomaron `ProjectEdit` y `ProjectReview`, y por la misma razón. Los
+ * índices se renumeran solos: partir un cue corre a todos los de abajo, unir dos los corre al revés y
+ * deshacer los devuelve donde estaban. Con las pistas colgadas del índice, el primer «partir» pegaría
+ * la observación de un subtítulo al de al lado —«estas palabras caen fuera del habla» señalando unas
+ * palabras que ahí ya no están—, que es exactamente el hallazgo falso que esta tanda existe para no
+ * producir. Colgada de los bordes, la pista se queda con su cue mientras el cue sea el mismo y
+ * desaparece en cuanto deja de serlo. Dos cues no pueden compartir bordes: el editor no los deja
+ * solaparse.
+ */
+function cueSpanKey(cue: { startMs: number; endMs: number }): string {
+  return `${cue.startMs}-${cue.endMs}`;
+}
+
+/**
+ * Lo que se dice debajo de un carril, y por qué no basta con mirar su estado.
+ *
+ * `clean` significa «en lo que miré no salió nada», y eso **no** es lo mismo que «no salió nada en el
+ * archivo»: los cues escritos a mano quedan fuera del reparto —sus palabras ya no respaldan su
+ * texto— y una palabra señalada puede caer en el hueco entre dos cues, donde no hay fila que la
+ * enseñe. Con un cue revisable y quinientos a mano, el panel llegó a decir «se midió en todo el
+ * archivo y no salió nada», que es el parte de buena salud falso que esta tanda existe para no dar.
+ *
+ * Por eso la frase se elige con los dos contadores delante y no sólo con el estado.
+ */
+function editorialLaneNote(
+  lane: DesktopEditorialLane,
+  copy: EditorialUiCopy,
+  what: string,
+  language: UiLanguage
+): string {
+  if (lane.state === "not-measured") return copy.notMeasuredWhy;
+  const partes: string[] = [];
+  // `lanePartial` dice «no salió nada en lo que se pudo medir», así que **sólo vale para `clean`**:
+  // ponerlo en un carril con hallazgos producía «3 subtítulos … no salió nada» en la misma frase.
+  // A un carril con hallazgos le basta el recuento de lo que quedó fuera, que va justo debajo.
+  partes.push(lane.state === "clean" ? (lane.skipped > 0 ? copy.lanePartial : copy.laneClean) : what);
+  if (lane.skipped > 0) {
+    // Sin punto final: el japonés y el chino no lo escriben así, y la frase ya va separada de la
+    // siguiente por el espacio del `join`.
+    partes.push(`${lane.skipped} ${counted(language, lane.skipped, copy.skippedCues)}`);
+  }
+  if (lane.unplaced > 0) partes.push(copy.unplacedWords);
+  return partes.join(" ");
+}
+
+/** Las pistas medidas, indexadas por los bordes de los cues sobre los que se midieron. */
+function editorialHintsBySpan(
+  hints: readonly DesktopEditorialHint[][] | undefined,
+  measuredCues: readonly { startMs: number; endMs: number }[]
+): Map<string, DesktopEditorialHint[]> {
+  const bySpan = new Map<string, DesktopEditorialHint[]>();
+  if (!hints) return bySpan;
+  measuredCues.forEach((cue, index) => {
+    const list = hints[index];
+    if (list && list.length > 0) bySpan.set(cueSpanKey(cue), list);
+  });
+  return bySpan;
+}
+
+/**
+ * Cómo se llama un carril editorial y qué significa, en el idioma de la interfaz.
+ *
+ * Un `kind` que este ejecutable no conozca **se enseña tal cual y sin explicación**, igual que hace
+ * `shotSummary` con un código de fallo desconocido: el proceso principal puede ser más nuevo que la
+ * ventana que lo dibuja —por eso `DesktopEditorialHint.kind` es una cadena y no una unión cerrada—, y
+ * el peor caso admisible es un nombre técnico. Inventarle una explicación a una pista que no se sabe
+ * qué mide sería justamente la afirmación falsa que esta tanda existe para no producir.
+ */
+function editorialLaneCopy(kind: string, copy: EditorialUiCopy): { name: string; what: string } {
+  if (kind === "low_confidence") return { name: copy.lowConfidence, what: copy.lowConfidenceWhat };
+  if (kind === "over_silence") return { name: copy.overSilence, what: copy.overSilenceWhat };
+  return { name: kind, what: "" };
+}
+
+/** La etiqueta de cada filtro. Los cuatro nombres viven en `editorial-i18n.ts`, no aquí. */
+function studioFilterLabel(filter: StudioFilter, copy: EditorialUiCopy): string {
+  if (filter === "all") return copy.filterAll;
+  if (filter === "unreviewed") return copy.filterUnreviewed;
+  // Los incumplimientos hablan con el vocabulario del reporte de QC y las pistas con el suyo: son dos
+  // filtros y no dos severidades del mismo, que es la distinción que ordena toda la tanda.
+  if (filter === "issues") return copy.filterIssues;
+  return copy.filterHints;
+}
+
+/**
+ * El icono del estado de un carril. **Ninguno es el del aviso**, y es a propósito.
+ *
+ * El triángulo (`warning`) y el reloj (`clock`) son los de las dos severidades de un `QcIssue`, o sea
+ * los de un hecho medido contra una regla. Un carril editorial no tiene severidad, así que no puede
+ * pedir prestado su icono: la lupa dice «mira esto», el visto dice «se miró», y la interrogación dice
+ * «no se sabe». Cada uno va siempre acompañado de su palabra, nunca solo con el color.
+ */
+function editorialLaneIcon(state: DesktopEditorialLane["state"]): "search" | "check" | "help" {
+  if (state === "flagged") return "search";
+  if (state === "clean") return "check";
+  return "help";
+}
+
 export function SubtitleStudio({
   document,
   filename,
@@ -260,6 +394,7 @@ export function SubtitleStudio({
 }: SubtitleStudioProps) {
   const copy = STUDIO_UI_COPY[language];
   const shotsCopy = SHOTS_UI_COPY[language];
+  const editorialCopy = EDITORIAL_UI_COPY[language];
   const playerRef = useRef<HTMLVideoElement | null>(null);
   const playerFrameRef = useRef<HTMLDivElement | null>(null);
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
@@ -339,6 +474,39 @@ export function SubtitleStudio({
    */
   const conformRef = useRef<HTMLElement | null>(null);
   useModalFocus(conformRef, { active: conformOpen });
+  /**
+   * El QA editorial (P1-03): las pistas colgadas de los bordes de su cue y el estado de los dos
+   * carriles. Las dos mitades viven en un solo estado porque describen **la misma medición**: con dos
+   * estados sueltos, una recomposición podía dejar los carriles de una y las pistas de otra.
+   *
+   * **Nace del reconformado si acaba de haber uno.** `App.tsx` reconstruye el documento tras
+   * reconformar copiando campo por campo, y ahí no copia `hints` ni `lanes` —está leído, no supuesto:
+   * el objeto que arma conserva los del corte anterior—, así que la medición fresca viaja en
+   * `conform`, que sí las trae en su contrato. Sin esa preferencia, cada pista de un documento recién
+   * reconformado quedaría colgada de un cue que ya no es el suyo.
+   *
+   * No se calcula aquí ni se puede: vive en `packages/subtitle-core/src/editorial.ts`, que arrastra
+   * `node:fs` a través del banco de pruebas y no entra en el paquete de la ventana.
+   */
+  const [editorial, setEditorial] = useState<{
+    hintsBySpan: Map<string, DesktopEditorialHint[]>;
+    lanes: DesktopEditorialLane[];
+  }>(() => ({
+    hintsBySpan: editorialHintsBySpan(conform?.hints ?? document.hints, conform?.cues ?? document.cues),
+    lanes: conform?.lanes ?? document.lanes
+  }));
+  /** El filtro de la lista de cues. Atenúa lo que no pasa y dirige el salto; no oculta nada. */
+  const [cueFilter, setCueFilter] = useState<StudioFilter>("all");
+  /**
+   * Al recomponer se soltaron marcas de revisado porque esos cues cambiaron de bordes.
+   *
+   * Se enseña en vez de dejarlo pasar: una marca que desaparece sin explicación se lee como un
+   * defecto del programa, y aquí es lo correcto —un cue que ya no empieza y termina donde empezaba no
+   * es el que alguien leyó—. Se apaga al empezar la siguiente recomposición, no antes: es el
+   * resultado de la última, y borrarlo con el primer clic que se dé en cualquier sitio lo escondería
+   * justo cuando el usuario está mirando otra cosa.
+   */
+  const [reviewsLost, setReviewsLost] = useState(false);
   const [versions, setVersions] = useState(document.versions);
   const [versionsOpen, setVersionsOpen] = useState(false);
   /** `null` mientras no se haya intentado guardar el proyecto en esta sesión. */
@@ -371,6 +539,43 @@ export function SubtitleStudio({
   const warningCount = useMemo(
     () => cueWarnings.reduce((total, warnings) => total + warnings.length, 0),
     [cueWarnings]
+  );
+  const reviewedCount = useMemo(() => cues.filter((cue) => cue.reviewed).length, [cues]);
+  /**
+   * Las pistas de cada cue tal como está ahora mismo.
+   *
+   * Un cue cuyos bordes se movieron a mano desde que se midió **se queda sin pistas**, y es lo
+   * correcto: lo que se midió fue el reparto de palabras de otro cue. Perder una observación cuesta
+   * un vistazo; enseñarla sobre el subtítulo equivocado afirma algo falso sobre el archivo. Volver a
+   * componer las devuelve todas, ya medidas sobre lo que hay.
+   */
+  const cueHints = useMemo(
+    () => cues.map((cue) => (
+      // Y un cue **reescrito a mano** también se queda sin ellas, aunque no haya movido sus bordes.
+      // La clave del índice son los bordes, así que reteclear el texto no la cambia y la observación
+      // sobrevivía citando entre comillas las palabras que el usuario acababa de borrar. El proceso
+      // principal ya se niega a medir un cue así —«señalaría unas palabras que ahí ya no están»—;
+      // esto es la misma regla entre una recomposición y la siguiente, que es cuando se teclea.
+      cue.manuallyEdited ? NO_HINTS : editorial.hintsBySpan.get(cueSpanKey(cue)) ?? NO_HINTS
+    )),
+    [cues, editorial.hintsBySpan]
+  );
+  /**
+   * Los índices que pasan el filtro. Los avisos entran medidos con el perfil elegido —los mismos que
+   * pinta la insignia del cue— y las pistas por su lado: dos cubos distintos, que es lo que permite
+   * decir «con incidencias» y «con observaciones» sin mezclarlos.
+   */
+  const filterMatches = useMemo(
+    () => filterStudioCues(cues, cueWarnings, cueHints, cueFilter),
+    [cueFilter, cueHints, cueWarnings, cues]
+  );
+  /**
+   * `null` con el filtro en «todos», y así no se atenúa ni una fila: con todo dentro, atenuar sería
+   * pintar de gris un documento entero para no decir nada.
+   */
+  const filteredCueIndexes = useMemo(
+    () => cueFilter === "all" ? null : new Set(filterMatches),
+    [cueFilter, filterMatches]
   );
   const shots = shotResult?.shots ?? NO_SHOTS;
   /**
@@ -465,6 +670,58 @@ export function SubtitleStudio({
     });
     setRevision((value) => value + 1);
     setMessage("");
+  }
+
+  /**
+   * Adopta la medición editorial que acaba de llegar del proceso principal.
+   *
+   * Sin ella —el caso que no debería pasar y que el tipo obliga a contemplar— **no se conserva la
+   * anterior**: se dice que no se midió. La medición vieja describe un reparto de palabras entre cues
+   * que la recomposición acaba de deshacer, así que mantenerla afirmaría cosas falsas sobre el
+   * archivo, y darla por limpia sería el parte de buena salud inventado. Los carriles se conservan
+   * como carriles —el mismo `kind`, sin recuento— porque seguir habiendo dos y no saber nada de ellos
+   * es exactamente lo que ha pasado.
+   */
+  function applyEditorial(
+    measured: StudioEditorialOutcome,
+    measuredCues: readonly DesktopStudioCue[]
+  ): void {
+    setEditorial((current) => ({
+      hintsBySpan: editorialHintsBySpan(measured.hints, measuredCues),
+      lanes: measured.lanes
+        ?? current.lanes.map((lane) => ({ ...lane, state: "not-measured" as const, cues: 0 }))
+    }));
+  }
+
+  /**
+   * Marca o desmarca un cue como revisado.
+   *
+   * Va por `commit` como cualquier otro cambio de los cues: así entra en el historial de deshacer y,
+   * sobre todo, **se guarda sola**. El guardado automático depende de `cues` y la marca viaja dentro
+   * del cue hasta `onPersist`, igual que la edición manual; no hay ningún canal aparte que llamar, y
+   * eso es lo que impide que el proyecto en disco diga que se revisó un texto distinto del que hay
+   * escrito.
+   */
+  function toggleReviewed(index: number): void {
+    commit((current) => current.map((cue, position) => position === index
+      ? { ...cue, reviewed: !cue.reviewed }
+      : cue
+    ));
+  }
+
+  /**
+   * Salta al siguiente cue que pasa el filtro, o al anterior.
+   *
+   * Se parte del cue que está sonando, no de una posición dentro de la lista de coincidencias: con el
+   * cursor en cualquier punto del documento, «siguiente» es la primera coincidencia que hay por
+   * delante. Colocar el reproductor en su inicio es lo que lo vuelve el cue activo, y el efecto que ya
+   * existe lo trae a la vista dentro de la lista.
+   */
+  function jumpToFilteredCue(direction: 1 | -1): void {
+    const target = nextFilteredCue(filterMatches, activeCueIndex, direction);
+    if (target === null) return;
+    const cue = cues[target];
+    if (cue) seek(cue.startMs);
   }
 
   function seek(relativeMs: number, autoplay = false): void {
@@ -697,10 +954,17 @@ export function SubtitleStudio({
     }
   }
 
+  /**
+   * Reescribir un cue le quita la marca de revisado, y no es un efecto secundario: es la misma regla
+   * que hace que recomponer suelte las marcas de los cues cuyos bordes se movieron. «Revisado» quiere
+   * decir «alguien leyó esto y lo dio por bueno», y el texto que esa persona leyó acaba de dejar de
+   * existir. Vale para todo lo que toca el texto —escribir, reemplazar, partir, unir— y no para lo
+   * que sólo mueve los tiempos: ahí lo leído sigue siendo lo mismo.
+   */
   function updateText(index: number, text: string): void {
     commit((current) => current.map((cue, cueIndex) =>
       cueIndex === index
-        ? { ...cue, text, lines: text.split(/\r?\n/u), manuallyEdited: true }
+        ? { ...cue, text, lines: text.split(/\r?\n/u), manuallyEdited: true, reviewed: false }
         : cue
     ));
   }
@@ -732,13 +996,16 @@ export function SubtitleStudio({
         : Math.round((cue.startMs + cue.endMs) / 2);
       const ratio = (requested - cue.startMs) / (cue.endMs - cue.startMs);
       const tokenIndex = Math.max(1, Math.min(tokens.length - 1, Math.round(tokens.length * ratio)));
+      // Ninguna de las dos mitades es el cue que alguien dio por bueno: ni el texto ni los bordes son
+      // los que leyó. La marca no se hereda, por lo mismo que no sobrevive a una recomposición.
       const left: DesktopStudioCue = {
         ...cue,
         endMs: requested - 1,
         text: tokens.slice(0, tokenIndex).join(" "),
         lines: [tokens.slice(0, tokenIndex).join(" ")],
         warningCodes: [],
-        manuallyEdited: true
+        manuallyEdited: true,
+        reviewed: false
       };
       const right: DesktopStudioCue = {
         ...cue,
@@ -746,7 +1013,8 @@ export function SubtitleStudio({
         text: tokens.slice(tokenIndex).join(" "),
         lines: [tokens.slice(tokenIndex).join(" ")],
         warningCodes: [],
-        manuallyEdited: true
+        manuallyEdited: true,
+        reviewed: false
       };
       return [...current.slice(0, index), left, right, ...current.slice(index + 1)];
     });
@@ -758,13 +1026,15 @@ export function SubtitleStudio({
       const previous = current[index - 1];
       const cue = current[index];
       if (!previous || !cue) return current;
+      // Dos cues revisados no hacen un cue revisado: lo unido es un texto que nadie ha leído todavía.
       const merged: DesktopStudioCue = {
         ...previous,
         endMs: cue.endMs,
         text: `${previous.text.trim()} ${cue.text.trim()}`.trim(),
         lines: [`${previous.text.trim()} ${cue.text.trim()}`.trim()],
         warningCodes: [],
-        manuallyEdited: true
+        manuallyEdited: true,
+        reviewed: false
       };
       return [...current.slice(0, index - 1), merged, ...current.slice(index + 1)];
     });
@@ -777,12 +1047,14 @@ export function SubtitleStudio({
       setMessage(copy.noMatches);
       return;
     }
+    // Sólo pierden la marca los cues que cambian de texto. Los demás no se tocan.
     commit((current) => current.map((cue) => matchingCue(cue, search)
       ? {
         ...cue,
         text: cue.text.replace(expression, replacement),
         lines: [cue.text.replace(expression, replacement)],
-        manuallyEdited: true
+        manuallyEdited: true,
+        reviewed: false
       }
       : cue
     ));
@@ -894,11 +1166,17 @@ export function SubtitleStudio({
   async function recompose(): Promise<void> {
     setBusy("recompose");
     setMessage("");
+    setReviewsLost(false);
+    // Cuántas marcas había antes, para poder decir si se perdió alguna. Se cuenta aquí y no después
+    // porque después ya no hay con qué comparar: los cues que vuelven son otros.
+    const markedBefore = reviewedCount;
     try {
       const recomposed = await onRecompose(cues, charactersPerLine, maxLines, minGapMs);
       undoRef.current = [...undoRef.current.slice(-99), cloneCues(cues)];
       redoRef.current = [];
       setCues(cloneCues(recomposed.cues));
+      applyEditorial(recomposed, recomposed.cues);
+      setReviewsLost(recomposed.cues.filter((cue) => cue.reviewed).length < markedBefore);
       setRevision((value) => value + 1);
       setSavedResult(null);
     } catch (caught) {
@@ -936,9 +1214,14 @@ export function SubtitleStudio({
     setConformProgress({ stage: "extrayendo-anterior", fraction: 0 });
     const stopListening = window.sincro?.onConformProgress(setConformProgress);
     try {
-      await onConform(revisedCut.path, conformTrack, cues, charactersPerLine, maxLines, minGapMs);
+      const conformed = await onConform(revisedCut.path, conformTrack, cues, charactersPerLine, maxLines, minGapMs);
       // No se cierra el panel ni se limpia nada más: el estudio se remonta con el corte nuevo y el
       // resumen llega por la prop `conform`, que sobrevive a ese remontaje.
+      //
+      // Las pistas se adoptan igualmente, aunque el remontaje las vuelva a leer de `conform`: el
+      // remontaje depende de que el medio nuevo tenga otra URL, y colgar la honestidad del panel de
+      // esa coincidencia sería apostar. Si el estudio se remontó, esto no llega a ninguna parte.
+      applyEditorial(conformed, conformed.cues);
       setConformOpen(false);
     } catch (caught) {
       setConformError(localizedErrorMessage(caught, language));
@@ -995,14 +1278,23 @@ export function SubtitleStudio({
     }
   }, [copy, document.restoredEdits, document.transcriptChanged]);
 
+  /**
+   * Volver a una versión guardada también recompone —con la configuración de entonces—, así que
+   * también puede soltar marcas de revisado, y se avisa con las mismas palabras. Que el botón diga
+   * «restaurar» no cambia lo que pasó por debajo, y callarlo sí dejaría a alguien buscando sus marcas.
+   */
   async function restoreVersion(savedAt: string): Promise<void> {
     setBusy("recompose");
     setMessage("");
+    setReviewsLost(false);
+    const markedBefore = reviewedCount;
     try {
       const restored = await onRestoreVersion(savedAt);
       undoRef.current = [...undoRef.current.slice(-99), cloneCues(cues)];
       redoRef.current = [];
       setCues(cloneCues(restored.cues));
+      applyEditorial(restored, restored.cues);
+      setReviewsLost(restored.cues.filter((cue) => cue.reviewed).length < markedBefore);
       setCharactersPerLine(restored.charactersPerLine);
       setMaxLines(restored.maxLines);
       setMinGapMs(restored.minGapMs);
@@ -1250,6 +1542,84 @@ export function SubtitleStudio({
             <label><Icon name="search"/><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={copy.searchPlaceholder}/><span>{matchCount}</span></label>
             <label><input value={replacement} onChange={(event) => setReplacement(event.target.value)} placeholder={copy.replacePlaceholder}/><button type="button" onClick={replaceAll} disabled={!search || busy !== null}>{copy.replaceAll}</button></label>
           </div>
+          {/* QA editorial (P1-03). Va aquí arriba, pegado a la búsqueda, y **lejos del bloque de
+              comprobación de entrega**: los dos hablan de lo mismo con vocabularios opuestos —uno
+              mide hechos contra un perfil, éste describe sospechas— y ponerlos uno junto a otro
+              invitaba a leer una observación como si fuera un incumplimiento. La forma también los
+              separa: aquí no hay insignias de severidad, ni el ámbar del bloqueo, ni un recuadro de
+              panel; hay un borde punteado, que es lo que se dibuja alrededor de algo que todavía está
+              por confirmar. */}
+          <section className="studio-editorial" aria-label={editorialCopy.hintsHeading}>
+            <div className="studio-editorial-head">
+              <strong>{editorialCopy.hintsHeading}</strong>
+              <span>{reviewedCount} {counted(language, reviewedCount, editorialCopy.reviewedCount)}</span>
+            </div>
+            {/* Los dos carriles se pintan siempre, con el estado que tengan. Un carril sin medir no se
+                esconde: si se escondiera, quien no lo ve concluye que se midió y salió bien, y ése es
+                el parte de buena salud falso que esta tanda existe para no dar. Que un carril tenga
+                número —aunque sea cero— y el no medido no lo tenga es la diferencia dicha en la forma:
+                donde no hubo medición no puede haber cuenta.
+
+                El carril cuenta **lo que se midió**, y no se recalcula con las ediciones a mano. Si
+                mueves los bordes de un cue con una observación, su línea desaparece de la lista
+                —arriba está por qué— y el carril sigue diciendo uno: la costura se ve, y es la
+                dirección segura. Recalcularlo lo dejaría en cero y diría «se midió y no salió nada»
+                sobre algo que sí salió y que sólo dejó de poder atribuirse. Recomponer vuelve a poner
+                de acuerdo a los dos. */}
+            <ul className="studio-editorial-lanes">
+              {editorial.lanes.map((lane) => {
+                const laneCopy = editorialLaneCopy(lane.kind, editorialCopy);
+                return <li key={lane.kind} data-state={lane.state}>
+                  <b>{laneCopy.name}</b>
+                  <i>
+                    <Icon name={editorialLaneIcon(lane.state)}/>
+                    {lane.state === "not-measured"
+                      ? editorialCopy.notMeasured
+                      : `${lane.cues} ${counted(language, lane.cues, copy.cues)}`}
+                  </i>
+                  <small>{editorialLaneNote(lane, editorialCopy, laneCopy.what, language)}</small>
+                </li>;
+              })}
+            </ul>
+            {reviewsLost ? <p className="studio-editorial-lost" role="status">
+              <Icon name="history"/>
+              <span>{editorialCopy.reviewLost}</span>
+            </p> : null}
+            {/* Cuatro filtros y ni uno más. «Con incidencias» y «con observaciones» son dos cubos
+                distintos a propósito: fundirlos en un filtro por gravedad obligaría a ponerle una
+                gravedad a la sospecha, que no la tiene. */}
+            <div className="studio-editorial-filters">
+              {STUDIO_FILTERS.map((option) => <button
+                type="button"
+                key={option}
+                className={cueFilter === option ? "active" : ""}
+                aria-pressed={cueFilter === option}
+                onClick={() => setCueFilter(option)}
+              >{studioFilterLabel(option, editorialCopy)}</button>)}
+            </div>
+            <div className="studio-editorial-nav">
+              <button
+                type="button"
+                className="studio-editorial-back"
+                aria-label={editorialCopy.previousMatch}
+                title={editorialCopy.previousMatch}
+                disabled={filterMatches.length === 0}
+                onClick={() => jumpToFilteredCue(-1)}
+              ><Icon name="chevron"/></button>
+              {/* Cuántos cues pasan, o que no pasa ninguno. Sin esto, un filtro que no encuentra nada
+                  se ve igual que un filtro que no se aplicó. */}
+              <span>{filterMatches.length === 0
+                ? editorialCopy.noMatches
+                : `${filterMatches.length} ${counted(language, filterMatches.length, copy.cues)}`}</span>
+              <button
+                type="button"
+                aria-label={editorialCopy.nextMatch}
+                title={editorialCopy.nextMatch}
+                disabled={filterMatches.length === 0}
+                onClick={() => jumpToFilteredCue(1)}
+              ><Icon name="chevron"/></button>
+            </div>
+          </section>
           <div className="studio-layout-tools">
             <label><span>{copy.characters}</span><input type="number" min="1" max="80" value={charactersPerLine} onChange={(event) => setCharactersPerLine(Math.max(1, Math.min(80, Number(event.target.value) || 1)))}/></label>
             <label><span>{copy.lines}</span><select value={maxLines} onChange={(event) => setMaxLines(Number(event.target.value))}>{[1, 2, 3, 4].map((value) => <option value={value} key={value}>{value}</option>)}</select></label>
@@ -1488,8 +1858,13 @@ export function SubtitleStudio({
             .join("\n");
           const warningOpen = openWarningCueId === cue.id;
           const advisoryOnly = warnings.every((warning) => warning.severity === "advisory");
+          const hints = cueHints[index] ?? NO_HINTS;
+          // Fuera del filtro se atenúa, nunca se oculta: sin el cue de antes y el de después no se
+          // puede juzgar el de en medio, que es la mitad del oficio de subtitular.
+          const outsideFilter = filteredCueIndexes !== null && !filteredCueIndexes.has(index);
+          const reviewedLabel = cue.reviewed ? editorialCopy.unmarkReviewed : editorialCopy.markReviewed;
           return <article
-          className={`${index === activeCueIndex ? "active" : ""} ${matchingCue(cue, search) ? "match" : ""}`}
+          className={`${index === activeCueIndex ? "active" : ""} ${matchingCue(cue, search) ? "match" : ""} ${outsideFilter ? "studio-cue-outside" : ""}`}
           key={`${cue.id}-${index}`}
           ref={(element) => {
             if (element) cueElementsRef.current.set(index, element);
@@ -1510,6 +1885,20 @@ export function SubtitleStudio({
               <small>{formatStudioTime(cue.endMs - cue.startMs)}</small>
             </div>
             <textarea value={cue.text} onChange={(event) => updateText(index, event.target.value)} rows={Math.max(2, Math.min(4, cue.lines.length))}/>
+            {/* Las pistas del cue, debajo del texto y **sin insignia**.
+                El incumplimiento se enseña a la derecha, en un botón con su severidad y su color,
+                porque es un hecho medido contra el perfil que el usuario eligió. Esto es una
+                sospecha, y se lee como lo que es: una línea callada que dice qué se observó y enseña
+                las palabras de las que habla. Nadie tiene que abrir nada ni acertarle a un icono, y
+                por eso mismo tampoco compite con el aviso. */}
+            {hints.length > 0 ? <ul className="studio-cue-hints">
+              {hints.map((hint, position) => <li key={`${hint.kind}-${position}`}>
+                <Icon name="search"/>
+                <b>{editorialLaneCopy(hint.kind, editorialCopy).name}</b>
+                <span>{hint.words} {counted(language, hint.words, editorialCopy.hintedWords)}</span>
+                {hint.sample.length > 0 ? <q>{hint.sample.join(" ")}</q> : null}
+              </li>)}
+            </ul> : null}
           </div>
           <div className="studio-cue-actions">
             {warnings.length > 0 && <div className={`studio-cue-warning ${warningOpen ? "open" : ""} ${advisoryOnly ? "advisory" : ""}`}>
@@ -1543,6 +1932,17 @@ export function SubtitleStudio({
             <button type="button" onClick={(event) => { event.stopPropagation(); toggleCuePlayback(index); }} aria-label={copy.replay} title={copy.replay}><Icon name={playing && index === activeCueIndex ? "pause" : "play"}/></button>
             <button type="button" onClick={(event) => { event.stopPropagation(); splitCue(index); }} aria-label={copy.split} title={copy.split}><Icon name="split"/></button>
             <button type="button" onClick={(event) => { event.stopPropagation(); mergePrevious(index); }} disabled={index === 0} aria-label={copy.mergePrevious} title={copy.mergePrevious}><Icon name="merge"/></button>
+            {/* Dar por bueno un cue. Va al final porque es lo último que se hace con él, y lleva
+                `aria-pressed` porque conmuta: quien va con lector de pantalla oye el estado, no sólo
+                el nombre. */}
+            <button
+              type="button"
+              className={`studio-cue-reviewed ${cue.reviewed ? "active" : ""}`}
+              aria-label={reviewedLabel}
+              title={reviewedLabel}
+              aria-pressed={cue.reviewed}
+              onClick={(event) => { event.stopPropagation(); toggleReviewed(index); }}
+            ><Icon name="check"/></button>
           </div>
         </article>;
         })}

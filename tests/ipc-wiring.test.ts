@@ -110,6 +110,63 @@ test("el manejador de cortes está escrito por sesión, mira la caché antes de 
   );
 });
 
+/** El cuerpo de un `ipcMain.handle`, desde su nombre hasta el siguiente manejador. */
+function bloqueDelManejador(main: string, canal: string): string {
+  const inicio = main.indexOf(`ipcMain.handle("${canal}"`);
+  assert.ok(inicio >= 0, `existe el manejador de ${canal}`);
+  const siguiente = main.indexOf("ipcMain.handle(", inicio + 1);
+  return main.slice(inicio, siguiente < 0 ? undefined : siguiente);
+}
+
+test("lo revisado viaja por el canal que ya guarda el proyecto, y no por uno nuevo", () => {
+  /**
+   * P1-03. La marca de «revisado» cabía en `studio:persist` sin tocar nada: la petición ya lleva los
+   * cues y cada cue lleva su `reviewed` dentro. Un canal propio habría partido en dos un estado que
+   * es uno solo —este texto, y que alguien lo dio por bueno— y bastaría con que uno de los dos
+   * guardados fallara para dejar en disco un proyecto que afirma que se revisó un texto distinto del
+   * que hay escrito. Aquí o se escriben los dos o no se escribe ninguno.
+   */
+  const main = codigoSinComentarios(readFileSync(path.join(ROOT, "apps/desktop/src/main.ts"), "utf8"));
+  const preload = codigoSinComentarios(readFileSync(path.join(ROOT, "apps/desktop/src/preload.cts"), "utf8"));
+
+  const manejados = [...main.matchAll(HANDLED)].map((match) => match[1] ?? "");
+  const invocados = [...preload.matchAll(INVOKED)].map((match) => match[1] ?? "");
+  assert.deepEqual(manejados.filter((canal) => /review|revis/iu.test(canal)), []);
+  assert.deepEqual(invocados.filter((canal) => /review|revis/iu.test(canal)), []);
+
+  const persist = bloqueDelManejador(main, "studio:persist");
+  assert.ok(persist.includes("projectEditsFrom(cues)"), "el texto editado sale de los cues que llegan");
+  assert.ok(persist.includes("projectReviewsFrom(cues)"), "y las marcas, de los mismos cues y en la misma pasada");
+  assert.ok(persist.includes("reviews"), "y acaban en el proyecto que se escribe");
+
+  // Exportar también las guarda: marcar un cue y guardar en seguida no puede dejarlas fuera del
+  // archivo sólo porque el guardado automático no llegó a correr.
+  assert.ok(bloqueDelManejador(main, "studio:save").includes("projectReviewsFrom("), "guardar deja las marcas al día");
+});
+
+test("recomponer devuelve pistas nuevas, no las del documento anterior", () => {
+  /**
+   * Recomponer mueve los bordes de los cues, y los bordes deciden qué palabras cae dentro de cada
+   * uno. Devolver los cues nuevos con las pistas viejas colgaría cada sospecha de un cue que no es
+   * el suyo: una afirmación falsa sobre el archivo con la misma cara que una verdadera, que es justo
+   * lo que P1-03 existe para no producir.
+   *
+   * Se comprueba en los tres sitios que recomponen —cambiar la disposición, volver a una versión y
+   * reconformar contra otro corte— porque el agujero se abre en cuanto uno de los tres se olvida.
+   */
+  const main = codigoSinComentarios(readFileSync(path.join(ROOT, "apps/desktop/src/main.ts"), "utf8"));
+  for (const canal of ["studio:recompose", "studio:restore-version"]) {
+    const bloque = bloqueDelManejador(main, canal);
+    assert.ok(bloque.includes("hints: recomposed.hints"), `${canal} devuelve las pistas recalculadas`);
+    assert.ok(bloque.includes("lanes: recomposed.lanes"), `${canal} devuelve los carriles con ellas`);
+    assert.ok(bloque.includes("session.speechIntervals"), `${canal} recalcula con el habla que midió el VAD`);
+  }
+  const conform = bloqueDelManejador(main, "studio:conform");
+  assert.ok(conform.includes("editorialReviewFor(trasladados"), "el reconformado las calcula sobre los cues que devuelve");
+  // Y el habla detectada no viaja al corte nuevo: sus intervalos son de la línea de tiempo anterior.
+  assert.ok(conform.includes("speechIntervals: null"), "en el corte nuevo nadie ha medido dónde hay voz");
+});
+
 test("la carpeta de datos se puede pedir por línea de órdenes, y sin pedirla es la de siempre", () => {
   /**
    * Descubierto el 20 de agosto de 2026 persiguiendo otra cosa. `main.ts` fijaba la carpeta de datos
@@ -266,4 +323,30 @@ test("el token de Hugging Face se usa al descargar y nunca vuelve al renderer", 
     ["present: boolean;"],
     "el estado del token es un booleano y nada mas: el valor no cruza el puente"
   );
+});
+
+test("lo revisado se aplica al abrir, al recomponer y al restaurar, y se guarda al persistir", () => {
+  /**
+   * La promesa central de P1-03 —marcar un cue y encontrárselo mañana— no la sujetaba nada.
+   *
+   * `withReviewed` y `projectReviewsFrom` tenían sus pruebas de unidad, pero **ningún sitio
+   * comprobaba que `main.ts` las llamara**: borrar la llamada de `studio:open` dejaba la suite
+   * entera en verde y las marcas desaparecían al reabrir. Es el mismo hueco que ya costó caro con
+   * la separación entre cues (D-030): la derivación probada, y el punto donde se aplica, no.
+   *
+   * Se mide sobre el código **sin comentarios**, que es lo que hace `codigoSinComentarios`: un
+   * comentario que mencione `withReviewed` no aplica ninguna marca, y una prueba que lo aceptara
+   * mediría la documentación en vez del programa.
+   */
+  const main = codigoSinComentarios(readFileSync(path.join(ROOT, "apps/desktop/src/main.ts"), "utf8"));
+  const llamadas = (main.match(/withReviewed\(/gu) ?? []).length;
+  assert.ok(llamadas >= 3, `esperaba withReviewed en abrir, recomponer y restaurar; encontré ${llamadas}`);
+  // Al abrir: las marcas guardadas se aplican a los cues que salen del normalizado.
+  assert.match(main, /cues: withReviewed\(source\.cues, project\.reviews\)/u, "no se aplican al abrir");
+  // Al recomponer: las de la petición, porque el usuario pudo marcar sin haber guardado todavía.
+  assert.match(main, /withReviewed\(recomposed\.cues, projectReviewsFrom\(cues\)\)/u, "no se aplican al recomponer");
+  // Al restaurar una versión: las de la sesión, que son las últimas guardadas.
+  assert.match(main, /withReviewed\(recomposed\.cues, session\.project\.reviews\)/u, "no se aplican al restaurar");
+  // Al persistir: se extraen de los cues y viajan al archivo de proyecto.
+  assert.match(main, /reviews = projectReviewsFrom\(cues\)/u, "no se guardan al persistir");
 });

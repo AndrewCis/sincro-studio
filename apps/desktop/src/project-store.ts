@@ -39,9 +39,23 @@ import type { FrozenCue } from "../../../packages/subtitle-core/src/recompose.js
  * El proyecto anota la huella de la transcripción. Si se vuelve a transcribir el mismo material —otro
  * motor, otra precisión— las palabras cambian y las ediciones siguen valiendo, porque están ancladas
  * a tiempos y no a números de cue; pero el estudio lo dice en vez de aplicarlas en silencio.
+ *
+ * ## Lo revisado (P1-03)
+ *
+ * Además de lo que el usuario escribió se guarda **lo que dio por bueno**: qué cues miró una persona
+ * y aprobó. Es la única marca del estudio que no la pone una regla sino alguien, así que perderla al
+ * cerrar la aplicación obligaría a revisar dos veces lo mismo. Va anclada a tiempos como las
+ * ediciones, y con la misma consecuencia deliberada: ver {@link withReviewed}.
  */
 
-export const PROJECT_SCHEMA_VERSION = 1;
+/**
+ * Versión del formato. Subió a 2 en P1-03, cuando el proyecto empezó a guardar lo revisado.
+ *
+ * Un archivo de esquema 1 se lee y sale como esquema 2 sin marcas, y el siguiente guardado lo
+ * escribe ya con el número nuevo: subir de versión es una migración hacia arriba, nunca un rechazo.
+ * Lo que se rechaza es el futuro, y eso no cambia; ver {@link readProject}.
+ */
+export const PROJECT_SCHEMA_VERSION = 2;
 
 /** Sufijo del archivo. Lleva el nombre del programa porque acaba en la carpeta del cliente. */
 export const PROJECT_FILE_SUFFIX = ".sincro-proyecto.json";
@@ -51,6 +65,9 @@ export const MAXIMUM_PROJECT_VERSIONS = 20;
 
 const MAXIMUM_PROJECT_BYTES = 32 * 1024 * 1024;
 const MAXIMUM_EDITS = 250_000;
+// Una marca ocupa mucho menos que una edición, pero el tope está por lo mismo: un arreglo absurdo en
+// un archivo cualquiera no debe hacernos recorrer millones de entradas antes de decidir que no vale.
+const MAXIMUM_REVIEWS = 250_000;
 
 /** Un cue que el usuario fijó a mano: su tramo de tiempo y lo que dice. */
 export interface ProjectEdit {
@@ -58,6 +75,22 @@ export interface ProjectEdit {
   endMs: number;
   text: string;
   lines: string[];
+}
+
+/**
+ * Un cue que una persona dio por bueno (P1-03).
+ *
+ * **Se ancla a `[startMs, endMs]`, igual que {@link ProjectEdit}** y por lo mismo: los índices se
+ * renumeran en cuanto se recompone, y los ids no sobreviven a una transcripción nueva. El tramo de
+ * tiempo es lo único que sigue significando lo mismo mañana.
+ *
+ * No guarda el texto. Una edición sí lo guarda porque **es** el texto que el usuario escribió; una
+ * marca sólo dice «miré esto y está bien», y el texto que miró se vuelve a componer desde las
+ * palabras como todo lo que no está editado a mano.
+ */
+export interface ProjectReview {
+  startMs: number;
+  endMs: number;
 }
 
 /** Los parámetros con los que se compuso lo que no está editado a mano. */
@@ -82,6 +115,16 @@ export interface StudioProject {
   /** Huella de las palabras con las que se hicieron estas ediciones. */
   transcriptDigest: string;
   edits: ProjectEdit[];
+  /**
+   * Los cues que alguien revisó.
+   *
+   * Van en el proyecto y **no dentro de cada versión**, a propósito: una versión guarda con qué se
+   * compuso lo que se entregó ese día —ancho de línea, líneas, separación— y «ya lo miré» no es un
+   * parámetro de composición sino el estado de la revisión de ahora. Al volver a una versión antigua
+   * las marcas se reconcilian solas contra los cues que salgan, con la regla de siempre: sobrevive
+   * la que caiga en un tramo idéntico. Ver {@link withReviewed}.
+   */
+  reviews: ProjectReview[];
   versions: ProjectVersion[];
 }
 
@@ -153,6 +196,49 @@ function readEdits(value: unknown): ProjectEdit[] {
 }
 
 /**
+ * La identidad de una marca es su tramo, y nada más.
+ *
+ * Se redondea a los dos lados porque al leer del disco los tiempos ya vienen redondeados: comparar
+ * un entero con un 1000,4 que se coló por otra vía diría «no es el mismo cue» de mentira.
+ */
+function reviewKey(interval: { startMs: number; endMs: number }): string {
+  return `${Math.round(interval.startMs)}:${Math.round(interval.endMs)}`;
+}
+
+/**
+ * Una marca legible, o `null`.
+ *
+ * Las mismas reglas de tiempos que `readEdit`, y a propósito: **una marca corrupta se descarta sola**
+ * y el resto del archivo se lee igual. Perder una marca cuesta volver a mirar un cue; tumbar el
+ * archivo por ella costaría la sesión de trabajo entera de alguien.
+ */
+function readReview(value: unknown): ProjectReview | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const item = value as Record<string, unknown>;
+  const startMs = finite(item.startMs);
+  const endMs = finite(item.endMs);
+  if (startMs === null || endMs === null || endMs <= startMs || startMs < 0) return null;
+  return { startMs: Math.round(startMs), endMs: Math.round(endMs) };
+}
+
+function readReviews(value: unknown): ProjectReview[] {
+  if (!Array.isArray(value) || value.length > MAXIMUM_REVIEWS) return [];
+  const vistas = new Set<string>();
+  return value
+    .map(readReview)
+    .filter((review): review is ProjectReview => review !== null)
+    // Dos marcas sobre el mismo tramo son la misma marca: no existe «revisado dos veces», y
+    // guardarlas por duplicado sólo haría crecer el archivo y el trabajo de `withReviewed`.
+    .filter((review) => {
+      const key = reviewKey(review);
+      if (vistas.has(key)) return false;
+      vistas.add(key);
+      return true;
+    })
+    .sort((left, right) => left.startMs - right.startMs);
+}
+
+/**
  * Lee el proyecto, o `null` si no hay ninguno o no se puede leer.
  *
  * **Un archivo ilegible no interrumpe la revisión.** Abrir el estudio y encontrarse un error porque
@@ -180,6 +266,12 @@ export async function readProject(path: string): Promise<StudioProject | null> {
   if (layout === null) return null;
   // Una versión de esquema del futuro se rechaza: leerla a medias produciría un proyecto que parece
   // completo y no lo es, y al guardar se llevaría por delante lo que no supimos leer.
+  //
+  // Hacia atrás la respuesta es la contraria y tiene que serlo: un esquema 1 se lee **sin marcas de
+  // revisión** —en su día no existían— y con todo lo demás intacto. Ese archivo lleva dentro el
+  // trabajo manual de alguien, y no hay ningún campo viejo que hayamos dejado de entender; tirarlo
+  // por una función añadida después sería cobrarle al usuario nuestra propia versión. Por eso los
+  // campos nuevos se leen con la misma tolerancia que `updatedAt`: si no están, salen vacíos.
   if (typeof document.schemaVersion !== "number" || document.schemaVersion > PROJECT_SCHEMA_VERSION) {
     return null;
   }
@@ -208,6 +300,7 @@ export async function readProject(path: string): Promise<StudioProject | null> {
     layout,
     transcriptDigest: typeof document.transcriptDigest === "string" ? document.transcriptDigest : "",
     edits: readEdits(document.edits),
+    reviews: readReviews(document.reviews),
     versions
   };
 }
@@ -243,6 +336,18 @@ export function projectEditsFrom(value: unknown): ProjectEdit[] {
     .sort((left, right) => left.startMs - right.startMs);
 }
 
+/**
+ * Las marcas de «revisado» que hay dentro de una lista de cues del estudio.
+ *
+ * El gemelo de {@link projectEditsFrom}, y vive aquí por la misma razón: lo que llega del renderer
+ * por el puente se comprueba con exactamente las mismas reglas con las que se lee del disco, así que
+ * no hay una puerta más floja que la otra.
+ */
+export function projectReviewsFrom(value: unknown): ProjectReview[] {
+  if (!Array.isArray(value) || value.length > MAXIMUM_REVIEWS) return [];
+  return readReviews(value.filter((cue) => (cue as { reviewed?: unknown } | null)?.reviewed === true));
+}
+
 /** Las ediciones tal como las quiere `recomposeAroundEdits`. */
 export function frozenFromEdits(edits: readonly ProjectEdit[]): FrozenCue[] {
   return edits.map((edit) => ({
@@ -251,6 +356,29 @@ export function frozenFromEdits(edits: readonly ProjectEdit[]): FrozenCue[] {
     text: edit.text,
     lines: [...edit.lines]
   }));
+}
+
+/**
+ * Devuelve los cues con su marca de revisado puesta. El equivalente de {@link frozenFromEdits} para
+ * lo que una persona dio por bueno.
+ *
+ * **Una marca sobrevive sólo si su tramo sigue existiendo exactamente igual.** Esto parece una
+ * pérdida y es lo correcto, así que antes de «arreglarlo»: si al recomponer un cue cambió de bordes,
+ * ya no es el que esa persona leyó. Al bajar de 42 a 32 caracteres por línea un cue se parte en dos,
+ * y ninguno de los dos trozos es el texto que alguien aprobó; arrastrar la marca afirmaría que se
+ * revisó algo que nadie miró, que es justo la afirmación falsa que P1-03 existe para no hacer. Un
+ * parte de buena salud falso miente igual que un error falso. La marca perdida se recupera con un
+ * vistazo; la confianza en las demás marcas, no.
+ *
+ * Por eso tampoco se busca el cue «más parecido» ni se tolera un margen de milisegundos: el tramo
+ * coincide o no coincide, y un umbral sólo movería la mentira unos cuadros más allá.
+ */
+export function withReviewed<T extends { startMs: number; endMs: number }>(
+  cues: readonly T[],
+  reviews: readonly ProjectReview[]
+): (T & { reviewed: boolean })[] {
+  const marcados = new Set(reviews.map(reviewKey));
+  return cues.map((cue) => ({ ...cue, reviewed: marcados.has(reviewKey(cue)) }));
 }
 
 /**
@@ -273,7 +401,7 @@ export function withNewVersion(
   };
 }
 
-/** Un proyecto recién estrenado, sin ediciones ni historial. */
+/** Un proyecto recién estrenado, sin ediciones, sin marcas y sin historial. */
 export function emptyProject(layout: ProjectLayout, digest: string, now: string): StudioProject {
   return {
     schemaVersion: PROJECT_SCHEMA_VERSION,
@@ -281,6 +409,7 @@ export function emptyProject(layout: ProjectLayout, digest: string, now: string)
     layout,
     transcriptDigest: digest,
     edits: [],
+    reviews: [],
     versions: []
   };
 }

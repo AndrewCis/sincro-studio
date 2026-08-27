@@ -8,6 +8,7 @@ import {
 } from "../../../packages/media-core/src/index.js";
 import type {
   TranscriptionResult,
+  VadInterval,
   WordTiming
 } from "../../../packages/provider-contracts/src/index.js";
 import {
@@ -19,6 +20,11 @@ import {
   type SubtitleCue,
   type SubtitleWarning
 } from "../../../packages/subtitle-core/src/index.js";
+import {
+  reviewEditorially,
+  type EditorialHint,
+  type EditorialLane
+} from "../../../packages/subtitle-core/src/editorial.js";
 import {
   recomposeAroundEdits,
   type FrozenCue
@@ -42,6 +48,18 @@ import { transcriptionQaFacts, type TranscriptionQaTranscription } from "./qa-re
 const MAXIMUM_NORMALIZED_BYTES = 100 * 1024 * 1024;
 const MAXIMUM_WORDS = 1_000_000;
 const MAXIMUM_CUES = 250_000;
+/**
+ * Tope de intervalos de habla que se aceptan de un resultado normalizado.
+ *
+ * Es mucho más bajo que el de palabras porque comparar palabras contra intervalos cuesta el producto
+ * de los dos: `wordsOutsideSpeech` recorre los intervalos por cada palabra, y esto se recalcula en
+ * cada recomposición, o sea cada vez que alguien mueve el ancho de línea. Un VAD real de dos horas
+ * deja unos pocos miles de intervalos; con cien mil ya no hay ninguna medición razonable detrás y sí
+ * un proceso principal bloqueado. Si algún día el coste estorba, lo que hay que hacer es volver
+ * lineal `wordsOutsideSpeech` en `benchmark-core`, **no** escribir aquí una segunda definición de
+ * «fuera del habla».
+ */
+const MAXIMUM_SPEECH_INTERVALS = 100_000;
 
 function finiteNumber(value: unknown, label: string, minimum = 0): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value < minimum) {
@@ -100,8 +118,110 @@ function toDesktopCues(cues: readonly SubtitleCue[], warnings: readonly Subtitle
     text: cue.text,
     lines: [...cue.lines],
     warningCodes: warningsByCue.get(cue.id) ?? [],
-    manuallyEdited: cue.words.length === 0
+    manuallyEdited: cue.words.length === 0,
+    /**
+     * Recién compuesto, nadie lo ha mirado todavía.
+     *
+     * Las marcas guardadas se vuelven a poner encima con `withReviewed` en el proceso principal, que
+     * es el único que sabe qué proyecto abrió esta revisión. Aquí sería imposible: este módulo
+     * compone desde las palabras y no conoce el disco. Empezar en `false` es además lo honesto —
+     * afirmar «revisado» por omisión es el parte de buena salud falso que P1-03 prohíbe.
+     */
+    reviewed: false
   }));
+}
+
+/**
+ * Un intervalo de habla utilizable, o `null`.
+ *
+ * **Uno corrupto se descarta y no tumba la revisión**, al revés que una palabra inválida, que sí
+ * lanza. La diferencia no es de rigor sino de qué está en juego: una palabra es el texto que se va a
+ * entregar y componerlo mal se ve en el archivo del cliente; un intervalo sólo alimenta una
+ * sospecha, y perder la revisión entera de alguien por un número mal escrito en un campo auxiliar
+ * cuesta muchísimo más que quedarse sin esa sospecha.
+ */
+function validateSpeechInterval(value: unknown): VadInterval | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const interval = value as Record<string, unknown>;
+  const { startMs, endMs } = interval;
+  if (typeof startMs !== "number" || !Number.isFinite(startMs) || startMs < 0) return null;
+  if (typeof endMs !== "number" || !Number.isFinite(endMs) || endMs <= startMs) return null;
+  return { startMs: Math.round(startMs), endMs: Math.round(endMs) };
+}
+
+/**
+ * Los intervalos de habla del resultado, o `null` cuando no hay ninguno que valga.
+ *
+ * `null` significa «esta señal no existe en este resultado» y deja el carril del silencio en
+ * `not-measured`. Y aquí quedarse sin ningún intervalo utilizable —porque el campo no venía, porque
+ * no era una lista, porque eran demasiados o porque ninguno pasó la validación— es exactamente eso:
+ * no hay medición contra la que comparar. Es la misma regla que el núcleo aplica a la confianza, que
+ * declara `not-measured` cuando ni una sola palabra la trae.
+ *
+ * Devolver una lista vacía sería decir «el VAD midió y no encontró habla en ninguna parte», y con
+ * eso **todas** las palabras del archivo caerían fuera del habla: un documento entero cubierto de
+ * sospechas nacidas de la ausencia del dato y no de nada que pase en el audio.
+ */
+function readSpeechIntervals(value: unknown): VadInterval[] | null {
+  if (!Array.isArray(value) || value.length > MAXIMUM_SPEECH_INTERVALS) return null;
+  const intervals = value.map(validateSpeechInterval);
+  // **Si uno solo no se entiende, no se usa ninguno.** Descartarlo y medir con los que quedan deja un
+  // mapa del habla con un agujero, y todas las palabras que caían en ese tramo salen «fuera del
+  // habla»: sospechas inventadas por un archivo mal leído, que es peor que no medir. Media medición
+  // no es media respuesta; es una respuesta equivocada con aspecto de buena.
+  if (intervals.some((interval) => interval === null)) return null;
+  const usable = intervals.filter((interval): interval is VadInterval => interval !== null);
+  return usable.length > 0 ? usable : null;
+}
+
+/**
+ * Las pistas de un documento ya compuesto, cue por cue.
+ *
+ * **Los cues editados a mano quedan fuera del reparto, y no es un descuido.** Un cue congelado lleva
+ * `words: []` porque lo escribió una persona (ver `toDesktopCues`), así que las palabras del motor
+ * ya no respaldan su texto: decir «estas tres palabras vienen con poca confianza» sobre un texto que
+ * alguien retecleó señalaría unas palabras que ahí ya no están. Ese cue no sale `clean` ni sale
+ * `flagged` —no se le pudo mirar— y eso lo dice su lista de pistas vacía, sin ningún estado nuevo.
+ *
+ * Como sólo viajan al núcleo los tramos revisables, una palabra que caiga bajo un cue congelado no
+ * encuentra cue y se descarta sola, sin inflar el recuento del carril. Los cues no se solapan, así
+ * que no puede acabar contada en el de al lado.
+ */
+export function editorialReviewFor(
+  cues: readonly DesktopStudioCue[],
+  words: readonly WordTiming[],
+  speechIntervals: readonly VadInterval[] | null
+): { hints: EditorialHint[][]; lanes: EditorialLane[] } {
+  const positions: number[] = [];
+  const revisables: { startMs: number; endMs: number }[] = [];
+  cues.forEach((cue, index) => {
+    if (cue.manuallyEdited) return;
+    positions.push(index);
+    revisables.push({ startMs: cue.startMs, endMs: cue.endMs });
+  });
+  const review = reviewEditorially(revisables, words, speechIntervals);
+  const hints: EditorialHint[][] = cues.map(() => []);
+  review.perCue.forEach((cueHints, position) => {
+    const target = positions[position];
+    if (target !== undefined) hints[target] = cueHints;
+  });
+  /**
+   * Cuántos cues quedaron fuera, y por qué el número viaja en vez de quedarse aquí.
+   *
+   * Sin ni uno que mirar, los dos carriles dicen `not-measured`: es cierto que no se encontró nada,
+   * porque no había dónde buscar, y enseñar `clean` ahí sería el parte de buena salud falso que esta
+   * tanda existe para no dar.
+   *
+   * Pero el caso **parcial** es el mismo defecto más pequeño, y es el que se coló: con un cue
+   * revisable y quinientos escritos a mano, el núcleo devolvía `clean` y la interfaz lo enseñaba
+   * como «se midió en todo el archivo y no salió nada». La primera mitad de esa frase es falsa. Por
+   * eso el número de saltados viaja hasta la interfaz, que es quien hace la afirmación.
+   */
+  const skipped = cues.length - revisables.length;
+  const lanes: EditorialLane[] = revisables.length === 0
+    ? review.lanes.map((lane) => ({ kind: lane.kind, state: "not-measured" as const, cues: 0, skipped, unplaced: 0 }))
+    : review.lanes.map((lane) => ({ ...lane, skipped }));
+  return { hints, lanes };
 }
 
 function validateWord(value: unknown, mediaDurationMs: number): WordTiming {
@@ -132,6 +252,10 @@ export interface StudioSourceDocument {
   words: WordTiming[];
   cues: DesktopStudioCue[];
   warningCount: number;
+  /** Las sospechas de cada cue, en el mismo orden. Vacía la de un cue sin ninguna (P1-03). */
+  hints: EditorialHint[][];
+  /** Los dos carriles con su estado. Siempre los dos, aunque no se hayan podido medir. */
+  lanes: EditorialLane[];
   /** Cuántos cues venían del proyecto y salieron intactos. Cero cuando no había proyecto. */
   preserved: number;
 }
@@ -158,19 +282,37 @@ export async function readStudioSource(
   mediaDurationMs: number,
   minGapMs: number,
   frozen: readonly FrozenCue[] = []
-): Promise<StudioSourceDocument & { transcription: TranscriptionQaTranscription | null }> {
+): Promise<StudioSourceDocument & {
+  transcription: TranscriptionQaTranscription | null;
+  /**
+   * El habla que detectó el VAD, o `null` si este resultado no la trae.
+   *
+   * Sale de aquí para que el proceso principal la guarde en la sesión: recomponer vuelve a repartir
+   * las palabras entre cues nuevos y tiene que recalcular las pistas, y sin este dato el carril del
+   * silencio pasaría de decir algo a decir `not-measured` en cuanto alguien tocara el ancho de línea.
+   */
+  speechIntervals: VadInterval[] | null;
+}> {
   const file = await stat(resolve(normalizedPath));
   if (!file.isFile() || file.size > MAXIMUM_NORMALIZED_BYTES) {
     throw new Error("El resultado normalizado no es válido para revisión.");
   }
-  const parsed = JSON.parse(await readFile(resolve(normalizedPath), "utf8")) as { words?: unknown; provider?: unknown };
+  const parsed = JSON.parse(await readFile(resolve(normalizedPath), "utf8")) as {
+    words?: unknown;
+    provider?: unknown;
+    speechIntervals?: unknown;
+  };
   if (!Array.isArray(parsed.words) || parsed.words.length > MAXIMUM_WORDS) {
     throw new Error("El resultado normalizado no contiene palabras válidas.");
   }
   const words = parsed.words.map((word) => validateWord(word, mediaDurationMs));
+  // El normalizado es `JSON.stringify(result)` entero, así que el habla detectada ya está en disco y
+  // no hay que pedirle nada al worker: basta leerla de donde el motor local la dejó.
+  const speechIntervals = readSpeechIntervals(parsed.speechIntervals);
   return {
-    ...recomposeStudioSource(words, charactersPerLine, maxLines, mediaDurationMs, minGapMs, frozen),
-    transcription: studioTranscriptionFacts(parsed)
+    ...recomposeStudioSource(words, charactersPerLine, maxLines, mediaDurationMs, minGapMs, frozen, speechIntervals),
+    transcription: studioTranscriptionFacts(parsed),
+    speechIntervals
   };
 }
 
@@ -180,6 +322,16 @@ export async function readStudioSource(
  * Sin `frozen` es exactamente lo de antes: componer desde las palabras. Con él, los tramos editados
  * quedan intactos y sólo se vuelve a componer el resto, que es lo que permite cambiar caracteres por
  * línea a mitad de una revisión sin elegir entre los parámetros nuevos y el trabajo ya hecho.
+ *
+ * **Las pistas se recalculan aquí, con los cues recién compuestos.** Recomponer mueve los bordes, y
+ * los bordes son los que deciden qué palabras caen dentro de cada cue: reutilizar las de antes
+ * colgaría cada sospecha de un cue que no es el suyo.
+ *
+ * `speechIntervals` es opcional y su ausencia vale `null`, o sea `not-measured`. Es al revés que
+ * `minGapMs`, que es obligatorio: allí el valor por defecto producía tiempos falsos y por eso el
+ * compilador obliga a pasarlo; aquí lo peor que hace olvidarlo es no afirmar nada, que es la
+ * respuesta segura. Un `[]` por defecto sí sería grave —diría «el VAD no encontró habla» y señalaría
+ * el documento entero—, y por eso no lo es.
  */
 export function recomposeStudioSource(
   words: readonly WordTiming[],
@@ -187,17 +339,20 @@ export function recomposeStudioSource(
   maxLines: number,
   mediaDurationMs: number,
   minGapMs: number,
-  frozen: readonly FrozenCue[] = []
+  frozen: readonly FrozenCue[] = [],
+  speechIntervals: readonly VadInterval[] | null = null
 ): StudioSourceDocument {
   const composition = recomposeAroundEdits(
     words,
     frozen,
     studioConfig(charactersPerLine, maxLines, mediaDurationMs, minGapMs)
   );
+  const cues = toDesktopCues(composition.cues, composition.warnings);
   return {
     words: [...words],
-    cues: toDesktopCues(composition.cues, composition.warnings),
+    cues,
     warningCount: composition.warnings.length,
+    ...editorialReviewFor(cues, words, speechIntervals),
     preserved: composition.preserved
   };
 }

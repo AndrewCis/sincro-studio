@@ -393,6 +393,37 @@ El estudio abre el `*.normalized.json`, conserva las palabras originales y gener
 
 La URL `sincro-media://preview/<token>` no revela la ruta. El mapa token→ruta vive sólo durante la sesión. `media-preview.ts` implementa HTTP Range para que Chromium pueda buscar en el video.
 
+## 8.-1 QA editorial: hechos y sospechas
+
+**`packages/subtitle-core/src/editorial.ts`.** Dos carriles —`low_confidence` y `over_silence`— con
+**tres** estados cada uno: `clean`, `flagged` y `not-measured`. El tercero no es un caso de borde: los
+dos motores dan señales complementarias y **ninguno da las dos**, así que en todo resultado hay un
+carril sin medir. Enseñarlo como limpio sería un parte de buena salud falso, que miente igual que un
+error inventado.
+
+**Una `EditorialHint` no tiene severidad, deliberadamente.** Un `QcIssue` es un hecho verificable; una
+pista es una sospecha de un detector que se equivoca. La ausencia del campo es lo que impide pintarla
+con el vocabulario del fallo, y hay una prueba sobre las claves del objeto para que quien lo
+«complete» tenga que leer el porqué. Las pistas no entran en `QC_WARNING_CODES`, en
+`DELIVERY_BLOCKING_WARNING_CODES`, en el reporte ni en el `.qa.json`.
+
+**`EditorialLane` lleva además `skipped` y `unplaced`**, y no son severidades: dicen **sobre cuánto** se
+midió. Sin ellos, un archivo con un cue revisable y quinientos escritos a mano volvía `clean` y la
+interfaz lo enseñaba como «se midió en todo el archivo y no salió nada».
+
+**`readSpeechIntervals` es todo o nada.** Un mapa del habla con un agujero hace que todas las palabras
+del tramo perdido salgan «fuera del habla»: no es media medición, es una respuesta equivocada con
+aspecto de buena. La revisión se abre igual; el texto que se entrega no depende de un campo auxiliar.
+
+**Arista de capas.** `editorial.ts` reutiliza `wordsOutsideSpeech` de `benchmark-core` —una sola
+definición de «fuera del habla», compartida con el banco de pruebas, incluida su `SPEECH_TOLERANCE_MS`—
+y por eso arrastra `node:fs`. **No se importa desde el renderer y no se re-exporta desde el barril de
+`subtitle-core`**: las pistas viajan ya calculadas dentro de `DesktopStudioDocument`.
+
+**Lo revisado** vive en el archivo de proyecto (esquema 2), anclado a `[startMs, endMs]` como las
+ediciones. Al recomponer sobrevive sólo si el intervalo sigue existiendo igual: un cue cuyos bordes
+cambiaron no es el que esa persona leyó. Ver D-094.
+
 ## 8.0 Cambios de plano y su imán
 
 **Detección (`packages/media-core/src/shots.ts`).** Lectura de video, nunca escritura: no viola D-002
