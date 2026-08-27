@@ -23,6 +23,14 @@ export interface TranslationProgress {
   stage: "loading" | "translating";
   fraction: number | null;
   detail?: string;
+  /**
+   * A qué idioma se refiere este avance, cuando se sabe.
+   *
+   * Con un solo idioma sobra —de ahí que sea opcional y que un worker que no lo diga siga siendo
+   * válido—, pero con varios es imprescindible: «cue 120/900» sin idioma no le dice nada a quien
+   * pidió cuatro. Si el worker no lo etiqueta y el proceso sólo lleva un idioma, se rellena aquí.
+   */
+  targetLanguage?: TranslationLanguage;
 }
 
 export interface GpuMemoryInfo {
@@ -42,6 +50,15 @@ export interface LocalTranslationRequest {
   texts: string[];
   sourceLanguage: TranslationLanguage;
   targetLanguage: TranslationLanguage;
+  /**
+   * Los idiomas a los que traducir, en el orden en que los eligió el usuario.
+   *
+   * Ausente significa «lo que diga `targetLanguage`», que es lo que trae cualquier llamada escrita
+   * antes de que existiera la lista. Los dos campos conviven a propósito y **sólo
+   * `requestedTargetLanguages` decide cuál manda**: si hubiera dos sitios decidiéndolo, un día
+   * darían respuestas distintas.
+   */
+  targetLanguages?: TranslationLanguage[];
   artifactDirectory: string;
   /**
    * Términos que no se traducen: nombres propios, marcas, títulos. Salen del glosario del proyecto.
@@ -78,6 +95,27 @@ export interface LocalTranslationResult {
   retriedCues?: number;
 }
 
+/**
+ * Lo que salió —o no salió— de traducir a **un** idioma dentro de una llamada que pudo pedir varios.
+ *
+ * Existe para que fallar un idioma no borre los demás: el fallo vuelve aquí, atado a su idioma, en
+ * vez de subir como excepción de la llamada entera.
+ */
+export interface LocalTranslationLanguageResult {
+  targetLanguage: TranslationLanguage;
+  /** La traducción de ese idioma, o `null` si ese idioma no salió. */
+  result: LocalTranslationResult | null;
+  /**
+   * Por qué no salió, o `null` si salió.
+   *
+   * Es texto del worker, no un código de la aplicación: un paquete no conoce el protocolo de errores
+   * de `apps/desktop`, así que aquí viajan el mensaje y el `code` tal cual llegaron y es la
+   * aplicación la que decide cómo se llama eso de cara al usuario.
+   */
+  error: string | null;
+  code: string | null;
+}
+
 export interface LocalTranslationProviderOptions {
   pythonPath: string;
   workerPath?: string;
@@ -90,12 +128,44 @@ export interface LocalTranslationProviderOptions {
   gpuMemory?: GpuMemoryInfo | null;
 }
 
+/**
+ * Un resultado tal como llega por el tubo: JSON sin verificar, no un `LocalTranslationResult`.
+ *
+ * El idioma se acepta en las dos grafías porque el worker responde en `camelCase` y pide en
+ * `snake_case`; tolerar ambas cuesta un `??` y evita que una instalación con el worker de ayer y el
+ * proveedor de hoy deje de entenderse justo en el campo que identifica el idioma.
+ */
+interface TranslationResultEnvelope extends Partial<LocalTranslationResult> {
+  targetLanguage?: string;
+  target_language?: string;
+  error?: string;
+  code?: string;
+}
+
 interface TranslationEnvelope {
   type: "progress" | "result" | "error";
   stage?: TranslationProgress["stage"];
   fraction?: number | null;
   detail?: string;
-  result?: LocalTranslationResult;
+  /** En `progress` y en `error`: a qué idioma se refiere. Ausente en `error` significa «al proceso». */
+  targetLanguage?: string;
+  target_language?: string;
+  /**
+   * El resultado del worker.
+   *
+   * Trae **dentro** la lista por idioma en `results`, que es donde el worker la pone. Se leyó un
+   * tiempo en la raíz del sobre y no coincidía nunca: con dos idiomas volvía sólo el primero, y si
+   * el primero había fallado volvía con el texto de otro. Las tres pruebas dobles hablaban el
+   * protocolo equivocado, así que la suite entera lo tapaba. Ver D-095.
+   */
+  result?: TranslationResultEnvelope & { results?: TranslationResultEnvelope[] };
+  /**
+   * La misma lista, en la raíz.
+   *
+   * Se sigue admitiendo porque no cuesta nada y porque el día que alguien mueva el sobre en el
+   * worker, esto es lo que evita que vuelva a haber una versión que no se entienda con la otra.
+   */
+  results?: TranslationResultEnvelope[];
   error?: string;
   code?: string;
 }
@@ -122,6 +192,31 @@ class TranslationWorkerError extends Error {
 
 function backendForModel(model: string): LocalTranslationBackend {
   return model.toLocaleLowerCase("en-US").includes("m2m100") ? "m2m100" : "hy-mt2";
+}
+
+/**
+ * Los idiomas que pide una solicitud, venga en singular o en plural. **Función pura y única.**
+ *
+ * Conserva el orden en que los eligió el usuario —si cancela a la mitad se lleva hechos los que más
+ * le importaban— y quita los repetidos, porque el mismo idioma dos veces serían dos pasadas del
+ * modelo sobre el mismo checkpoint y el mismo archivo de salida.
+ *
+ * Aquí **no** hay tope. Cuántos idiomas se admiten por trabajo es una decisión de producto y vive en
+ * `apps/desktop`; un paquete no la conoce.
+ */
+export function requestedTargetLanguages(
+  request: Pick<LocalTranslationRequest, "targetLanguage" | "targetLanguages">
+): TranslationLanguage[] {
+  const explicit = request.targetLanguages;
+  // Una lista vacía es una decisión —«no traduzcas»— y ausente es «no me consta»; sólo lo segundo
+  // cae al singular. Es el mismo criterio que `translationTargetsOf` en la aplicación, y tiene
+  // que serlo: dos respuestas distintas a la misma pregunta acaban entregando cosas distintas.
+  const requested = explicit ? explicit : [request.targetLanguage];
+  const unique: TranslationLanguage[] = [];
+  for (const language of requested) {
+    if (!unique.includes(language)) unique.push(language);
+  }
+  return unique;
 }
 
 export function supportsHyMt2(
@@ -208,6 +303,51 @@ export function translationMemoryFromCapabilities(
   return { totalMiB, freeMiB };
 }
 
+/** La etiqueta de idioma tal cual vino, sin juzgarla todavía: `undefined` es «no venía etiquetado». */
+function rawLanguage(message: { targetLanguage?: string; target_language?: string }): string | undefined {
+  return message.targetLanguage ?? message.target_language;
+}
+
+/**
+ * El idioma que trae un mensaje del worker, **sólo si es uno de los que se pidieron**.
+ *
+ * Comparar contra lo pedido hace dos cosas de una: descarta un código inventado y confirma el tipo
+ * sin ninguna aserción. Un idioma que nadie pidió no puede acabar en un archivo de salida.
+ */
+function taggedLanguage(
+  message: { targetLanguage?: string; target_language?: string },
+  requested: readonly TranslationLanguage[]
+): TranslationLanguage | null {
+  const raw = rawLanguage(message);
+  if (raw === undefined) return null;
+  for (const language of requested) {
+    if (language === raw) return language;
+  }
+  return null;
+}
+
+/** Rellena lo que el worker no dijo con lo que se le pidió, sin inventarse traducciones. */
+function resultFromEnvelope(
+  envelope: TranslationResultEnvelope,
+  runtime: LocalTranslationRuntime
+): LocalTranslationResult | null {
+  if (!Array.isArray(envelope.translations)) return null;
+  const result: LocalTranslationResult = {
+    translations: envelope.translations,
+    elapsedMs: envelope.elapsedMs ?? 0,
+    peakVramMiB: envelope.peakVramMiB ?? null,
+    model: envelope.model ?? runtime.model,
+    backend: envelope.backend ?? runtime.backend,
+    profile: envelope.profile ?? runtime.profile,
+    fallbackReason: envelope.fallbackReason ?? null,
+    resumedItems: envelope.resumedItems ?? 0
+  };
+  if (envelope.protectedTerms !== undefined) result.protectedTerms = envelope.protectedTerms;
+  if (envelope.protectedMarks !== undefined) result.protectedMarks = envelope.protectedMarks;
+  if (envelope.retriedCues !== undefined) result.retriedCues = envelope.retriedCues;
+  return result;
+}
+
 export class LocalTranslationProvider {
   readonly #options: LocalTranslationProviderOptions;
 
@@ -216,14 +356,23 @@ export class LocalTranslationProvider {
     this.#options = options;
   }
 
+  /**
+   * Un proceso del worker para **todos** los idiomas de este grupo, porque el modelo se carga una vez.
+   *
+   * Devuelve una entrada por idioma pedido, en el mismo orden. Un idioma que falló vuelve con
+   * `result: null`; sólo lanza si no salió ninguno, que ya no es «falló un idioma» sino que el
+   * proceso no funcionó —y eso tiene que subir para que el reintento con el modelo pequeño entre.
+   */
   async #runWorker(
     request: LocalTranslationRequest,
+    languages: readonly TranslationLanguage[],
     runtime: LocalTranslationRuntime,
     fallbackReason: string | null,
     backend: ComputeBackend
-  ): Promise<LocalTranslationResult> {
+  ): Promise<LocalTranslationLanguageResult[]> {
     const workerPath = resolve(this.#options.workerPath ?? "workers/translator/worker.py");
     const started = performance.now();
+    const primary = languages[0] ?? request.targetLanguage;
     const child = spawn(this.#options.pythonPath, [workerPath], {
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
@@ -237,8 +386,11 @@ export class LocalTranslationProvider {
     });
     let stderr = "";
     let buffer = "";
-    let finalResult: LocalTranslationResult | null = null;
-    let workerError: TranslationWorkerError | null = null;
+    const collected = new Map<TranslationLanguage, TranslationResultEnvelope>();
+    const failures = new Map<TranslationLanguage, { error: string; code: string | null }>();
+    // Un array y no un `let`: el flujo lo escribe una función de callback, y al leerlo después TypeScript
+    // ya no sabe que se tocó. Con un array no hay que mentirle con una aserción.
+    const runErrors: TranslationWorkerError[] = [];
     let peakObserved = 0;
     let sampling = false;
     const timer = setInterval(() => {
@@ -268,14 +420,47 @@ export class LocalTranslationProvider {
               fraction: message.fraction ?? null
             };
             if (message.detail) event.detail = message.detail;
+            // Sin etiqueta y con un solo idioma en el proceso no hay ambigüedad posible: se rellena.
+            // Con varios sin etiquetar, o con una etiqueta que no es de los pedidos, se calla:
+            // adivinar aquí sería colgarle a un idioma el avance de otro.
+            const language = taggedLanguage(message, languages)
+              ?? (rawLanguage(message) === undefined && languages.length === 1 ? primary : null);
+            if (language) event.targetLanguage = language;
             request.onProgress?.(event);
-          } else if (message.type === "result" && message.result) {
-            finalResult = message.result;
+          } else if (message.type === "result") {
+            // Donde de verdad viaja la lista es dentro de `result`; la raíz se mira después por si
+            // alguna versión la pone ahí. Antes se miraba **sólo** la raíz y por eso nunca entraba.
+            const perLanguage = message.result?.results ?? message.results;
+            if (Array.isArray(perLanguage)) {
+              for (const entry of perLanguage) {
+                const language = taggedLanguage(entry, languages);
+                // Un idioma que nadie pidió se descarta: convertirlo en salida sería entregarle al
+                // usuario un archivo en un idioma que no eligió.
+                if (!language) continue;
+                if (entry.error) {
+                  failures.set(language, { error: entry.error, code: entry.code ?? null });
+                  continue;
+                }
+                collected.set(language, entry);
+              }
+            } else if (message.result) {
+              // La forma de siempre: un solo resultado, que es el del primer idioma pedido.
+              collected.set(primary, message.result);
+            }
           } else if (message.type === "error") {
-            workerError = new TranslationWorkerError(
-              message.error ?? "El traductor local falló.",
-              message.code ?? null
-            );
+            const language = taggedLanguage(message, languages);
+            if (language) {
+              // Un fallo con idioma es de ESE idioma: se guarda y el worker sigue con el siguiente.
+              failures.set(language, {
+                error: message.error ?? "El traductor local falló con este idioma.",
+                code: message.code ?? null
+              });
+            } else {
+              runErrors.push(new TranslationWorkerError(
+                message.error ?? "El traductor local falló.",
+                message.code ?? null
+              ));
+            }
           }
         } catch {
           stderr += `\nSalida JSONL inválida: ${line.slice(0, 300)}`;
@@ -288,7 +473,10 @@ export class LocalTranslationProvider {
       texts: request.texts,
       protected_terms: request.protectedTerms ?? [],
       source_language: request.sourceLanguage,
-      target_language: request.targetLanguage,
+      // El singular sigue saliendo por el tubo aunque haya lista: un worker anterior a los varios
+      // idiomas hace `request["target_language"]` y sin él reventaría en vez de traducir el primero.
+      target_language: primary,
+      target_languages: [...languages],
       output_dir: resolve(request.artifactDirectory),
       model: runtime.model,
       backend: runtime.backend,
@@ -308,54 +496,86 @@ export class LocalTranslationProvider {
       request.signal?.removeEventListener("abort", abort);
     });
     if (request.signal?.aborted) throw request.signal.reason ?? new Error("Operación cancelada.");
-    if (exitCode !== 0 || workerError || !finalResult) {
-      throw workerError ?? new TranslationWorkerError(
-        `El traductor local terminó con código ${exitCode}: ${stderr.trim().slice(-2_000)}`
-      );
+
+    const runError = runErrors[0];
+    const exitMessage = `El traductor local terminó con código ${exitCode}: ${stderr.trim().slice(-2_000)}`;
+    const outcomes: LocalTranslationLanguageResult[] = languages.map((language) => {
+      const failure = failures.get(language);
+      const envelope = collected.get(language);
+      const result = envelope ? resultFromEnvelope(envelope, runtime) : null;
+      if (!result) {
+        return {
+          targetLanguage: language,
+          result: null,
+          // El último caso es un worker que terminó bien y sencillamente se saltó un idioma: decirlo
+          // así vale más que enseñar «terminó con código 0», que suena a que todo fue bien.
+          error: failure?.error
+            ?? (envelope ? "El traductor local no devolvió traducciones para este idioma." : null)
+            ?? runError?.message
+            ?? (exitCode === 0 ? "El traductor local no devolvió este idioma." : exitMessage),
+          code: failure?.code ?? runError?.code ?? null
+        };
+      }
+      if (result.translations.length !== request.texts.length) {
+        return {
+          targetLanguage: language,
+          result: null,
+          error: "El traductor local devolvió una cantidad incorrecta de textos.",
+          code: null
+        };
+      }
+      // El reloj del proceso mide también el arranque de Python y la carga del modelo. Con un solo
+      // idioma ese coste es suyo entero y se le carga, como siempre; con varios es compartido y
+      // repartirlo sería inventarse números, así que cada idioma se queda con lo que midió el worker.
+      if (languages.length === 1) result.elapsedMs = performance.now() - started;
+      // El pico de VRAM es del proceso, no de un idioma: se le atribuye a todos porque todos lo vivieron.
+      result.peakVramMiB = Math.max(result.peakVramMiB ?? 0, peakObserved);
+      result.backend = runtime.backend;
+      result.profile = runtime.profile;
+      result.fallbackReason = fallbackReason;
+      return { targetLanguage: language, result, error: null, code: null };
+    });
+
+    if (!outcomes.some((outcome) => outcome.result !== null)) {
+      const first = outcomes[0];
+      throw runError ?? new TranslationWorkerError(first?.error ?? exitMessage, first?.code ?? null);
     }
-    const result = finalResult as LocalTranslationResult;
-    if (result.translations.length !== request.texts.length) {
-      throw new Error("El traductor local devolvió una cantidad incorrecta de textos.");
+    /**
+     * Un worker que emitió todo y luego murió con código distinto de cero.
+     *
+     * Antes de P1-05 esto lanzaba siempre: `exitCode !== 0` era condición de error. Al pasar a N
+     * idiomas, el código de salida se quedó sólo para redactar el mensaje de los que faltaban, y
+     * con todos presentes dejó de mirarse: un proceso que reventaba después de emitir pasaba por
+     * éxito. Eso es tragarse un fallo.
+     *
+     * Sólo se lanza cuando **ningún idioma** trae ya un fallo que lo explique. Si alguno falló, ese
+     * fallo es la noticia y los demás son buenos: tirarlos por el código de salida sería justo lo
+     * contrario del criterio de aceptación de esta tanda.
+     */
+    if (exitCode !== 0 && outcomes.every((outcome) => outcome.result !== null)) {
+      throw new TranslationWorkerError(exitMessage, runError?.code ?? null);
     }
-    result.elapsedMs = performance.now() - started;
-    result.peakVramMiB = Math.max(result.peakVramMiB ?? 0, peakObserved);
-    result.backend = runtime.backend;
-    result.profile = runtime.profile;
-    result.fallbackReason = fallbackReason;
-    return result;
+    return outcomes;
   }
 
-  async translate(request: LocalTranslationRequest): Promise<LocalTranslationResult> {
-    const profile = request.profile ?? "auto";
-    const capabilities = this.#options.gpuMemory === undefined ? await detectComputeCapabilities() : null;
-    const backend: ComputeBackend = capabilities?.backend ?? "cpu";
-    const gpuMemory = this.#options.gpuMemory === undefined
-      ? translationMemoryFromCapabilities(capabilities)
-      : this.#options.gpuMemory;
-    const runtime = resolveLocalTranslationRuntime(
-      profile,
-      request.sourceLanguage,
-      request.targetLanguage,
-      gpuMemory,
-      this.#options.model
-    );
-
-    if (request.sourceLanguage === request.targetLanguage || request.texts.length === 0) {
-      return {
-        translations: request.sourceLanguage === request.targetLanguage ? [...request.texts] : [],
-        elapsedMs: 0,
-        peakVramMiB: 0,
-        model: runtime.model,
-        backend: runtime.backend,
-        profile,
-        fallbackReason: null,
-        resumedItems: request.sourceLanguage === request.targetLanguage ? request.texts.length : 0
-      };
-    }
-
+  /**
+   * Un grupo de idiomas que comparten modelo, con el reintento automático al modelo pequeño.
+   *
+   * El reintento sigue siendo del grupo entero y no de un idioma: si Hy-MT2 7B no cabe en la GPU no
+   * cabe para ninguno, y lo que ya estaba traducido lo recupera cada idioma de su checkpoint.
+   */
+  async #runGroup(
+    request: LocalTranslationRequest,
+    languages: readonly TranslationLanguage[],
+    runtime: LocalTranslationRuntime,
+    profile: LocalTranslationProfile,
+    gpuMemory: GpuMemoryInfo | null,
+    backend: ComputeBackend
+  ): Promise<LocalTranslationLanguageResult[]> {
     try {
       return await this.#runWorker(
         request,
+        languages,
         runtime,
         runtime.selectionReason === "unsupported_language"
           ? "Hy-MT2 no admite este par de idiomas; se utilizó M2M100."
@@ -372,24 +592,172 @@ export class LocalTranslationProvider {
       ) {
         throw error;
       }
-      request.onProgress?.({
+      const notice: TranslationProgress = {
         stage: "loading",
         fraction: null,
         detail: "La GPU no pudo cargar Hy-MT2 7B; continuando con Hy-MT2 1.8B."
-      });
+      };
+      const only = languages.length === 1 ? languages[0] : undefined;
+      if (only) notice.targetLanguage = only;
+      request.onProgress?.(notice);
       const fallbackRuntime = resolveLocalTranslationRuntime(
         "fast",
         request.sourceLanguage,
-        request.targetLanguage,
+        languages[0] ?? request.targetLanguage,
         gpuMemory
       );
       fallbackRuntime.profile = "auto";
       return this.#runWorker(
         request,
+        languages,
         fallbackRuntime,
         "Hy-MT2 7B no pudo cargarse de forma segura; se utilizó Hy-MT2 1.8B.",
         backend
       );
     }
+  }
+
+  /**
+   * Traduce a todos los idiomas pedidos y devuelve **una entrada por idioma, en el orden pedido**.
+   *
+   * No lanza porque un idioma falle: ése vuelve con `result: null` y su motivo. Sólo suben las
+   * excepciones que no son de un idioma —una cancelación, sobre todo—, porque ahí no hay nada que
+   * entregar.
+   */
+  async translateAll(request: LocalTranslationRequest): Promise<LocalTranslationLanguageResult[]> {
+    const languages = requestedTargetLanguages(request);
+    const profile = request.profile ?? "auto";
+    const capabilities = this.#options.gpuMemory === undefined ? await detectComputeCapabilities() : null;
+    const backend: ComputeBackend = capabilities?.backend ?? "cpu";
+    const gpuMemory = this.#options.gpuMemory === undefined
+      ? translationMemoryFromCapabilities(capabilities)
+      : this.#options.gpuMemory;
+
+    const outcomes = new Map<TranslationLanguage, LocalTranslationLanguageResult>();
+    /**
+     * Los idiomas se agrupan por modelo, no se manda uno por proceso.
+     *
+     * El modelo no depende del idioma de destino —M2M100 lo elige con un token y Hy-MT2 con el
+     * prompt—, así que una carga sirve para todos los que compartan modelo y el worker hace el bucle
+     * dentro. Grupos hay dos como mucho: el de Hy-MT2 y el de los idiomas que Hy-MT2 no admite, que
+     * caen a M2M100. Traducir en paralelo no se hace a propósito: un solo trabajo pesado de
+     * acelerador a la vez (invariante 9).
+     */
+    const groups = new Map<string, { runtime: LocalTranslationRuntime; languages: TranslationLanguage[] }>();
+    for (const language of languages) {
+      const runtime = resolveLocalTranslationRuntime(
+        profile,
+        request.sourceLanguage,
+        language,
+        gpuMemory,
+        this.#options.model
+      );
+      if (request.sourceLanguage === language || request.texts.length === 0) {
+        const passthrough = request.sourceLanguage === language;
+        outcomes.set(language, {
+          targetLanguage: language,
+          result: {
+            translations: passthrough ? [...request.texts] : [],
+            elapsedMs: 0,
+            peakVramMiB: 0,
+            model: runtime.model,
+            backend: runtime.backend,
+            profile,
+            fallbackReason: null,
+            resumedItems: passthrough ? request.texts.length : 0
+          },
+          error: null,
+          code: null
+        });
+        continue;
+      }
+      const key = `${runtime.backend}|${runtime.model}|${runtime.quantization}`;
+      const group = groups.get(key);
+      if (group) group.languages.push(language);
+      else groups.set(key, { runtime, languages: [language] });
+    }
+
+    // Idiomas ya resueltos antes de arrancar cada grupo: los que se contestaron sin worker
+    // —el idioma de origen, o una petición sin texto— más los de los grupos anteriores.
+    let resolvedBefore = outcomes.size;
+    const totalLanguages = Math.max(1, languages.length);
+    for (const group of groups.values()) {
+      const groupStart = resolvedBefore;
+      /**
+       * La fracción del worker es global **dentro de su grupo**; aquí se lleva a la escala del
+       * trabajo entero. Sin esto la barra se dividía dos veces y con cuatro idiomas se quedaba en el
+       * 25 % teniéndolo todo hecho.
+       *
+       * Puede retroceder cuando el segundo grupo empieza, y es preferible a mentir: los idiomas se
+       * agrupan por modelo, así que el orden de ejecución no es el de la lista.
+       */
+      const groupRequest: LocalTranslationRequest = {
+        ...request,
+        ...(request.onProgress ? {
+          onProgress: (event: TranslationProgress) => {
+            const dentro = typeof event.fraction === "number" && Number.isFinite(event.fraction)
+              ? Math.max(0, Math.min(1, event.fraction))
+              : null;
+            request.onProgress?.({
+              ...event,
+              fraction: dentro === null
+                ? null
+                : Math.min(1, (groupStart + dentro * group.languages.length) / totalLanguages)
+            });
+          }
+        } : {})
+      };
+      try {
+        const results = await this.#runGroup(
+          groupRequest,
+          group.languages,
+          group.runtime,
+          profile,
+          gpuMemory,
+          backend
+        );
+        resolvedBefore = groupStart + group.languages.length;
+        for (const result of results) outcomes.set(result.targetLanguage, result);
+      } catch (error) {
+        // Cancelar no es «falló un idioma»: el usuario paró el trabajo y eso sube tal cual.
+        if (request.signal?.aborted) throw error;
+        // Que un grupo no arranque no puede llevarse por delante al otro, ni a lo ya traducido: el
+        // fallo se reparte entre los idiomas de ese grupo y la llamada sigue devolviendo el resto.
+        const message = error instanceof Error ? error.message : String(error);
+        const code = error instanceof TranslationWorkerError ? error.code : null;
+        for (const language of group.languages) {
+          outcomes.set(language, { targetLanguage: language, result: null, error: message, code });
+        }
+      }
+    }
+
+    return languages.map((language) => outcomes.get(language) ?? {
+      targetLanguage: language,
+      result: null,
+      error: "El traductor local no devolvió este idioma.",
+      code: null
+    });
+  }
+
+  /**
+   * Traduce a **un** idioma: el de `targetLanguage`, y lanza si no sale.
+   *
+   * Es la puerta de siempre y se queda tal cual porque hay código y pruebas que la usan. Ignora a
+   * propósito `targetLanguages`: para varios idiomas está `translateAll`, que en vez de lanzar
+   * devuelve el fallo atado a su idioma.
+   */
+  async translate(request: LocalTranslationRequest): Promise<LocalTranslationResult> {
+    const outcomes = await this.translateAll({
+      ...request,
+      targetLanguages: [request.targetLanguage]
+    });
+    const outcome = outcomes[0];
+    if (!outcome || !outcome.result) {
+      throw new TranslationWorkerError(
+        outcome?.error ?? "El traductor local falló.",
+        outcome?.code ?? null
+      );
+    }
+    return outcome.result;
   }
 }

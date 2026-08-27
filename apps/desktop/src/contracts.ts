@@ -14,8 +14,19 @@ import type {
   LocalEngineLauncher,
   LocalEngineMemoryReport
 } from "../../../packages/providers/src/local.js";
+import type { TranslationOutcome } from "./translation-targets.js";
 
 export type { LocalEngineLauncher, LocalEngineMemoryReport, TranscriptionPrecision };
+
+/**
+ * Lo que salió de cada idioma viaja en el contrato, pero se declara en `translation-targets.ts`.
+ *
+ * Se reexporta aquí para que quien dibuje el resultado lo importe del mismo sitio que el resto del
+ * contrato, y la dependencia va **en un solo sentido**: este archivo conoce el tipo, y el que lo
+ * declara —junto a la única función que normaliza las dos formas— no conoce a éste. Si la flecha
+ * fuera en los dos sentidos, la compatibilidad de la cola dependería de un ciclo de importaciones.
+ */
+export type { TranslationOutcome };
 
 export type DesktopStage =
   | "analyzing"
@@ -137,6 +148,18 @@ export interface StartLocalJobRequest {
   projectFrameRate?: number | null;
   outputFormat: OutputFormat;
   translationTarget: TranslationLanguage | null;
+  /**
+   * Los idiomas a los que traducir, en el orden que los pidió el usuario.
+   *
+   * Ausente significa «lo que diga `translationTarget`», que es lo que trae un trabajo encolado
+   * antes de P1-05. Los dos campos conviven a propósito: ver `translationTargetsOf`.
+   *
+   * **Quien escriba la lista rellena también el singular con el primero.** No es adorno: una versión
+   * anterior de la aplicación —o el plugin de un NLE que todavía no sepa de la lista— lee sólo el
+   * singular, y sin él ese trabajo se reanudaría sin traducir nada en vez de traducir lo primero que
+   * pidió el usuario.
+   */
+  translationTargets?: TranslationLanguage[];
   /** Local translation quality profile. Legacy clients omit it and use automatic selection. */
   translationProfile?: LocalTranslationProfile;
   /**
@@ -218,6 +241,18 @@ export interface DesktopJobResult {
   translationModel?: string | null;
   translationProfile?: LocalTranslationProfile | null;
   translationFallbackReason?: string | null;
+  /**
+   * Una entrada por idioma pedido, en el orden en que se pidieron.
+   *
+   * Los campos en singular de arriba —`translatedSrtPath`, `translationTarget`,
+   * `translationElapsedMs`— **siguen existiendo y se rellenan con la primera traducción que salió
+   * bien**, para que todo lo que hoy los lee siga funcionando sin enterarse. Un resultado guardado
+   * antes de P1-05 no trae esta lista, y de él se deriva una de un solo elemento.
+   *
+   * Un idioma que falló se queda aquí con su `failure`: fallar un idioma no borra los demás, y su
+   * motivo tiene que llegar hasta quien decide si reintentarlo.
+   */
+  translations?: TranslationOutcome[];
   durationSeconds: number;
   elapsedMs: number;
   peakVramMiB: number | null;

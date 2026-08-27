@@ -17,6 +17,11 @@ import {
   type JobStoreMigration,
   type JobStoreMigrationReport
 } from "./job-store-migrations.js";
+import {
+  singularTranslationFields,
+  translationOutcomesOf,
+  type TranslationOutcome
+} from "./translation-targets.js";
 import { validateStartLocalJobRequest } from "./validation.js";
 
 const MAXIMUM_QUEUE_ITEMS = 1_000;
@@ -141,6 +146,49 @@ function validateOptionalOutputPath(value: unknown, directory: string, label: st
   return resolve(path);
 }
 
+/** Una ruta que puede faltar y que, si está, tiene que pertenecer a la carpeta de salida. */
+function withinOutput(path: string | null, directory: string): boolean {
+  return path === null || (isAbsolute(path) && pathWithin(directory, path));
+}
+
+/**
+ * La lista por idioma tal como se guardó, o `null` cuando esa fila no la trae (P1-05).
+ *
+ * **Se valida entrada a entrada y lo que no vale se descarta.** Lanzar aquí costaría el elemento
+ * entero de la cola —`#readItems` se salta la fila que no valida—, y con él la carpeta reanudable de
+ * un trabajo de una hora, por culpa de un idioma mal escrito en el JSON. La entrada que sobra se cae
+ * sola y el resto del trabajo sobrevive.
+ *
+ * Lo demás —idiomas que este programa no conoce, números imposibles, perfiles inventados— ya lo
+ * sanea `translationOutcomesOf`, que es la única función que sabe leer esta forma. Aquí sólo se
+ * añade lo que ella no puede saber: **a qué carpeta pertenecen las rutas**. Una ruta fuera de la
+ * salida del trabajo no se corrige, descarta su idioma: sería anunciarle al usuario como entrega un
+ * archivo que está en cualquier otro sitio del disco.
+ */
+function storedTranslations(
+  result: Record<string, unknown>,
+  outputDirectory: string
+): TranslationOutcome[] | null {
+  if (!Array.isArray(result.translations)) return null;
+  const outcomes: TranslationOutcome[] = [];
+  for (const outcome of translationOutcomesOf({ translations: result.translations })) {
+    if (!withinOutput(outcome.srtPath, outputDirectory)) continue;
+    if (!withinOutput(outcome.textPath, outputDirectory)) continue;
+    outcomes.push({
+      ...outcome,
+      srtPath: outcome.srtPath === null ? null : resolve(outcome.srtPath),
+      textPath: outcome.textPath === null ? null : resolve(outcome.textPath),
+      // Los textos de diagnóstico se recortan a lo que admiten sus campos en vez de invalidar la
+      // entrada: un motivo de respaldo larguísimo en un archivo tocado a mano no es razón para que
+      // el usuario pierda de la lista un idioma que sí tiene traducido en el disco.
+      model: outcome.model === null ? null : outcome.model.slice(0, 512),
+      fallbackReason: outcome.fallbackReason === null ? null : outcome.fallbackReason.slice(0, 2_000),
+      failure: outcome.failure === null ? null : outcome.failure.slice(0, 128)
+    });
+  }
+  return outcomes;
+}
+
 function validateResult(value: unknown): DesktopJobResult | null {
   if (value === null) return null;
   const result = objectValue(value, "El resultado del trabajo");
@@ -159,6 +207,43 @@ function validateResult(value: unknown): DesktopJobResult | null {
   if (outputFormat !== "srt" && outputFormat !== "text" && outputFormat !== "both") {
     throw new TypeError("El formato del resultado no es válido.");
   }
+  /**
+   * La traducción, en la forma que traiga guardada (P1-05).
+   *
+   * Con la lista presente, **los campos en singular se derivan de ella** y no se leen: son la misma
+   * verdad contada dos veces, y quién los ocupa lo decide `singularTranslationFields` y sólo él. Si
+   * se aceptaran tal cual, una fila podría decir en singular «traducido al inglés» encima de una
+   * lista donde el inglés falló, y ninguna de las dos cosas sería comprobable desde la otra.
+   *
+   * Sin lista —un resultado guardado antes de P1-05— se leen los campos de siempre tal y como se
+   * leían, y **no se inventa una lista para ellos**: derivarla es cosa de quien lee el resultado, con
+   * `translationOutcomesOf`, no del almacén. Guardarla aquí sería escribir en la base de datos del
+   * usuario un dato que él nunca produjo.
+   */
+  const translations = storedTranslations(result, outputDirectory);
+  const translationFields = translations === null
+    ? {
+        translatedSrtPath: validateOptionalOutputPath(result.translatedSrtPath, outputDirectory, "La ruta SRT traducida"),
+        translatedTextPath: validateOptionalOutputPath(result.translatedTextPath, outputDirectory, "La ruta TXT traducida"),
+        translationTarget: result.translationTarget === null
+          ? null
+          : isTranslationLanguage(result.translationTarget)
+            ? result.translationTarget
+            : (() => { throw new TypeError("El idioma del resultado no es válido."); })(),
+        translationElapsedMs: finiteNumber(result.translationElapsedMs, "El tiempo de traducción"),
+        translationModel: result.translationModel === undefined || result.translationModel === null
+          ? null
+          : stringValue(result.translationModel, "El modelo de traducción", 512),
+        translationProfile: result.translationProfile === undefined || result.translationProfile === null
+          ? null
+          : isLocalTranslationProfile(result.translationProfile)
+            ? result.translationProfile
+            : (() => { throw new TypeError("El perfil del resultado no es válido."); })(),
+        translationFallbackReason: result.translationFallbackReason === undefined || result.translationFallbackReason === null
+          ? null
+          : stringValue(result.translationFallbackReason, "El motivo de respaldo", 2_000)
+      }
+    : { translations, ...singularTranslationFields(translations) };
   return {
     jobId: stringValue(result.jobId, "El identificador del resultado", 256),
     provider,
@@ -168,26 +253,8 @@ function validateResult(value: unknown): DesktopJobResult | null {
     srtPath: validateOptionalOutputPath(result.srtPath, outputDirectory, "La ruta SRT"),
     textPath: validateOptionalOutputPath(result.textPath, outputDirectory, "La ruta TXT"),
     normalizedPath: resolve(normalizedPath),
-    translatedSrtPath: validateOptionalOutputPath(result.translatedSrtPath, outputDirectory, "La ruta SRT traducida"),
-    translatedTextPath: validateOptionalOutputPath(result.translatedTextPath, outputDirectory, "La ruta TXT traducida"),
+    ...translationFields,
     embeddedVideoPath: validateOptionalOutputPath(result.embeddedVideoPath, outputDirectory, "La ruta del video subtitulado"),
-    translationTarget: result.translationTarget === null
-      ? null
-      : isTranslationLanguage(result.translationTarget)
-        ? result.translationTarget
-        : (() => { throw new TypeError("El idioma del resultado no es válido."); })(),
-    translationElapsedMs: finiteNumber(result.translationElapsedMs, "El tiempo de traducción"),
-    translationModel: result.translationModel === undefined || result.translationModel === null
-      ? null
-      : stringValue(result.translationModel, "El modelo de traducción", 512),
-    translationProfile: result.translationProfile === undefined || result.translationProfile === null
-      ? null
-      : isLocalTranslationProfile(result.translationProfile)
-        ? result.translationProfile
-        : (() => { throw new TypeError("El perfil del resultado no es válido."); })(),
-    translationFallbackReason: result.translationFallbackReason === undefined || result.translationFallbackReason === null
-      ? null
-      : stringValue(result.translationFallbackReason, "El motivo de respaldo", 2_000),
     durationSeconds: finiteNumber(result.durationSeconds, "La duración procesada"),
     elapsedMs: finiteNumber(result.elapsedMs, "El tiempo transcurrido"),
     peakVramMiB: nullableFiniteNumber(result.peakVramMiB, "El pico de VRAM"),

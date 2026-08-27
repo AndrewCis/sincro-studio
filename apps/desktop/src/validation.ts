@@ -11,6 +11,7 @@ import {
   isTranslationLanguage
 } from "../../../packages/translation-core/src/index.js";
 import { isTranscriptionPrecision } from "../../../packages/provider-contracts/src/index.js";
+import { MAXIMUM_TRANSLATION_TARGETS } from "./translation-targets.js";
 import { MAXIMUM_GLOSSARY_ENTRIES, MAXIMUM_GLOSSARY_TERM_LENGTH } from "../../../packages/subtitle-core/src/glossary.js";
 import {
   FRAME_RATE_RANGE,
@@ -101,6 +102,31 @@ export function validateStartLocalJobRequest(value: unknown): StartLocalJobReque
   }
   if (request.translationTarget !== null && !isTranslationLanguage(request.translationTarget)) {
     throw new TypeError("El idioma de traducción no es válido.");
+  }
+  /**
+   * La lista de idiomas (P1-05). **Ausente sigue significando «lo que diga `translationTarget`»**,
+   * que es lo que trae un trabajo encolado antes de esta versión: por eso se valida sólo si viene, y
+   * por eso la forma vieja de arriba no se toca.
+   *
+   * Presente sí se comprueba entera. Un idioma que este programa no conoce se quedaría dentro del
+   * worker sin traducir nada, y una lista sin tope deja pedir en dos clics algo que son ocho pasadas
+   * completas del modelo sobre todos los cues: una noche entera de acelerador.
+   *
+   * Se cuenta lo que llega, sin quitar repetidos antes: quien pida nueve idiomas está pidiendo más
+   * de lo que se admite, y ocho de ellos iguales no lo convierte en una petición razonable. Quitar
+   * repetidos es lo que hace `translationTargetsOf` al ejecutar, y ahí sí, porque entonces ya se
+   * aceptó el trabajo.
+   */
+  if (request.translationTargets !== undefined) {
+    if (!Array.isArray(request.translationTargets)) {
+      throw new TypeError("Los idiomas de traducción no son válidos.");
+    }
+    if (request.translationTargets.length > MAXIMUM_TRANSLATION_TARGETS) {
+      throw new RangeError(`Un trabajo admite ${MAXIMUM_TRANSLATION_TARGETS} idiomas de traducción como máximo.`);
+    }
+    for (const idioma of request.translationTargets) {
+      if (!isTranslationLanguage(idioma)) throw new TypeError("El idioma de traducción no es válido.");
+    }
   }
   if (request.translationProfile !== undefined && !isLocalTranslationProfile(request.translationProfile)) {
     throw new TypeError("El perfil de traducción local no es válido.");

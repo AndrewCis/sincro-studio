@@ -35,6 +35,12 @@ import type {
   RemoteMediaProgress,
   StartLocalJobRequest
 } from "../../desktop/src/contracts.js";
+import { isDesktopErrorCode } from "../../desktop/src/errors.js";
+import {
+  MAXIMUM_TRANSLATION_TARGETS,
+  translationOutcomesOf,
+  translationTargetsOf
+} from "../../desktop/src/translation-targets.js";
 import { AZURE_UI_COPY } from "./azure-i18n.js";
 import { AUDIO_CHANNEL_UI_COPY } from "./audio-channel-i18n.js";
 import { EXPORT_UI_COPY } from "./export-i18n.js";
@@ -63,6 +69,7 @@ import {
 } from "./i18n.js";
 import { Icon } from "./icons.js";
 import { JOB_LOG_UI_COPY } from "./job-log-i18n.js";
+import { ERROR_UI_COPY } from "./error-i18n.js";
 import { localizedErrorMessage } from "./errors.js";
 import { useModalFocus } from "./use-modal-focus.js";
 import { buildSubtitlePreview, channelPositionLabel, formatBytes, formatDuration, formatJobLogTime, formatMemoryMiB, outputFormatForDeliverables, precisionFacts, STAGE_IDS, transcriptionModelLabel, transcriptionPrecisionNote } from "./presentation.js";
@@ -87,7 +94,9 @@ import { SubtitleStudio } from "./Studio.js";
 import { STUDIO_UI_COPY } from "./studio-i18n.js";
 import { THEME_UI_COPY } from "./theme-i18n.js";
 import { TRANSLATION_UI_COPY } from "./translation-i18n.js";
+import { TRANSLATION_TARGETS_UI_COPY } from "./translation-targets-i18n.js";
 import {
+  isTranslationLanguage,
   LOCAL_TRANSLATION_PROFILES,
   TRANSLATION_LANGUAGES,
   type LocalTranslationProfile,
@@ -169,6 +178,76 @@ const TRANSLATION_LANGUAGE_FALLBACKS: Partial<Record<TranslationLanguage, string
   ss: "Swati"
 };
 
+/** La lista de idiomas elegida, tal como se guarda entre sesiones (P1-05). */
+const TRANSLATION_TARGETS_KEY = "sincro.translationTargets";
+/**
+ * La clave de antes de P1-05, con **un** idioma dentro.
+ *
+ * Se sigue leyendo y se sigue escribiendo. Leyéndola, quien tenía el francés elegido lo encuentra
+ * elegido después de actualizar en vez de una casilla vacía que nadie le explicó; escribiéndola, si
+ * un día vuelve a una versión anterior su elección sigue ahí. Es la misma regla que el resto de la
+ * tanda —el singular se queda y significa lo de siempre— aplicada a `localStorage`.
+ */
+const LEGACY_TRANSLATION_TARGET_KEY = "sincro.translationTarget";
+
+/**
+ * Los idiomas guardados, en las dos formas, normalizados por **la misma función** que usa el trabajo.
+ *
+ * No se valida aquí a mano a propósito: si la interfaz decidiera por su cuenta qué es una lista
+ * válida, un día aceptaría algo que el proceso principal rechaza —o al revés— y el usuario vería una
+ * elección que no se ejecuta. `translationTargetsOf` ya quita repetidos, respeta el orden y recorta
+ * al tope.
+ */
+function storedTranslationTargets(): TranslationLanguage[] {
+  let guardados: unknown;
+  const crudo = localStorage.getItem(TRANSLATION_TARGETS_KEY);
+  if (crudo !== null) {
+    // Lo que hay en `localStorage` lo pudo tocar cualquiera; un JSON roto no puede impedir arrancar.
+    try {
+      guardados = JSON.parse(crudo);
+    } catch {
+      guardados = undefined;
+    }
+  }
+  return translationTargetsOf({
+    // Una lista ilegible se trata como ausente, y entonces manda la clave vieja: es exactamente lo
+    // que hace la cola con una petición encolada antes de P1-05.
+    ...(Array.isArray(guardados) ? { translationTargets: guardados } : {}),
+    translationTarget: localStorage.getItem(LEGACY_TRANSLATION_TARGET_KEY)
+  });
+}
+
+/**
+ * Por qué idioma va la traducción, leído del texto del avance.
+ *
+ * El puente sólo manda `detail`, y `translationProgressStep` le pone delante el código en mayúsculas
+ * cuando hay más de un idioma («FR · Traduciendo…»). **Es el único canal que nombra el idioma en
+ * marcha**: `DesktopJobProgress` no tiene campo para él y ese contrato no es de este archivo.
+ *
+ * Por eso el prefijo se acepta sólo si coincide con un idioma **de los pedidos**: si el formato
+ * cambiara, aquí no coincidiría nada, se devolvería -1 y la interfaz dejaría de nombrar idiomas en
+ * vez de nombrar el equivocado. Con un solo idioma no hay prefijo ni hace falta: es ése.
+ */
+function translationLanguageInProgress(detail: string, targets: readonly TranslationLanguage[]): number {
+  if (targets.length === 0) return -1;
+  if (targets.length === 1) return 0;
+  const prefijo = /^([A-Za-z-]{2,8})\s·\s/u.exec(detail)?.[1]?.toLowerCase();
+  return prefijo ? targets.findIndex((target) => target === prefijo) : -1;
+}
+
+/**
+ * Los idiomas de una fila de la cola, en códigos y separados por comas: ` → FR, DE, JA`.
+ *
+ * Salen de la función común, así que una fila encolada antes de P1-05 —que sólo trae
+ * `translationTarget`— se sigue viendo igual que el día que se encoló. Van en código y no con su
+ * nombre porque la línea ya lleva el motor, el idioma del audio, la pista y los entregables: con
+ * cuatro idiomas escritos enteros, nadie leería ninguno.
+ */
+function translationTargetsSummary(request: StartLocalJobRequest): string {
+  const targets = translationTargetsOf(request);
+  return targets.length > 0 ? ` → ${targets.map((target) => target.toUpperCase()).join(", ")}` : "";
+}
+
 function fileStem(filename: string): string {
   return filename.replace(/\.[^.]+$/, "");
 }
@@ -228,6 +307,138 @@ function formatRecordingElapsed(milliseconds: number): string {
   return hours > 0
     ? `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
     : `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+interface TranslationTargetOption {
+  code: TranslationLanguage;
+  label: string;
+}
+
+/** El nombre del idioma en la interfaz; el código en mayúsculas sólo si `Intl` no lo conoce. */
+function translationTargetLabel(
+  options: readonly TranslationTargetOption[],
+  code: TranslationLanguage
+): string {
+  return options.find((option) => option.code === code)?.label ?? code.toUpperCase();
+}
+
+interface TranslationTargetsFieldProps {
+  language: UiLanguage;
+  /** Los idiomas que se pueden pedir, ya localizados y ordenados por nombre. */
+  options: readonly TranslationTargetOption[];
+  /** Los elegidos, **en el orden en que se eligieron**, que es el orden en que se traducen. */
+  selected: readonly TranslationLanguage[];
+  disabled: boolean;
+  onChange: (targets: TranslationLanguage[]) => void;
+  /** Prefijo de los `id`: el campo puede estar dos veces en pantalla —la principal y el editor. */
+  fieldId: string;
+}
+
+/**
+ * La lista de idiomas a los que traducir (P1-05).
+ *
+ * Es un componente y no JSX repetido porque el mismo campo vive en dos sitios —la pantalla de
+ * preparación y el editor de la cola— y **tienen que comportarse igual**. Antes eran dos
+ * desplegables de un idioma, y ahí el descuido era barato; ahora, con el orden y el tope de por
+ * medio, dos copias divergirían: el editor dejaría pedir nueve idiomas o perdería el orden de una
+ * fila encolada, y quien lo mirara vería una elección que no es la que se va a ejecutar.
+ *
+ * El orden se enseña numerado a propósito. Se traduce en ese orden, así que quien cancela a la mitad
+ * se lleva hechos los primeros: sin el número, `orderMatters` sería una promesa sin nada que señalar.
+ */
+function TranslationTargetsField({
+  language,
+  options,
+  selected,
+  disabled,
+  onChange,
+  fieldId
+}: TranslationTargetsFieldProps) {
+  const copy = TRANSLATION_TARGETS_UI_COPY[language];
+  const chipsRef = useRef<HTMLDivElement | null>(null);
+  const addRef = useRef<HTMLSelectElement | null>(null);
+  /**
+   * Dónde estaba el idioma que se acaba de quitar.
+   *
+   * Su botón desaparece con él y el foco se cae al documento: quien navega sólo con el teclado
+   * tendría que tabular desde el principio de la página para quitar el siguiente. Con la posición
+   * guardada, el foco pasa al chip que ocupó su sitio —o al selector cuando ya no queda ninguno—,
+   * que es donde estaría la mano si esto fuera papel.
+   */
+  const focusAfterRemoval = useRef<number | null>(null);
+
+  useEffect(() => {
+    const position = focusAfterRemoval.current;
+    if (position === null) return;
+    focusAfterRemoval.current = null;
+    const buttons = chipsRef.current?.querySelectorAll<HTMLButtonElement>(".translation-chip button") ?? [];
+    // Con la lista vacía el contenedor ya no existe y `Math.min` cae a -1: entonces manda el selector.
+    const target = buttons[Math.min(position, buttons.length - 1)];
+    (target ?? addRef.current)?.focus();
+  }, [selected]);
+
+  const limitReached = selected.length >= MAXIMUM_TRANSLATION_TARGETS;
+  const available = options.filter((option) => !selected.includes(option.code));
+  const limit = String(MAXIMUM_TRANSLATION_TARGETS);
+
+  function addTarget(code: string): void {
+    // Las tres guardas son el mismo respeto al tope que hace cumplir `translationTargetsOf`: aquí
+    // sólo evitan que el desplegable pida algo que el proceso principal recortaría sin decirlo.
+    if (!isTranslationLanguage(code) || limitReached || selected.includes(code)) return;
+    onChange([...selected, code]);
+  }
+
+  function removeTarget(position: number): void {
+    focusAfterRemoval.current = position;
+    onChange(selected.filter((_, index) => index !== position));
+  }
+
+  return <div className="translation-targets">
+    <span className="field-label" id={`${fieldId}-label`}>{copy.translateTo}</span>
+    {selected.length > 0
+      ? <div className="translation-chips" ref={chipsRef} role="list" aria-labelledby={`${fieldId}-label`}>
+        {selected.map((code, position) => {
+          const name = translationTargetLabel(options, code);
+          return <span className="translation-chip" role="listitem" key={code}>
+            <b>{position + 1}</b>
+            <span>{name}</span>
+            {/* El nombre accesible dice QUÉ idioma quita. Ocho botones llamados «Quitar» en fila
+                dejan a quien usa un lector de pantalla sin saber cuál está tocando (D-092). */}
+            <button
+              type="button"
+              aria-label={copy.removeLanguage.replace("{language}", name)}
+              disabled={disabled}
+              onClick={() => removeTarget(position)}
+            ><Icon name="x"/></button>
+          </span>;
+        })}
+      </div>
+      : <p className="translation-chips-empty">{copy.noTranslation}</p>}
+    <select
+      id={fieldId}
+      ref={addRef}
+      className="translation-add"
+      value=""
+      aria-label={copy.addLanguage}
+      disabled={disabled || limitReached}
+      onChange={(event) => addTarget(event.target.value)}
+    >
+      <option value="">{copy.addLanguage}</option>
+      {available.map((option) => <option value={option.code} key={option.code}>{option.label}</option>)}
+    </select>
+    {selected.length > 0 && <p className="character-help">
+      {counted(language, selected.length, copy.selectedCount).replace("{count}", String(selected.length))}
+    </p>}
+    {selected.length > 1 && <p className="character-help">{copy.orderMatters}</p>}
+    {/* El tope se dice CON su motivo. Un límite a secas se lee como un capricho del programa, y a un
+        capricho se le busca la vuelta; con el coste delante —cada idioma es una pasada completa del
+        modelo— la decisión de quedarse en ocho es del usuario y está informada. */}
+    {limitReached && <p className="character-help translation-limit">
+      {counted(language, MAXIMUM_TRANSLATION_TARGETS, copy.limitReached).replace("{count}", limit)}
+      {" "}
+      {counted(language, MAXIMUM_TRANSLATION_TARGETS, copy.limitWhy).replace("{count}", limit)}
+    </p>}
+  </div>;
 }
 
 export function App() {
@@ -301,12 +512,14 @@ export function App() {
   // cambiar de separación por haber actualizado el programa.
   const [minGapMode, setMinGapMode] = useState<MinGapMode>("automatic");
   const [projectFrameRate, setProjectFrameRate] = useState<number | null>(null);
-  const [translationTarget, setTranslationTarget] = useState<TranslationLanguage | null>(() => {
-    const saved = localStorage.getItem("sincro.translationTarget");
-    return TRANSLATION_LANGUAGES.some((language) => language.code === saved)
-      ? saved as TranslationLanguage
-      : null;
-  });
+  /**
+   * Los idiomas a los que traducir, en el orden en que los eligió el usuario (P1-05).
+   *
+   * El orden es un dato, no una casualidad de la interfaz: se traduce en él, así que quien cancela a
+   * la mitad se lleva hechos los que puso primero. Ni se ordena alfabéticamente ni se deja que un
+   * `Set` decida.
+   */
+  const [translationTargets, setTranslationTargets] = useState<TranslationLanguage[]>(storedTranslationTargets);
   const [translationProfile, setTranslationProfile] = useState<LocalTranslationProfile>(() => {
     const saved = localStorage.getItem("sincro.translationProfile");
     return LOCAL_TRANSLATION_PROFILES.includes(saved as LocalTranslationProfile)
@@ -504,6 +717,7 @@ export function App() {
   const studioCopy = STUDIO_UI_COPY[uiLanguage];
   const themeCopy = THEME_UI_COPY[uiLanguage];
   const translationCopy = TRANSLATION_UI_COPY[uiLanguage];
+  const translationTargetsCopy = TRANSLATION_TARGETS_UI_COPY[uiLanguage];
   const translationLanguageNames = useMemo(
     () => new Intl.DisplayNames([numberLocale(uiLanguage)], { type: "language" }),
     [uiLanguage]
@@ -555,10 +769,26 @@ export function App() {
   );
   const activeQueueItem = queue.find((item) => item.status === "running") ?? null;
   const processingProvider = activeQueueItem?.request.provider ?? provider;
-  const processingTranslationTarget = activeQueueItem?.request.translationTarget ?? translationTarget;
+  /**
+   * Los idiomas del trabajo que está corriendo, leídos de **su** petición y no de los ajustes.
+   *
+   * `completedRequest` es la petición con la que arrancó el trabajo suelto: si el usuario cambia la
+   * lista mientras corre, la pantalla tiene que seguir contando lo que se está ejecutando. Sólo se
+   * cae a los ajustes cuando todavía no hay ninguna petición, que es el estado de antes de empezar.
+   */
+  /**
+   * Los idiomas que el avance ya nombró en esta pasada.
+   *
+   * Es lo único que se puede afirmar sin suponer el orden de ejecución, que no es el de la lista
+   * porque los idiomas se agrupan por modelo. Se limpia al cambiar de trabajo.
+   */
+  const translationLanguagesSeenRef = useRef<{ jobId: string | null; seen: Set<string> }>({ jobId: null, seen: new Set() });
+  const processingTranslationTargets = translationTargetsOf(
+    activeQueueItem?.request ?? completedRequest ?? { translationTargets }
+  );
   const displayStageIds = STAGE_IDS.filter((stage) => {
     if (processingProvider === "azure" && (stage === "vad" || stage === "aligning")) return false;
-    if (!processingTranslationTarget && stage === "translating") return false;
+    if (processingTranslationTargets.length === 0 && stage === "translating") return false;
     return true;
   });
   const activeStage = progress ? displayStageIds.indexOf(progress.stage) : -1;
@@ -916,10 +1146,20 @@ export function App() {
   }, []);
 
   useEffect(() => localStorage.setItem("sincro.transcriptionLocale", locale), [locale]);
+  /**
+   * La elección se guarda en las dos formas, y las dos importan.
+   *
+   * La lista es la verdad. La clave vieja lleva el primero porque una versión anterior de la
+   * aplicación sólo sabe leer ésa: sin ella, volver atrás dejaría la casilla vacía y el usuario
+   * transcribiría sin traducir sin que nadie se lo hubiera dicho. Es la misma regla que la cola
+   * aplica a las peticiones encoladas, aquí sobre `localStorage`.
+   */
   useEffect(() => {
-    if (translationTarget) localStorage.setItem("sincro.translationTarget", translationTarget);
-    else localStorage.removeItem("sincro.translationTarget");
-  }, [translationTarget]);
+    localStorage.setItem(TRANSLATION_TARGETS_KEY, JSON.stringify(translationTargets));
+    const first = translationTargets[0];
+    if (first) localStorage.setItem(LEGACY_TRANSLATION_TARGET_KEY, first);
+    else localStorage.removeItem(LEGACY_TRANSLATION_TARGET_KEY);
+  }, [translationTargets]);
   useEffect(() => localStorage.setItem("sincro.translationProfile", translationProfile), [translationProfile]);
   useEffect(() => localStorage.setItem("sincro.precision", precision), [precision]);
   useEffect(() => localStorage.setItem("sincro.precisionFallback", String(precisionFallback)), [precisionFallback]);
@@ -981,7 +1221,15 @@ export function App() {
       // nivel y el proceso principal vuelve a resolver con la cadencia del medio que él inspecciona.
       ...minGapRequestFields({ minGapMs, minGapMode, projectFrameRate }),
       outputFormat,
-      translationTarget,
+      /**
+       * Los dos campos viajan juntos, y el singular lleva el primero de la lista **a propósito**:
+       * una versión anterior de la aplicación —o el plugin de un NLE que todavía no sepa de la
+       * lista— sólo lee ése, y sin él ese trabajo se reanudaría sin traducir nada en vez de traducir
+       * lo primero que pidió el usuario. Quién manda cuando están los dos lo decide
+       * `translationTargetsOf`, que es el único sitio donde se decide.
+       */
+      translationTarget: translationTargets[0] ?? null,
+      translationTargets: [...translationTargets],
       translationProfile,
       // La precisión se congela con el trabajo, no se lee al ejecutarlo: un elemento encolado ayer
       // tiene que transcribirse con lo que se decidió ayer, aunque hoy el ajuste esté en otra cosa.
@@ -1893,6 +2141,9 @@ export function App() {
       ?? queueEditorItem.inspection.audioTracks[0]
       ?? null
     : null;
+  // Los idiomas de la fila que se está editando, por la función común: la fila pudo encolarse antes
+  // de P1-05 y traer sólo el singular, y abrir el editor no puede convertir eso en «no traducir».
+  const queueEditorTargets = translationTargetsOf(queueEditor?.request ?? {});
   const queueEditorExportSrt = Boolean(queueEditor?.request.exportSettings.exportSrt);
   const queueEditorExportText = Boolean(queueEditor?.request.exportSettings.exportText);
   const queueEditorEmbed = Boolean(
@@ -1964,7 +2215,7 @@ export function App() {
               <span className="queue-state"><Icon name={item.status === "completed" ? "check" : item.status === "failed" ? "warning" : item.status === "running" ? "spark" : "clock"}/></span>
               <div className="queue-file">
                 <strong>{fileStem(item.inspection.filename)}</strong>
-                <small>{item.request.provider === "azure" ? "Azure Speech" : copy.thisComputer} · {item.request.locale} · {copy.track} {item.request.trackOrdinal + 1}{item.request.channelIndex !== null ? ` / ${audioChannelCopy.channel} ${item.request.channelIndex + 1}` : ""} · {formatDuration(item.inspection.durationMs)} · {item.request.exportSettings.exportSrt ? "SRT" : ""}{item.request.exportSettings.exportSrt && item.request.exportSettings.exportText ? " + " : ""}{item.request.exportSettings.exportText ? "TXT" : ""}{item.request.exportSettings.embedSubtitles ? " + Video" : ""}{item.request.translationTarget ? ` → ${item.request.translationTarget.toUpperCase()}` : ""}{
+                <small>{item.request.provider === "azure" ? "Azure Speech" : copy.thisComputer} · {item.request.locale} · {copy.track} {item.request.trackOrdinal + 1}{item.request.channelIndex !== null ? ` / ${audioChannelCopy.channel} ${item.request.channelIndex + 1}` : ""} · {formatDuration(item.inspection.durationMs)} · {item.request.exportSettings.exportSrt ? "SRT" : ""}{item.request.exportSettings.exportSrt && item.request.exportSettings.exportText ? " + " : ""}{item.request.exportSettings.exportText ? "TXT" : ""}{item.request.exportSettings.embedSubtitles ? " + Video" : ""}{translationTargetsSummary(item.request)}{
   // Sólo cuando no es la de fábrica: un trabajo encolado para transcribirse con menos bits tiene
   // que verse antes de arrancar la cola, y repetir «float16» en cada fila sería ruido que acabaría
   // haciendo que nadie leyera esta línea.
@@ -2095,12 +2346,16 @@ export function App() {
                   <div className="language-summary"><span>{copy.audioLanguage}</span><button type="button" onClick={() => openSettings("general")} disabled={isBusy}><strong>{LANGUAGE_OPTIONS.find((option) => option.value === locale)?.label}</strong><small>{copy.changeInSettings}</small><Icon name="chevron"/></button></div>
                 </div>
                 <div className="settings-row single translation-row">
-                  <label><span>{translationCopy.translateSubtitles}</span><select value={translationTarget ?? "none"} onChange={(event) => setTranslationTarget(event.target.value === "none" ? null : event.target.value as TranslationLanguage)} disabled={isBusy}>
-                    <option value="none">{translationCopy.noTranslation}</option>
-                    {translationLanguageOptions.map((language) => <option value={language.code} key={language.code}>{language.label}</option>)}
-                  </select></label>
+                  <TranslationTargetsField
+                    language={uiLanguage}
+                    options={translationLanguageOptions}
+                    selected={translationTargets}
+                    disabled={isBusy}
+                    onChange={setTranslationTargets}
+                    fieldId="translation-targets"
+                  />
                 </div>
-                <p className="character-help">{translationCopy.translationHint}{translationTarget ? ` ${translationCopy.profiles[translationProfile].label}.` : ""}</p>
+                <p className="character-help">{translationCopy.translationHint}{translationTargets.length > 0 ? ` ${translationCopy.profiles[translationProfile].label}.` : ""}</p>
                 {usesSubtitleLayout && <><div className="character-control">
                   <div className="control-heading"><label htmlFor="characters">{copy.charactersPerLine}</label><input aria-label={copy.exactCharactersAria} type="number" min="1" max="80" value={charactersPerLine} onChange={(event) => setCharactersPerLine(Math.max(1, Math.min(80, Number(event.target.value) || 1)))} disabled={isBusy}/></div>
                   <input id="characters" type="range" min="1" max="80" value={charactersPerLine} onChange={(event) => setCharactersPerLine(Number(event.target.value))} disabled={isBusy}/>
@@ -2170,6 +2425,64 @@ export function App() {
           <div className="process-head"><div><span className="pulse"/><div><h2>{activeQueueItem ? fileStem(activeQueueItem.inspection.filename) : processingProvider === "azure" ? copy.cloudProcessing : copy.processingLocally}</h2><p>{progress.detail}</p></div></div><strong>{Math.round(progress.fraction * 100)}%</strong></div>
           <div className="progress-track"><i style={{ width: `${progress.fraction * 100}%` }}/></div>
           <div className="stage-line" style={{ gridTemplateColumns: `repeat(${displayStageIds.length}, 1fr)` }}>{displayStageIds.map((stage, index) => <div className={`${index < activeStage ? "done" : ""} ${index === activeStage ? "current" : ""}`} key={stage}><span>{index < activeStage ? <Icon name="check"/> : index + 1}</span><small>{stageLabel(uiLanguage, stage)}</small></div>)}</div>
+          {/**
+            * Por qué idioma va la traducción y cuáles quedan detrás.
+            *
+            * Con cuatro idiomas, «Traduciendo subtítulos» a secas no dice nada de lo que el usuario
+            * quiere saber cuando se plantea cancelar: si el que le importaba ya salió, cancelar es
+            * barato; si va el segundo de cuatro, no.
+            *
+            * **El orden de ejecución no es el de la lista**, porque los idiomas se agrupan por modelo
+            * para cargarlo una sola vez. Por eso el estado no se deduce de la posición —eso daba por
+            * hecho un idioma sin empezar, y por pendiente uno ya traducido— sino de cuáles ha
+            * nombrado el avance: el que suena ahora va en marcha, los que sonaron antes están hechos,
+            * y del resto no se afirma nada.
+            *
+            * **Lo que sigue sin saberse aquí es si alguno falló.** El desenlace real llega en la
+            * tarjeta de resultado, que lee `translations`. Cerrar ese hueco pide un evento de avance
+            * con el fallo dentro, y ese contrato vive en `contracts.ts`.
+            */}
+          {progress.stage === "translating" && processingTranslationTargets.length > 0 && (() => {
+            const running = translationLanguageInProgress(progress.detail, processingTranslationTargets);
+            const runningLanguage = running < 0 ? null : processingTranslationTargets[running] ?? null;
+            // Se acumula aquí y no en un efecto porque es una lectura del avance que ya tenemos
+            // delante; un efecto llegaría un repintado tarde y enseñaría el estado anterior.
+            const memoria = translationLanguagesSeenRef.current;
+            const jobId = activeQueueItem?.id ?? null;
+            if (memoria.jobId !== jobId) { memoria.jobId = jobId; memoria.seen = new Set(); }
+            if (runningLanguage) memoria.seen.add(runningLanguage);
+            const translationLanguagesSeen = memoria.seen;
+            return <div className="translation-progress">
+              {/* La frase va aparte y es la única que se anuncia: la lista entera repetida en cada
+                  aviso de avance dejaría a un lector de pantalla hablando sin parar. */}
+              {runningLanguage && <p className="translation-progress-now" aria-live="polite">
+                {translationTargetsCopy.translatingLanguage.replace(
+                  "{language}",
+                  translationTargetLabel(translationLanguageOptions, runningLanguage)
+                )}
+              </p>}
+              <div className="translation-progress-list" role="list">
+                {processingTranslationTargets.map((target, index) => {
+                  const name = translationTargetLabel(translationLanguageOptions, target);
+                  const state = target === runningLanguage
+                    ? "current"
+                    : translationLanguagesSeen.has(target) ? "done" : "pending";
+                  const sentence = state === "current"
+                    ? translationTargetsCopy.translatingLanguage.replace("{language}", name)
+                    : state === "done"
+                      ? translationTargetsCopy.languageDone.replace("{language}", name)
+                      : name;
+                  return <span
+                    className={`translation-progress-item ${state}`}
+                    role="listitem"
+                    aria-label={sentence}
+                    title={sentence}
+                    key={target}
+                  ><Icon name={state === "done" ? "check" : state === "current" ? "spark" : "clock"}/><span>{name}</span></span>;
+                })}
+              </div>
+            </div>;
+          })()}
           <div className="process-foot"><span><Icon name="clock"/> {formatDuration(progress.elapsedMs)} {copy.elapsed}</span><button className="secondary-button" onClick={() => { void (queueRunning ? stopQueue() : cancelJob()); }}>{queueRunning ? queueCopy.stopQueue : copy.cancel}</button></div>
         </section>}
 
@@ -2183,7 +2496,62 @@ export function App() {
             <div><span>{copy.outsideSpeech}</span><strong>{result.wordsOutsideSpeech ?? "—"}</strong></div>
             <div><span>{copy.cost}</span><strong>${result.estimatedCostUsd.toFixed(4)}</strong></div>
           </div>
-          {result.translationTarget && <div className="translation-result-note"><Icon name="check"/><span><strong>{translationCopy.translatedOutput} · {translationLanguageOptions.find((language) => language.code === result.translationTarget)?.label ?? result.translationTarget.toUpperCase()}</strong><small>{translationCopy.originalPreserved} · {result.translationModel?.split("/").pop() ?? translationCopy.translationTime} · {formatDuration(result.translationElapsedMs)}{result.translationFallbackReason ? ` · ${translationCopy.fallbackUsed}: ${result.translationFallbackReason}` : ""}</small></span></div>}
+          {/**
+            * Lo que salió de traducir, idioma por idioma.
+            *
+            * Sale de `translationOutcomesOf`, que es la única función que sabe leer las dos formas:
+            * un resultado guardado antes de P1-05 no trae la lista y de sus campos en singular se
+            * deriva una de un solo elemento, así que una tarjeta de hace un mes se sigue viendo.
+            *
+            * **Los que salieron y los que no se enseñan a la vez.** Enseñar sólo el fallo haría creer
+            * que se perdió la tanda entera —y quien lo cree cancela lo que sí estaba bien—, y enseñar
+            * sólo el éxito escondería que falta un archivo que alguien va a entregar.
+            */}
+          {(() => {
+            const outcomes = translationOutcomesOf(result);
+            if (outcomes.length === 0) return null;
+            const delivered = outcomes.filter((outcome) => outcome.failure === null);
+            const failed = outcomes.filter((outcome) => outcome.failure !== null);
+            return <>
+              {delivered.length > 0 && <div className="translation-result-note">
+                <Icon name="check"/>
+                <span>
+                  <strong>{translationCopy.translatedOutput} · {counted(uiLanguage, delivered.length, translationTargetsCopy.selectedCount).replace("{count}", String(delivered.length))}</strong>
+                  <small>{translationCopy.originalPreserved}</small>
+                  <ul className="translation-result-languages">
+                    {/* La posición entra en la clave porque la lista guardada no se saneó por
+                        idiomas repetidos: el tope y los repetidos limitan lo que se PIDE, no lo que
+                        ya ocurrió, y recortar aquí escondería un archivo que está en el disco. */}
+                    {delivered.map((outcome, position) => <li key={`${outcome.targetLanguage}-${position}`}>
+                      {translationTargetLabel(translationLanguageOptions, outcome.targetLanguage)} · {outcome.model?.split("/").pop() ?? translationCopy.translationTime} · {formatDuration(outcome.elapsedMs)}{outcome.fallbackReason ? ` · ${translationCopy.fallbackUsed}: ${outcome.fallbackReason}` : ""}
+                    </li>)}
+                  </ul>
+                </span>
+              </div>}
+              {failed.length > 0 && <div className="warning-note">
+                <Icon name="warning"/>
+                <span>
+                  {/* El titular sólo aparece cuando salió algo, porque es lo que dice esa frase: que
+                      los que sí salieron están en la carpeta. Sin ninguno, la lista habla sola y no
+                      se promete una carpeta con traducciones que no existen. */}
+                  {delivered.length > 0 && <strong>{counted(uiLanguage, failed.length, translationTargetsCopy.partialResult).replace("{count}", String(failed.length))}</strong>}
+                  <ul className="translation-result-languages">
+                    {failed.map((outcome, position) => {
+                      const name = translationTargetLabel(translationLanguageOptions, outcome.targetLanguage);
+                      /**
+                       * Con un código conocido se enseña el texto de `error-i18n`, que dice qué pasó
+                       * **y qué hacer**; sin él queda el aviso genérico, que al menos nombra el
+                       * idioma en vez de dejar una etiqueta técnica en pantalla (D-091).
+                       */
+                      return <li key={`${outcome.targetLanguage}-${position}`}>{isDesktopErrorCode(outcome.failure)
+                        ? `${name} · ${ERROR_UI_COPY[uiLanguage][outcome.failure]}`
+                        : translationTargetsCopy.languageFailed.replace("{language}", name)}</li>;
+                    })}
+                  </ul>
+                </span>
+              </div>}
+            </>;
+          })()}
           {result.embeddedVideoPath && <div className="translation-result-note"><Icon name="check"/><span><strong>{exportCopy.embeddedReady}</strong><small>{exportCopy.embeddedReadyHint}</small></span></div>}
           {result.warningCount > 0 && <div className="warning-note"><Icon name="warning"/><span><strong>{result.warningCount} {counted(uiLanguage, result.warningCount, copy.reviewPoints)}</strong><small>{copy.reviewHint}</small></span></div>}
           {/* Con qué se hizo. Está aquí, en la pantalla que se mira al terminar, y no sólo dentro
@@ -2287,8 +2655,20 @@ export function App() {
             <label><span>{copy.audioLanguage}</span><select value={queueEditor.request.locale} onChange={(event) => updateQueueEditorRequest({ locale: event.target.value as StartLocalJobRequest["locale"] })}>{LANGUAGE_OPTIONS.map((option) => <option value={option.value} key={option.value}>{option.label} · {option.value}</option>)}</select></label>
             <label><span>{copy.audioTrack}</span><select value={queueEditorTrack?.audioOrdinal ?? 0} onChange={(event) => updateQueueEditorRequest({ trackOrdinal: Number(event.target.value), channelIndex: null })}>{queueEditorItem.inspection.audioTracks.map((track) => <option value={track.audioOrdinal} key={track.audioOrdinal}>{copy.track} {track.audioOrdinal + 1} · {track.title || copy.unlabeled} · {track.codec.toUpperCase()}</option>)}</select></label>
             {queueEditorTrack && (queueEditorTrack.channels ?? 0) > 1 && <label><span>{audioChannelCopy.audioChannel}</span><select value={queueEditor.request.channelIndex === null ? "mix" : String(queueEditor.request.channelIndex)} onChange={(event) => updateQueueEditorRequest({ channelIndex: event.target.value === "mix" ? null : Number(event.target.value) })}><option value="mix">{audioChannelCopy.mixAllChannels}</option>{Array.from({ length: queueEditorTrack.channels ?? 0 }, (_, index) => <option value={index} key={index}>{audioChannelCopy.channel} {index + 1} · {channelPositionLabel(index, queueEditorTrack.channels ?? 0, queueEditorTrack.channelLayout)}</option>)}</select></label>}
-            <label><span>{translationCopy.translateSubtitles}</span><select value={queueEditor.request.translationTarget ?? "none"} onChange={(event) => updateQueueEditorRequest({ translationTarget: event.target.value === "none" ? null : event.target.value as TranslationLanguage })}><option value="none">{translationCopy.noTranslation}</option>{translationLanguageOptions.map((language) => <option value={language.code} key={language.code}>{language.label}</option>)}</select></label>
-            {queueEditor.request.translationTarget && <label><span>{translationCopy.translationEngine}</span><select value={queueEditor.request.translationProfile ?? "auto"} onChange={(event) => updateQueueEditorRequest({ translationProfile: event.target.value as LocalTranslationProfile })}>{LOCAL_TRANSLATION_PROFILES.map((profile) => <option value={profile} key={profile}>{translationCopy.profiles[profile].label}</option>)}</select></label>}
+            {/* El mismo campo que la pantalla de preparación, no una copia: una fila encolada con
+                cuatro idiomas tiene que poder editarse sin perder tres por el camino. */}
+            <TranslationTargetsField
+              language={uiLanguage}
+              options={translationLanguageOptions}
+              selected={queueEditorTargets}
+              disabled={false}
+              onChange={(targets) => updateQueueEditorRequest({
+                translationTargets: targets,
+                translationTarget: targets[0] ?? null
+              })}
+              fieldId="queue-editor-translation-targets"
+            />
+            {queueEditorTargets.length > 0 && <label><span>{translationCopy.translationEngine}</span><select value={queueEditor.request.translationProfile ?? "auto"} onChange={(event) => updateQueueEditorRequest({ translationProfile: event.target.value as LocalTranslationProfile })}>{LOCAL_TRANSLATION_PROFILES.map((profile) => <option value={profile} key={profile}>{translationCopy.profiles[profile].label}</option>)}</select></label>}
           </div>
 
           <fieldset className="queue-editor-section">

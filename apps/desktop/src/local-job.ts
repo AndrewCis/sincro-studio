@@ -43,7 +43,8 @@ import type {
 import { JOB_LOG_EVENT_BY_CODE, NULL_JOB_LOG, type JobLogSink } from "./job-log.js";
 import { writeTranscriptionQaReport } from "./qa-report.js";
 import { subtitleConfigForJob } from "./subtitle-config.js";
-import { runDesktopTranslation } from "./translation-job.js";
+import { runDesktopTranslations, translationProgressStep } from "./translation-job.js";
+import { singularTranslationFields, translationTargetsOf } from "./translation-targets.js";
 
 export function toDesktopInspection(inspection: MediaInspection): DesktopMediaInspection {
   return {
@@ -362,10 +363,16 @@ export async function runLocalDesktopJob(
    * de cada entrada, que es la grafía que el usuario eligió y la que aparece en el texto compuesto.
    */
   const protectedTerms = glossaryTranslationTerms(request.glossary ?? []);
-  const translation = await runDesktopTranslation({
+  /**
+   * Los idiomas salen de **una sola función** (P1-05), que es la que sabe leer la forma nueva y la
+   * vieja: un trabajo encolado antes de la lista trae sólo `translationTarget` y tiene que seguir
+   * traduciendo lo mismo que el día que se encoló.
+   */
+  const targetLanguages = translationTargetsOf(request);
+  const traducciones = await runDesktopTranslations({
     providerName: "local",
     locale: request.locale,
-    targetLanguage: request.translationTarget,
+    targetLanguages,
     translationProfile: request.translationProfile ?? "auto",
     sourceComposition: composition,
     subtitleConfig: config,
@@ -375,12 +382,19 @@ export async function runLocalDesktopJob(
     outputDirectory,
     workDirectory,
     ...(signal ? { signal } : {}),
-    onProgress: (event) => report(
-      "translating",
-      event.stage === "loading" ? 0.94 : 0.94 + 0.035 * (event.fraction ?? 0),
-      event.detail ?? "Traduciendo subtítulos localmente"
-    )
+    onProgress: (event) => {
+      const paso = translationProgressStep(targetLanguages, event);
+      report("translating", 0.94 + 0.035 * paso.fraction, paso.detail);
+    }
   });
+  /**
+   * Lo que va al resultado, y **no lanza aunque un idioma haya fallado**.
+   *
+   * Es el criterio de aceptación de P1-05: el fallo de un idioma viaja dentro de su entrada, no como
+   * excepción del trabajo. Propagarlo aquí —que es lo que pide el instinto— borraría la
+   * transcripción y los idiomas que sí salieron por culpa del que no.
+   */
+  const entregas = traducciones.map((traducida) => traducida.translation);
 
   /**
    * Y se dice qué pasó con los términos al traducir, por la misma razón que se dice qué cambió al
@@ -389,18 +403,22 @@ export async function runLocalDesktopJob(
    * El número que de verdad importa es el de reintentos. Cero significa que todos los términos
    * volvieron marcados; un número alto, que ese modelo o ese par de idiomas no respeta las marcas y
    * que lo entregado es lo que habría salido sin proteger nada.
+   *
+   * Una línea por idioma: el mismo glosario puede respetarse en francés y perderse en japonés, y un
+   * solo recuento sumado escondería cuál de los dos archivos entregados no lleva los términos.
    */
-  if (translation && translation.protectedTerms > 0) {
+  for (const traducida of traducciones) {
+    if (traducida.protectedTerms === 0) continue;
     log.record({
       stage: "translating",
       event: "glossary_protected",
-      detail: translation.retriedCues === 0
-        ? `${translation.protectedTerms} términos protegidos sin incidencias`
-        : `${translation.protectedTerms} términos protegidos; ${translation.retriedCues} cues traducidos otra vez sin marcas`,
+      detail: traducida.retriedCues === 0
+        ? `${traducida.protectedTerms} términos protegidos sin incidencias`
+        : `${traducida.protectedTerms} términos protegidos; ${traducida.retriedCues} cues traducidos otra vez sin marcas`,
       data: {
-        terms: translation.protectedTerms,
-        retriedCues: translation.retriedCues,
-        target: translation.targetLanguage
+        terms: traducida.protectedTerms,
+        retriedCues: traducida.retriedCues,
+        target: traducida.translation.targetLanguage
       }
     });
   }
@@ -426,7 +444,10 @@ export async function runLocalDesktopJob(
     preparedBlocks,
     resumableWorkDirectory: workDirectory,
     providerNames: ["local"],
-    translation,
+    // En plural y con los fallos dentro: el archivo que acompaña la entrega tiene que poder decir
+    // meses después por qué faltan dos de los cuatro idiomas que se pidieron. `failureDetail` es lo
+    // que contestó el motor, y sólo vive aquí: al renderer va el código, que sí está traducido.
+    translations: traducciones,
     outputFormat: request.outputFormat,
     interface: "desktop"
   }, null, 2)}\n`, "utf8");
@@ -443,22 +464,23 @@ export async function runLocalDesktopJob(
     srtPath,
     textPath,
     normalizedPath,
-    translatedSrtPath: translation?.srtPath ?? null,
-    translatedTextPath: translation?.textPath ?? null,
+    // Los campos en singular los rellena `singularTranslationFields` y sólo él, con la primera
+    // traducción que salió bien: si se decidiera también aquí, un día darían respuestas distintas y
+    // la interfaz vieja enseñaría un idioma y la nueva otro.
+    ...singularTranslationFields(entregas),
     embeddedVideoPath: null,
-    translationTarget: translation?.targetLanguage ?? null,
-    translationElapsedMs: translation?.elapsedMs ?? 0,
-    translationModel: translation?.model ?? null,
-    translationProfile: translation?.profile ?? null,
-    translationFallbackReason: translation?.fallbackReason ?? null,
+    translations: entregas,
     durationSeconds,
     elapsedMs: performance.now() - started,
-    peakVramMiB: translation
-      ? Math.max(metric.peakVramMiB ?? 0, translation.peakVramMiB ?? 0)
+    // El pico es el del trabajo entero, así que entra el de cada idioma: con cuatro traducciones el
+    // número que interesa es el más alto de todos, no el del último.
+    peakVramMiB: traducciones.length > 0
+      ? Math.max(metric.peakVramMiB ?? 0, ...traducciones.map((traducida) => traducida.peakVramMiB ?? 0))
       : metric.peakVramMiB,
     wordCount: result.words.length,
     cueCount: composition.cues.length,
-    warningCount: composition.warnings.length + (translation?.warningCount ?? 0),
+    warningCount: composition.warnings.length
+      + traducciones.reduce((total, traducida) => total + traducida.warningCount, 0),
     wordsOutsideSpeech: outsideSpeech,
     estimatedCostUsd: 0,
     transcriptionPrecision: precision,

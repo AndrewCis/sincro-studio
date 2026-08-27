@@ -731,6 +731,93 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-095 — Varios idiomas por trabajo, y el tubo que estaba roto con mil pruebas en verde
+
+**Fecha:** 27 de agosto de 2026. **Estado:** P1-05 cerrado. Sin validar con material real largo.
+
+### Lo medido antes de escribir nada
+
+1. **La cola guarda el trabajo y el resultado como JSON**, no en columnas: `JSON.parse(row.request_json)`.
+   Por lo tanto **no hacía falta ninguna migración de SQLite**, y no se escribió. La compatibilidad
+   con lo ya encolado vive en la capa de validación, que es donde este repositorio ya la pone.
+2. **El checkpoint estaba en una ruta fija** —`translation-checkpoint.json`— así que dos idiomas en
+   la misma carpeta se pisaban. Su digest ya incluía el idioma, de modo que un checkpoint ajeno se
+   rechazaba sin corromper nada, pero el segundo idioma borraba el progreso del primero.
+3. **El modelo no depende del idioma de destino**: M2M100 lo elige con `tokenizer.get_lang_id` y
+   Hy-MT2 con el prompt. Una sola carga sirve para N idiomas, y ahí está la eficiencia que pedía el
+   backlog: antes eran N procesos y N cargas de un modelo de 7B.
+
+### La regla de compatibilidad
+
+Un trabajo encolado ayer tiene que correr hoy y un resultado guardado ayer tiene que verse. Los
+campos en singular **se quedan** y significan lo de siempre; los nuevos van en plural y son
+opcionales; y **una sola función** normaliza las dos formas. Los singulares se rellenan con la
+primera traducción que salió bien, así que todo lo que hoy los lee sigue funcionando sin enterarse.
+
+### El defecto que se entregó, y por qué mil pruebas no lo vieron
+
+La tanda llegó con **1.022 pruebas en verde y el tubo roto**. El worker emite la lista por idioma
+**dentro** de `result`; el proveedor la leía en la **raíz** del sobre. No coincidían nunca, así que
+caía a la rama del idioma único y con dos o más idiomas volvía sólo el primero —y si el primero
+había fallado, volvía **con el texto de otro idioma**, que se escribía en un archivo etiquetado con
+el que falló y se metía en el video con ese `language`—. Lo contrario exacto del criterio de
+aceptación.
+
+Medido contra el worker real corriendo M2M100 de verdad:
+
+```text
+claves del sobre: ['result', 'type']
+¿'results' en la RAIZ del sobre?: False
+¿'results' DENTRO de result?: True
+idiomas dentro: ['en', 'fr']
+```
+
+**Por qué la suite no lo vio: los tres dobles de prueba se cambiaron para hablar el protocolo del
+código nuevo en vez de el del worker.** Un doble que copia al código que prueba no prueba nada:
+confirma que el código hace lo que hace. Es la misma clase de agujero por la que existen
+`verify:installed` y `verify:glossary`.
+
+El arreglo estructural es `tests/translation-protocol-e2e.test.ts`, que **corre el worker de verdad**
+—sembrando un checkpoint completo por idioma, así vuelve antes de importar torch y cuesta 116 ms— y
+comprueba la forma del sobre contra el lado que la lee. Se verificó que caza el defecto: revertido
+el arreglo, la prueba se pone roja.
+
+### Otros cinco que salieron de la misma auditoría
+
+1. **La fracción se dividía dos veces.** El worker la calcula sobre todos los idiomas de su grupo y
+   el trabajo la volvía a dividir entre el total: con cuatro idiomas la barra se quedaba en el 25 %
+   con todo hecho. La convierte ahora el proveedor, que es el único que sabe cómo quedaron los
+   grupos.
+2. **El idioma iba dos veces en el texto** («EN · en · cue 12/900»), y con un solo idioma aparecía
+   donde antes no aparecía. Lo pone quien sabe cuántos hay, que es la aplicación.
+3. **La lista de avance suponía que el orden de ejecución era el de la lista**, y no lo es porque
+   los idiomas se agrupan por modelo: daba por hecho un idioma sin empezar y por pendiente uno ya
+   traducido. Un lector de pantalla anunciaba «Afrikáans está listo» de un idioma sin tocar. Ahora
+   el estado sale de **cuáles ha nombrado el avance**, que es lo único que se sabe sin suponer.
+4. **`orderMatters` prometía dos cosas falsas** en los nueve idiomas: que se traduce en el orden de
+   la lista —los grupos lo cambian— y que al cancelar «te llevas hechos los primeros» —los archivos
+   se escriben al final, así que la carpeta queda vacía; lo que sobrevive son los checkpoints, que
+   es mejor noticia que la promesa falsa—.
+5. **Un worker que emitía todo y luego moría con código distinto de cero pasaba por éxito.** Antes
+   de P1-05 eso lanzaba siempre. Ahora vuelve a lanzar, pero **sólo si ningún idioma trae ya un
+   fallo que lo explique**: si alguno falló, ése es la noticia y los demás son buenos.
+
+Y la lista vacía significaba dos cosas distintas en dos sitios —«no traduzcas» en la aplicación y
+«usa el singular» en el paquete—, que es exactamente la divergencia que el contrato mandaba evitar.
+
+### Lo que queda abierto
+
+- **La fila colapsada de la cola enseña el check verde** cuando la transcripción salió y todas las
+  traducciones fallaron. El fallo **sí** se ve, con su icono y su texto accionable, en la tarjeta de
+  resultado. Hacer que el trabajo falle restauraría el comportamiento anterior para el caso de un
+  solo idioma, pero **descartaría una transcripción de Azure ya pagada** por culpa del traductor
+  local. Es una decisión de producto y espera.
+- **Sin material real largo.** Todo lo de arriba se midió con checkpoints sembrados y con M2M100
+  sobre dos frases. Ocho idiomas sobre noventa minutos no ha pasado por aquí.
+- **Revisar una traducción en el estudio** sigue fuera: una traducción no tiene palabras con tiempos
+  —reutiliza los intervalos del original— así que enseñar sus avisos por cue, que es lo que quedó
+  pendiente de P1-03, necesita un modo de revisión propio. P1-05 es su prerrequisito, no su entrega.
+
 ## D-094 — Un hecho y una sospecha no se dicen igual, y «no lo medí» no es «está limpio»
 
 **Fecha:** 26 de agosto de 2026. **Estado:** P1-03 cerrado salvo los avisos de traducción por cue, que dependen de P1-05.

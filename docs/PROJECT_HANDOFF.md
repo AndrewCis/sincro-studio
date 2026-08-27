@@ -287,6 +287,7 @@ Recorrido implementado:
 - mover y ampliar/reducir cues con imán configurable y sin solapamientos;
 - detectar los cambios de plano del video y imantar los bordes de cue a ellos (P1-15, D-093);
 - pistas editoriales por cue —baja confianza y texto sobre silencio—, separadas de los incumplimientos y con un estado propio para «no se pudo medir» (P1-03, D-094);
+- traducir a varios idiomas en un mismo trabajo (hasta ocho), con una sola carga del modelo para los que comparten motor, un checkpoint por idioma y un sidecar y una pista por idioma; fallar uno no borra los demás (P1-05, D-095);
 - marcar cues como revisados, con la marca guardada en el proyecto, y filtrar y saltar por la revisión;
 - texto e IN/OUT editables;
 - dividir, unir, repetir, buscar/reemplazar y desplazar todo;

@@ -21,8 +21,8 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 | Repositorio Git inicializado | ✅ | Línea base `baseline-0.0.1` creada el 1 de agosto de 2026 con la suite en verde. |
 | Lockfile y versiones Node | ✅ | pnpm lock, Node >=22, pnpm 10.12.4. |
 | TypeScript estricto | ✅ | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`. |
-| Pruebas TypeScript | ✅ | 962 pruebas el 26 de agosto de 2026, 961 en verde y 1 saltada donde el sistema de archivos ignora `chmod`. |
-| Pruebas Python | ✅ | 139 pruebas el 26 de agosto de 2026, repartidas en los tres bancos que ejecuta `pnpm test:python` (20 + 90 + 29). |
+| Pruebas TypeScript | ✅ | 1.023 pruebas el 27 de agosto de 2026, 1.022 en verde y 1 saltada donde el sistema de archivos ignora `chmod`. |
+| Pruebas Python | ✅ | 165 pruebas el 27 de agosto de 2026, repartidas en los tres bancos que ejecuta `pnpm test:python` (20 + 90 + 55). |
 | Build Electron/React de desarrollo | ✅ | `pnpm build` y `pnpm desktop:start`. |
 | CI en GitHub/otro proveedor | ⬜ | No hay workflow. |
 | Lint/format automatizado | ⬜ | No hay ESLint/Prettier/Ruff configurados. |
@@ -197,7 +197,7 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 | Subtítulos blandos en copia | ✅ | Sin recodificar A/V. |
 | Original + traducción en copia | ✅ | Dos tracks cuando hay una traducción. |
 | Exportar audio original | ✅ | P1-06 completo (D-083): casilla en Configuración › Exportación, copia sin recodificar, y cuando hay un canal elegido el aviso **cambia** para decir que ese archivo es nuevo y no conserva el códec. |
-| Múltiples idiomas en un trabajo | ⬜ | Falta contrato/UI/cola. |
+| Múltiples idiomas en un trabajo | ✅ | Hasta ocho por trabajo desde el 27 de agosto de 2026 (D-095), con una sola carga del modelo para los que compartan motor, un checkpoint por idioma y N sidecars y N pistas. Fallar un idioma no borra los demás. Lo encolado antes sigue corriendo: los campos en singular se conservan y una sola función normaliza las dos formas. Ver P1-05. |
 | TTML/iTT y EBU-STL | 🧪 | Escritos, probados y **cableados a la exportación** (D-081, D-082): se piden con una casilla y salen del SRT entregado. Falta abrirlos en una herramienta profesional de verdad, que es lo que pide la aceptación de P1-16. |
 | ASS/SSA | 🧪 | Escrito, probado y cableado, sin estilos avanzados (D-081, D-082). Falta abrirlo en un reproductor de referencia. |
 | MKS/IMSC | ➖ | Evaluar según usuarios/NLE. |
@@ -503,9 +503,19 @@ El proyecto anota la huella de la transcripción. Si el material se vuelve a tra
 
 **Fuera a propósito:** marcar un cue como «revisado» es de P1-03; el formato no lleva un hueco para eso.
 
-#### P1-05 — Múltiples traducciones y tracks
+#### P1-05 — Múltiples traducciones y tracks — ✅ completado el 27 de agosto de 2026
 
 Cambiar `translationTarget` único a colección, ejecutar modelos eficientemente, checkpoints por idioma y exportar sidecars/tracks múltiples. Aceptación: original + N idiomas, nombres/language tags correctos, fallar un idioma no borra los demás.
+
+**Hecho** (D-095). Hasta ocho idiomas por trabajo, en el orden que los elige el usuario. **Una sola carga del modelo** para los que comparten motor —el modelo no depende del idioma de destino, así que N procesos y N cargas de un 7B eran gratis de ahorrar—, un checkpoint por idioma con respaldo al nombre antiguo para no tirar el progreso de nadie, y N sidecars y N pistas con su `language` correcto.
+
+**No hizo falta migración de SQLite**, y ésa fue la primera medición: la cola guarda el trabajo y el resultado como JSON, así que la compatibilidad vive en la validación. Los campos en singular se conservan y se rellenan con la primera traducción que salió bien.
+
+**La tanda se entregó con el tubo roto y 1.022 pruebas en verde**, y conviene que quede escrito: el worker anida la lista por idioma dentro de `result` y el proveedor la leía en la raíz del sobre, así que con dos o más idiomas volvía sólo el primero —y podía volver con el texto de otro, escrito en un archivo etiquetado con el que falló—. La suite no lo vio porque los tres dobles se cambiaron para hablar el protocolo del código nuevo en vez de el del worker. Lo sujeta ahora `tests/translation-protocol-e2e.test.ts`, que corre el worker de verdad en 116 ms y se comprobó que se pone rojo si el arreglo se revierte.
+
+De la misma auditoría salieron otros cinco: la fracción se dividía dos veces, el idioma iba dos veces en el texto, la lista de avance suponía un orden de ejecución que los grupos no respetan, `orderMatters` prometía dos cosas falsas en los nueve idiomas, y un worker que moría después de emitir pasaba por éxito.
+
+**Falta:** material real largo —lo medido son dos frases con M2M100 y checkpoints sembrados—, y decidir qué enseña la fila colapsada de la cola cuando la transcripción salió y todas las traducciones fallaron: hacer fallar el trabajo descartaría una transcripción de Azure ya pagada.
 
 #### P1-06 — Exportar audio original — ✅ completado el 24 de agosto de 2026
 

@@ -20,7 +20,8 @@ import type { DesktopJobProgress, DesktopJobResult, DesktopStage, StartLocalJobR
 import { NULL_JOB_LOG, type JobLogSink } from "./job-log.js";
 import { writeTranscriptionQaReport } from "./qa-report.js";
 import { subtitleConfigForJob } from "./subtitle-config.js";
-import { runDesktopTranslation } from "./translation-job.js";
+import { runDesktopTranslations, translationProgressStep } from "./translation-job.js";
+import { singularTranslationFields, translationTargetsOf } from "./translation-targets.js";
 
 export async function runAzureDesktopJob(
   jobId: string,
@@ -192,10 +193,19 @@ export async function runAzureDesktopJob(
   await Promise.all(outputWrites);
 
   const protectedTerms = glossaryTranslationTerms(request.glossary ?? []);
-  const translation = await runDesktopTranslation({
+  /**
+   * **Azure admite tantos idiomas como la ruta local, y por una razón concreta: la traducción no es
+   * de Azure.** Lo único que se hace en la nube es transcribir; traducir lo hace el mismo motor local
+   * y el mismo `runDesktopTranslations` que en `local-job.ts` —de ahí el «localmente» del texto de
+   * avance—, así que no hay ni un límite ni un coste extra que justifiquen quedarse en un idioma.
+   * Limitarlo aquí sería una diferencia entre motores que nada en el código sostiene, y de esas nace
+   * que el mismo material entregue cosas distintas según qué motor se eligió aquella tarde.
+   */
+  const targetLanguages = translationTargetsOf(request);
+  const traducciones = await runDesktopTranslations({
     providerName: "azure",
     locale: request.locale,
-    targetLanguage: request.translationTarget,
+    targetLanguages,
     translationProfile: request.translationProfile ?? "auto",
     sourceComposition: composition,
     subtitleConfig: config,
@@ -205,12 +215,17 @@ export async function runAzureDesktopJob(
     outputDirectory,
     workDirectory,
     ...(signal ? { signal } : {}),
-    onProgress: (event) => report(
-      "translating",
-      event.stage === "loading" ? 0.94 : 0.94 + 0.035 * (event.fraction ?? 0),
-      event.detail ?? "Traduciendo subtítulos localmente"
-    )
+    onProgress: (event) => {
+      const paso = translationProgressStep(targetLanguages, event);
+      report("translating", 0.94 + 0.035 * paso.fraction, paso.detail);
+    }
   });
+  /**
+   * Y aquí **no se lanza aunque un idioma haya fallado**, igual que en la ruta local. En Azure pesa
+   * todavía más: la transcripción ya está pagada, así que perderla porque el traductor local no pudo
+   * con un idioma sería cobrarle al usuario una hora de nube para no darle nada.
+   */
+  const entregas = traducciones.map((traducida) => traducida.translation);
 
   report("verifying", 0.98, "Validando tiempos, líneas y solapamientos");
   const benchmark = buildBenchmarkReport({
@@ -233,7 +248,9 @@ export async function runAzureDesktopJob(
     preparedBlocks,
     resumableWorkDirectory: workDirectory,
     providerNames: ["azure"],
-    translation,
+    // En plural y con los fallos dentro, igual que en la ruta local: sin esto, el archivo que
+    // acompaña la entrega no podría decir por qué faltan dos de los cuatro idiomas pedidos.
+    translations: traducciones,
     outputFormat: request.outputFormat,
     interface: "desktop"
   }, null, 2)}\n`, "utf8");
@@ -247,22 +264,20 @@ export async function runAzureDesktopJob(
     srtPath,
     textPath,
     normalizedPath,
-    translatedSrtPath: translation?.srtPath ?? null,
-    translatedTextPath: translation?.textPath ?? null,
+    // Los rellena `singularTranslationFields` y sólo él, con la primera traducción que salió bien:
+    // la misma función que en la ruta local, para que las dos cuenten lo mismo.
+    ...singularTranslationFields(entregas),
     embeddedVideoPath: null,
-    translationTarget: translation?.targetLanguage ?? null,
-    translationElapsedMs: translation?.elapsedMs ?? 0,
-    translationModel: translation?.model ?? null,
-    translationProfile: translation?.profile ?? null,
-    translationFallbackReason: translation?.fallbackReason ?? null,
+    translations: entregas,
     durationSeconds,
     elapsedMs: performance.now() - started,
-    peakVramMiB: translation
-      ? Math.max(metric.peakVramMiB ?? 0, translation.peakVramMiB ?? 0)
+    peakVramMiB: traducciones.length > 0
+      ? Math.max(metric.peakVramMiB ?? 0, ...traducciones.map((traducida) => traducida.peakVramMiB ?? 0))
       : metric.peakVramMiB,
     wordCount: result.words.length,
     cueCount: composition.cues.length,
-    warningCount: composition.warnings.length + (translation?.warningCount ?? 0),
+    warningCount: composition.warnings.length
+      + traducciones.reduce((total, traducida) => total + traducida.warningCount, 0),
     wordsOutsideSpeech: null,
     estimatedCostUsd: result.metrics.estimatedCostUsd
   };

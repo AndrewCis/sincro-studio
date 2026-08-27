@@ -393,6 +393,44 @@ El estudio abre el `*.normalized.json`, conserva las palabras originales y gener
 
 La URL `sincro-media://preview/<token>` no revela la ruta. El mapa token→ruta vive sólo durante la sesión. `media-preview.ts` implementa HTTP Range para que Chromium pueda buscar en el video.
 
+## 7.1 Varios idiomas en un trabajo
+
+**Una sola función decide qué idiomas tiene un trabajo**: `translationTargetsOf`
+(`apps/desktop/src/translation-targets.ts`). Acepta la forma nueva (`translationTargets`) y la
+vieja (`translationTarget`), y **ausente** significa «lo que diga el singular» mientras que una
+**lista vacía** significa «no traduzcas». Son cosas distintas y el código las distingue; el
+equivalente del paquete, `requestedTargetLanguages`, aplica el mismo criterio a propósito.
+
+**No hay migración de SQLite y no debe haberla.** La cola guarda el trabajo y el resultado como
+JSON, así que la compatibilidad con lo encolado vive en la validación de `job-store.ts`. Los
+campos en singular del resultado se conservan y se rellenan con la primera traducción que salió
+bien (`singularTranslationFields`), de modo que todo lo que ya los leía sigue funcionando.
+
+**Los idiomas se agrupan por modelo, no se manda uno por proceso.** El modelo no depende del
+idioma de destino —M2M100 lo elige con un token y Hy-MT2 con el prompt—, así que una carga sirve
+para todos los que compartan modelo y el worker hace el bucle dentro. Grupos hay dos como mucho:
+el de Hy-MT2 y el de los idiomas que Hy-MT2 no admite, que caen a M2M100. **Consecuencia que hay
+que respetar en la interfaz: el orden de ejecución no es el de la lista**, y deducir de la
+posición qué idioma está hecho da respuestas falsas.
+
+**La fracción de avance la escala el proveedor**, que es el único que sabe cómo quedaron los
+grupos: el worker informa sobre los idiomas de su grupo y el trabajo sólo recorta. Dividirla en
+dos sitios la dividía dos veces.
+
+**Un checkpoint por idioma**: `translation-checkpoint.<idioma>.json`, con respaldo de lectura al
+antiguo `translation-checkpoint.json`. Su digest ya incluye el idioma de destino, así que sólo
+puede coincidir con el suyo, y sin ese respaldo actualizar tiraría el progreso de un trabajo
+largo a medias (invariante 10).
+
+**Fallar un idioma no borra los demás.** El fallo viaja en `translations[].failure` con su código
+y el trabajo no lanza. Sí lanza el proveedor cuando el worker muere con código distinto de cero
+**y ningún idioma trae ya un fallo que lo explique**: ahí no hay nadie más que lo cuente.
+
+**El protocolo con el worker está sujeto por una prueba que corre el worker de verdad**
+(`tests/translation-protocol-e2e.test.ts`). Existe porque P1-05 se entregó con el sobre leído en
+el sitio equivocado y 1.022 pruebas en verde: los dobles se habían cambiado para hablar el
+protocolo del código nuevo. Ver D-095.
+
 ## 8.-1 QA editorial: hechos y sospechas
 
 **`packages/subtitle-core/src/editorial.ts`.** Dos carriles —`low_confidence` y `over_silence`— con

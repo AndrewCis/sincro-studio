@@ -20,6 +20,7 @@ import {
   runSequentialExportQueue
 } from "../apps/ui/src/queue.js";
 import { subtitleConfigForJob } from "../apps/desktop/src/subtitle-config.js";
+import { translationOutcomesOf, translationTargetsOf } from "../apps/desktop/src/translation-targets.js";
 import { THEME_UI_COPY } from "../apps/ui/src/theme-i18n.js";
 import { MODELS_UI_COPY } from "../apps/ui/src/models-i18n.js";
 import { EXPORT_UI_COPY } from "../apps/ui/src/export-i18n.js";
@@ -134,6 +135,35 @@ test("valida el contrato seguro del trabajo local", () => {
   assert.throws(() => validateStartLocalJobRequest({ ...validRequest, exportSettings: undefined }), /exportación/);
   assert.equal(validateStartLocalJobRequest({ ...validRequest, sourceUrl: "https://example.com/video" }).sourceUrl, "https://example.com/video");
   assert.throws(() => validateStartLocalJobRequest({ ...validRequest, sourceUrl: "http://example.com/video" }), /enlace/);
+});
+
+test("acepta la lista de idiomas y sigue aceptando la forma de un solo idioma", () => {
+  /**
+   * P1-05. Lo que no puede romperse es la fila de abajo: una petición encolada antes de la lista no
+   * la trae, tiene que entrar en la cola igual y traducir lo mismo que el día que se encoló.
+   */
+  assert.equal(validateStartLocalJobRequest(validRequest).translationTargets, undefined);
+  assert.deepEqual(translationTargetsOf(validateStartLocalJobRequest({ ...validRequest, translationTarget: "en" })), ["en"]);
+
+  const varios = { ...validRequest, translationTarget: "en" as const, translationTargets: ["en", "fr", "de"] as const };
+  assert.deepEqual(validateStartLocalJobRequest(varios).translationTargets, ["en", "fr", "de"]);
+  assert.deepEqual(translationTargetsOf(validateStartLocalJobRequest(varios)), ["en", "fr", "de"]);
+
+  // El tope se dice aquí y no sólo en la interfaz: ocho idiomas son ocho pasadas completas del
+  // modelo sobre todos los cues, y un cliente que no sea la interfaz no lo sabe.
+  const ocho = ["af", "ca", "da", "de", "el", "en", "fi", "fr"];
+  assert.equal(validateStartLocalJobRequest({ ...validRequest, translationTargets: ocho }).translationTargets?.length, 8);
+  assert.throws(
+    () => validateStartLocalJobRequest({ ...validRequest, translationTargets: [...ocho, "it"] }),
+    /8 idiomas/u
+  );
+  assert.throws(() => validateStartLocalJobRequest({ ...validRequest, translationTargets: ["en", "xx"] }), /idioma de traducción/u);
+  assert.throws(() => validateStartLocalJobRequest({ ...validRequest, translationTargets: "en" }), /idiomas de traducción/u);
+  // Una lista vacía es una decisión —«no traduzcas»— y no un error: se acepta y no cae al singular.
+  assert.deepEqual(
+    translationTargetsOf(validateStartLocalJobRequest({ ...validRequest, translationTarget: "en", translationTargets: [] })),
+    []
+  );
 });
 
 test("deriva el artefacto interno para cualquier combinación de entregables", () => {
@@ -421,6 +451,36 @@ test("las dos rutas arman la configuración con la misma función y ninguna la v
       codigo,
       /minGapMs/u,
       `${archivo} vuelve a decidir la separación por su cuenta`
+    );
+  }
+});
+
+test("las dos rutas piden los idiomas a la misma función y ninguna rellena el singular a mano", async () => {
+  /**
+   * P1-05 con la misma técnica que la separación entre cues, y por el mismo motivo: correr un trabajo
+   * de verdad pide GPU o una cuenta de Azure pagada, así que lo que se puede fijar aquí es la
+   * **conexión**, que es justo lo que un refactor deja suelto sin que nada se ponga rojo.
+   *
+   * Son dos conexiones y las dos duelen si se sueltan:
+   *
+   * · Los idiomas salen de `translationTargetsOf` y de nadie más. Leer `request.translationTarget`
+   *   aquí sería un segundo sitio decidiendo qué se traduce, y el día que discrepe de la función el
+   *   trabajo correría con unos idiomas y la interfaz enseñaría otros.
+   * · Los campos en singular los rellena `singularTranslationFields`. Escritos a mano volverían a
+   *   apuntar al primer idioma de la lista aunque ése fuera el que falló, y la interfaz anterior a
+   *   P1-05 anunciaría una traducción que no existe.
+   */
+  for (const archivo of ["local-job.ts", "azure-job.ts"]) {
+    const codigo = codigoSinComentarios(
+      await readFile(new URL(`../apps/desktop/src/${archivo}`, import.meta.url), "utf8")
+    );
+    assert.match(codigo, /translationTargetsOf\s*\(/u, `${archivo} ya no pide los idiomas a la función común`);
+    assert.match(codigo, /runDesktopTranslations\s*\(/u, `${archivo} ya no traduce a la lista de idiomas`);
+    assert.match(codigo, /singularTranslationFields\s*\(/u, `${archivo} rellena los campos en singular por su cuenta`);
+    assert.doesNotMatch(
+      codigo,
+      /request\.translationTargets?\b/u,
+      `${archivo} vuelve a decidir por su cuenta a qué idiomas se traduce`
     );
   }
 });
@@ -897,6 +957,210 @@ test("una pausa sobrevive a cerrar la aplicacion; un trabajo a medias no", async
     // El borrado se perdona: en Windows el `.sqlite` sigue retenido un instante después de cerrarlo
     // —esta prueba abre DOS almacenes sobre el mismo archivo— y un temporal que sobreviva no invalida
     // lo que se acaba de medir. Fallar aquí escondería el resultado detrás de un EBUSY.
+    await rm(root, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
+/** Un almacén de cola sobre una raíz temporal, con la petición y el medio ya cuadrados. */
+function colaDePrueba(root: string) {
+  const outputDirectory = join(root, "output");
+  const artifactDirectory = join(root, "artifacts", "trabajo");
+  const inspection = { ...inspeccionDeCola, path: join(root, "programa.mp4") };
+  return {
+    outputDirectory,
+    artifactDirectory,
+    inspection,
+    databasePath: join(root, "queue.sqlite"),
+    options: { artifactRoot: join(root, "artifacts"), fallbackOutputRoot: outputDirectory },
+    request: { ...validRequest, sourcePath: inspection.path },
+    base: {
+      jobId: "trabajo",
+      provider: "local" as const,
+      artifactDirectory,
+      outputDirectory,
+      outputFormat: "both" as const,
+      srtPath: join(outputDirectory, "programa.srt"),
+      textPath: join(outputDirectory, "programa.txt"),
+      normalizedPath: join(artifactDirectory, "normalized.json"),
+      translatedSrtPath: null,
+      translatedTextPath: null,
+      embeddedVideoPath: null,
+      translationTarget: null,
+      translationElapsedMs: 0,
+      durationSeconds: 60,
+      elapsedMs: 1_000,
+      peakVramMiB: 100,
+      wordCount: 10,
+      cueCount: 2,
+      warningCount: 0,
+      wordsOutsideSpeech: 0,
+      estimatedCostUsd: 0
+    }
+  };
+}
+
+test("la cola conserva los idiomas de un trabajo y deriva de ellos los campos en singular", async () => {
+  /**
+   * P1-05 en el almacén. Lo que fija esta prueba es que **la lista manda**: los campos en singular se
+   * derivan de ella y no se aceptan tal como vengan. Aquí llegan en desacuerdo a propósito —el
+   * singular anuncia una traducción al alemán que en la lista aparece como fallida— y una fila que
+   * dijera las dos cosas a la vez no se puede comprobar desde ninguna de las dos.
+   */
+  const root = await mkdtemp(join(tmpdir(), "sincro-idiomas-"));
+  const cola = colaDePrueba(root);
+  try {
+    const result: DesktopJobResult = {
+      ...cola.base,
+      translatedSrtPath: join(cola.outputDirectory, "programa.de.srt"),
+      translationTarget: "de",
+      translationElapsedMs: 999,
+      translations: [
+        {
+          targetLanguage: "de",
+          srtPath: null,
+          textPath: null,
+          elapsedMs: 0,
+          model: null,
+          profile: null,
+          fallbackReason: null,
+          failure: "translation_oom"
+        },
+        {
+          targetLanguage: "fr",
+          srtPath: join(cola.outputDirectory, "programa.fr.srt"),
+          textPath: join(cola.outputDirectory, "programa.fr.txt"),
+          elapsedMs: 4_200,
+          model: "tencent/Hy-MT2-1.8B",
+          profile: "fast",
+          fallbackReason: null,
+          failure: null
+        }
+      ]
+    };
+    const primera = new DesktopJobStore(cola.databasePath, cola.options);
+    primera.saveQueue([{
+      id: "trabajo",
+      inspection: cola.inspection,
+      request: { ...cola.request, translationTarget: "de", translationTargets: ["de", "fr"] },
+      status: "completed",
+      result,
+      error: ""
+    }]);
+    primera.close();
+
+    const segunda = new DesktopJobStore(cola.databasePath, cola.options);
+    const recuperado = segunda.loadQueue()[0]!;
+    segunda.close();
+
+    // Los idiomas pedidos sobreviven en la petición, en el orden en que los eligió el usuario.
+    assert.deepEqual(recuperado.request.translationTargets, ["de", "fr"]);
+    // Y la lista del resultado entera, con el fallo del alemán dentro: su motivo es lo que permite
+    // decidir si se reintenta, y perderlo al guardar sería descartarlo en silencio.
+    assert.deepEqual(
+      recuperado.result?.translations?.map((entrada) => [entrada.targetLanguage, entrada.failure]),
+      [["de", "translation_oom"], ["fr", null]]
+    );
+    // El singular sale de la primera que salió bien, no de lo que traía escrito.
+    assert.equal(recuperado.result?.translationTarget, "fr");
+    assert.ok(recuperado.result?.translatedSrtPath?.endsWith("programa.fr.srt"));
+    assert.equal(recuperado.result?.translationElapsedMs, 4_200);
+    assert.equal(recuperado.result?.translationModel, "tencent/Hy-MT2-1.8B");
+  } finally {
+    await rm(root, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
+test("una traducción guardada que no vale se descarta sola y no se lleva la fila entera", async () => {
+  /**
+   * `#readItems` se salta la fila que no valida, y con ella la carpeta reanudable de un trabajo de
+   * una hora. Así que una entrada rota de la lista **no puede lanzar**: se cae ella y el resto del
+   * trabajo sigue. Es lo mismo que ya se hace con otros campos guardados.
+   */
+  const root = await mkdtemp(join(tmpdir(), "sincro-idiomas-rotos-"));
+  const cola = colaDePrueba(root);
+  try {
+    const result = {
+      ...cola.base,
+      translations: [
+        null,
+        "fr",
+        { targetLanguage: "klingon", srtPath: null, textPath: null, elapsedMs: 0, model: null, profile: null, fallbackReason: null, failure: null },
+        // Una ruta fuera de la carpeta de salida: se descarta el idioma entero, porque anunciarla
+        // sería enseñar como entrega un archivo que está en cualquier otro sitio del disco.
+        { targetLanguage: "fr", srtPath: join(root, "fuera", "programa.fr.srt"), textPath: null, elapsedMs: 1, model: null, profile: null, fallbackReason: null, failure: null },
+        { targetLanguage: "da", srtPath: join(cola.outputDirectory, "programa.da.srt"), textPath: null, elapsedMs: 7, model: null, profile: "fast", fallbackReason: null, failure: null }
+      ]
+    } as unknown as DesktopJobResult;
+    const primera = new DesktopJobStore(cola.databasePath, cola.options);
+    primera.saveQueue([{
+      id: "trabajo",
+      inspection: cola.inspection,
+      request: cola.request,
+      status: "completed",
+      result,
+      error: ""
+    }]);
+    primera.close();
+
+    const segunda = new DesktopJobStore(cola.databasePath, cola.options);
+    const recuperada = segunda.loadQueue();
+    segunda.close();
+
+    // La fila sigue ahí: es lo que estaba en juego.
+    assert.deepEqual(recuperada.map((item) => item.id), ["trabajo"]);
+    assert.deepEqual(
+      recuperada[0]?.result?.translations?.map((entrada) => entrada.targetLanguage),
+      ["da"]
+    );
+    assert.equal(recuperada[0]?.result?.translationTarget, "da");
+  } finally {
+    await rm(root, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
+test("un resultado guardado antes de los varios idiomas se lee igual y no se le inventa la lista", async () => {
+  /**
+   * La invariante 10 vista desde el resultado: lo que se guardó ayer con un idioma tiene que seguir
+   * viéndose hoy. El almacén **no le añade la lista**: derivarla es cosa de quien lo lee, con
+   * `translationOutcomesOf`, y escribirla aquí sería meter en la base de datos del usuario un dato
+   * que él nunca produjo.
+   */
+  const root = await mkdtemp(join(tmpdir(), "sincro-idioma-viejo-"));
+  const cola = colaDePrueba(root);
+  try {
+    const primera = new DesktopJobStore(cola.databasePath, cola.options);
+    primera.saveQueue([{
+      id: "trabajo",
+      inspection: cola.inspection,
+      request: { ...cola.request, translationTarget: "en" },
+      status: "completed",
+      result: {
+        ...cola.base,
+        translatedSrtPath: join(cola.outputDirectory, "programa.en.srt"),
+        translatedTextPath: join(cola.outputDirectory, "programa.en.txt"),
+        translationTarget: "en",
+        translationElapsedMs: 3_100,
+        translationModel: "facebook/m2m100_418M"
+      },
+      error: ""
+    }]);
+    primera.close();
+
+    const segunda = new DesktopJobStore(cola.databasePath, cola.options);
+    const recuperado = segunda.loadQueue()[0]!;
+    segunda.close();
+
+    assert.equal(recuperado.result?.translations, undefined);
+    assert.equal(recuperado.result?.translationTarget, "en");
+    assert.equal(recuperado.result?.translationElapsedMs, 3_100);
+    // Y quien sí sabe leer la forma nueva ve un idioma, no ninguno: es la mitad de la compatibilidad
+    // que mira hacia atrás.
+    assert.deepEqual(
+      translationOutcomesOf(recuperado.result!).map((entrada) => [entrada.targetLanguage, entrada.failure]),
+      [["en", null]]
+    );
+    assert.deepEqual(translationTargetsOf(recuperado.request), ["en"]);
+  } finally {
     await rm(root, { recursive: true, force: true }).catch(() => undefined);
   }
 });

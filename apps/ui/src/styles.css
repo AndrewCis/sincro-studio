@@ -225,8 +225,30 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .gap-mode-control > div { grid-template-columns: repeat(3, 1fr); }
 .character-help { margin: 12px 0 0; color: #858b84; font-size: 9px; line-height: 1.45; }
 /* Admitir que no se conoce la cadencia tiene que verse; en gris se lee como una nota más. */
-.frame-rate-unknown { color: #9a6a24; }
+.frame-rate-unknown, .translation-limit { color: #9a6a24; }
 .translation-row { margin-top: 12px; }
+/* La lista de idiomas de destino (P1-05).
+
+   El chip es la unidad, y lleva dos cosas: su puesto en la fila —que es el orden en que se traduce,
+   así que cancelar a la mitad deja hechos los primeros— y su propio botón de quitar, para que sacar
+   uno no obligue a rehacer la lista entera.
+
+   Contraste calculado sobre los colores compuestos, no estimado: el texto del chip da 8,3:1 en el
+   tema claro (#214b39 sobre #e3eee7) y 7,9:1 en el oscuro (#b8d8c2 sobre #263a2e); el número de
+   orden, 5,9:1 y 4,8:1. Los dos temas salen de los mismos tokens, así que no hace falta un bloque
+   oscuro aparte para este bloque. */
+.translation-targets { min-width: 0; }
+.translation-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.translation-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 3px 3px 9px; border: 1px solid rgba(46,100,76,.22); border-radius: 999px; color: var(--green-dark); background: var(--green-soft); font-size: 10px; }
+.translation-chip b { color: var(--green); font-size: 8px; font-variant-numeric: tabular-nums; }
+/* 24×24 es el objetivo de puntero mínimo de WCAG 2.5.8. El aspa dentro mide 12 y el resto es aire:
+   agrandar el icono no haría el objetivo más grande y sí el chip más pesado. */
+.translation-chip button { width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; color: var(--green-dark); background: transparent; }
+.translation-chip button:hover:not(:disabled) { background: rgba(46,100,76,.14); }
+.translation-chip button:disabled { opacity: .45; }
+.translation-chip button svg { width: 12px; }
+.translation-chips-empty { margin: 0 0 8px; color: var(--muted); font-size: 10px; }
+.translation-add { width: 100%; }
 .text-output-note { min-height: 94px; display: flex; align-items: center; gap: 12px; margin-top: 18px; padding: 17px; border: 1px solid #d6e2d9; border-radius: 9px; color: var(--green); background: var(--green-soft); }
 .text-output-note svg { width: 22px; }
 .text-output-note strong, .text-output-note small { display: block; }
@@ -296,6 +318,22 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .stage-line .done, .stage-line .current { color: var(--green); }
 .stage-line .done span { color: white; border-color: var(--green); background: var(--green); }
 .stage-line .current span { border-color: var(--green); box-shadow: 0 0 0 4px #e4eee7; }
+/* Por qué idioma va la traducción y cuáles quedan detrás (P1-05).
+
+   Va dentro de la tarjeta de proceso y no en la línea de etapas porque son dos escalas distintas:
+   la línea dice en qué fase está el trabajo, y esto, dentro de la fase de traducción, por cuál de
+   los idiomas pedidos. Con cuatro en cola es la diferencia entre cancelar tranquilo y cancelar
+   perdiendo lo que más importaba. */
+.translation-progress { margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--line); }
+.translation-progress-now { margin: 0 0 8px; color: var(--ink); font-size: 10px; font-weight: 650; }
+.translation-progress-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.translation-progress-item { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border: 1px solid transparent; border-radius: 999px; font-size: 9px; }
+.translation-progress-item svg { width: 12px; }
+/* El que aún no ha empezado no lleva fondo: el color y el borde bastan, y pintarlos todos igual
+   dejaría la fila sin decir dónde está el proceso. `--muted` da 5,1:1 en claro y 6,6:1 en oscuro. */
+.translation-progress-item.pending { color: var(--muted); border-color: var(--line); }
+.translation-progress-item.done, .translation-progress-item.current { color: var(--green-dark); background: var(--green-soft); }
+.translation-progress-item.current { border-color: var(--green); font-weight: 700; }
 .process-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 20px; padding-top: 15px; border-top: 1px solid #ebe9e3; }
 .process-foot span { display: flex; align-items: center; gap: 6px; color: #7d837c; font-size: 10px; }
 .process-foot svg { width: 14px; }
@@ -321,6 +359,11 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .translation-result-note svg { width: 16px; }
 .translation-result-note strong, .translation-result-note small { display: block; font-size: 9px; }
 .translation-result-note small { margin-top: 2px; color: #607c6a; }
+/* Una línea por idioma, en las dos notas: la de los que salieron y la de los que no (P1-05). Hereda
+   el color de su nota —#214b39 sobre #e3eee7 y #795d32 sobre #f4ecde en claro, 8,3:1 y 5,4:1— en vez
+   de traer uno propio, que es como el `small` de la nota de aviso se quedó en 3,4:1. */
+.translation-result-languages { margin: 6px 0 0; padding: 0; display: grid; gap: 3px; list-style: none; }
+.translation-result-languages li { font-size: 9px; line-height: 1.45; }
 .error-card { padding: 17px 20px; display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: 12px; color: #763f35; background: #fff9f6; border-color: #e7cbc4; }
 .error-card p { margin: 4px 0 0; color: #8d6259; font-size: 10px; }
 .modal-backdrop { position: fixed; z-index: 50; inset: 0; display: grid; place-items: center; padding: 24px; background: rgba(22,27,23,.48); backdrop-filter: blur(5px); }
@@ -367,6 +410,11 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .queue-editor-fields label > span { display: block; margin-bottom: 6px; color: #4f574f; font-size: 9px; font-weight: 750; }
 .queue-editor-fields select { width: 100%; height: 39px; padding: 0 10px; border: 1px solid #cfcec7; border-radius: 8px; outline-color: transparent; color: var(--ink); background: #faf9f5; font-size: 9px; }
 .queue-editor-fields select:focus { border-color: #7da18a; box-shadow: 0 0 0 3px rgba(69,119,88,.1); }
+/* La lista de idiomas ocupa el ancho entero de las dos columnas: con ocho chips en una sola columna
+   la fila crecería a lo alto y el editor entero bailaría al añadir uno. El color de la etiqueta no
+   se toca aquí a propósito, que es lo que dejaría al tema oscuro con texto oscuro sobre oscuro. */
+.queue-editor-fields .translation-targets { grid-column: 1 / -1; }
+.queue-editor-fields .translation-targets .field-label { font-size: 9px; }
 .queue-editor-deliverables { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
 .queue-editor-deliverables label { position: relative; min-height: 60px; display: grid; grid-template-columns: 20px 1fr; gap: 9px; align-items: center; padding: 9px 10px; border: 1px solid #d3d2cb; border-radius: 9px; background: #f7f5ef; cursor: pointer; }
 .queue-editor-deliverables input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
@@ -1461,7 +1509,8 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 :root[data-theme="dark"] .language-summary > span,
 :root[data-theme="dark"] .line-control > span,
 :root[data-theme="dark"] .output-format-control > span { color: #c7cec8; }
-:root[data-theme="dark"] .frame-rate-unknown { color: #d8b071; }
+:root[data-theme="dark"] .frame-rate-unknown,
+:root[data-theme="dark"] .translation-limit { color: #d8b071; }
 :root[data-theme="dark"] .engine-card { color: var(--ink); border-color: #404840; background: #1b201c; }
 :root[data-theme="dark"] .engine-card.selected { border-color: #6fa382; background: #202e25; }
 :root[data-theme="dark"] .engine-card.needs-setup:not(.selected):hover { border-color: #8e7461; background: #2a231f; }
