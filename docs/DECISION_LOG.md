@@ -731,6 +731,79 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-097 — Probar la interfaz sin navegador, y un comprobador que no es un linter
+
+**Fecha:** 28 de agosto de 2026. **Estado:** P1-08 🧪 —cubre el pintado, no el clic—; higiene cerrada.
+
+### La restricción, que es del usuario y no una preferencia
+
+**Ninguna dependencia nueva.** El árbol tiene 3 dependencias de producción y 14 de desarrollo, y eso
+es una propiedad del producto. O sea: no hay Playwright, ni jsdom, ni ESLint, ni Prettier.
+
+Lo que lo hace posible: **`react-dom` ya es dependencia de producción**, así que
+`renderToStaticMarkup` está disponible y se pueden montar los componentes de verdad.
+
+### Lo que esto cubre y lo que no, dicho antes de que nadie lo suponga
+
+Cubre que las pantallas se pintan sin reventar, en los nueve idiomas y en los dos temas. No es poco:
+es la clase de fallo que más ha aparecido en este proyecto —un campo que falta en el resultado y un
+`toFixed` sobre `undefined` tumbando la pantalla entera—. Y cubre que ningún texto se cae al inglés,
+medido **sobre la pantalla** y no sobre el diccionario.
+
+**No cubre** arrastrar y soltar, clics reales, la ventana de Electron ni el teclado en un DOM vivo.
+Por eso P1-08 se queda en 🧪. Fabricar un DOM a mano habría sido un doble del navegador, y la prueba
+acabaría afirmando cosas sobre clics que en realidad se inventa.
+
+### El hallazgo que obligó a mover código
+
+**`renderToStaticMarkup` no ejecuta `useEffect`.** Medido: un componente con `useState(0)` y un
+efecto que pone 7 renderiza `n=0`. Y `App` pide la cola dentro de un efecto, así que montando la
+ventana entera **un puente que devuelve seis filas produce el mismo marcado que uno que devuelve
+cero** —la llamada al proceso principal ni siquiera ocurre—.
+
+O sea que la prueba de los seis estados de la cola estaba vigilando un fixture contra sí mismo. La
+casa ya había topado con esto sin nombrarlo: `tests/queue-failed-translations.test.ts` comprueba el
+filtro **leyendo el código fuente** porque «vive dentro del componente y montarlo entero costaría
+mucha más maquinaria».
+
+La salida fue sacar las filas a `apps/ui/src/QueueList.tsx`: extracción **presentacional y nada más**,
+sin decisiones ni llamadas al proceso principal, todo por props. Con eso los seis estados —incluido
+«completado sin algunas traducciones» de D-096— se montan de verdad en los nueve idiomas. Comprobado
+que la prueba muerde: quitando la clase `incomplete` se pone roja.
+
+### El comprobador de reglas, y por qué no se llama linter
+
+Un linter es una herramienta general con reglas generales. `scripts/house-rules.ts` comprueba **las
+reglas escritas de esta casa**, y por eso puede existir sin instalar nada: mojibake, finales de línea
+mezclados, `test.only` olvidado, `console.log` fuera de su sitio, `outline: 0` en el CSS, y que toda
+prueba de `tests/` esté en el script `test`.
+
+Esa última vale más que las otras juntas: **una prueba que nadie ejecuta parece cobertura y no lo
+es**, y en esta misma sesión estuvo a punto de pasar dos veces.
+
+**Encontró seis cosas reales el primer día**, y dos importaban: `plugins/premiere/styles.css` y
+`plugins/resolve/styles.css` tenían `outline: 0` en sus desplegables. D-092 cerró el anillo de foco
+en la aplicación y **a los paneles de los plugins no los miró nadie**, porque
+`tests/accessibility.test.ts` sólo lee el CSS de la ventana. Esos paneles viajan dentro del
+instalador. Corregidos con el mismo criterio de entonces: el contorno se reserva, no se apaga.
+
+### El CI dice lo que no cubre
+
+Windows, Node 22, pnpm, Python 3.12. Dos frenos que resultaron no serlo: `ffmpeg-static` y
+`ffprobe-static` ya se instalan solos —están en `optionalDependencies`, no en `devDependencies` como
+yo había escrito en el contrato— y las pruebas de Python **no importan torch**, así que basta un
+Python pelado sin bajar cuatro gigas.
+
+**Lo que el CI NO puede comprobar, y va escrito dentro del propio YAML:** `sidecars/ffmpeg/` está en
+`.gitignore`, así que las diez pruebas que corren contra el binario que se distribuye se saltan. CI
+**no protege contra la clase de fallo de D-093** —una receta que funciona con un FFmpeg completo y
+muere con el nuestro—. Eso sigue dependiendo de correr la suite en un equipo con los sidecars.
+
+Y el primer intento salía rojo desde el primer empujón: `pnpm lint` corre antes que las pruebas y
+encontraba los dos `outline: 0`, así que el resto de pasos no llegaba a ejecutarse nunca. El
+comprobador no se equivocaba; lo que faltaba era arreglar lo que encontró antes de ponerlo en la
+ruta crítica.
+
 ## D-096 — Hecho, pero sin algunas traducciones: por qué no es un estado de la cola
 
 **Fecha:** 27 de agosto de 2026. **Estado:** cerrado. Decisión del usuario tras exponerle las opciones.

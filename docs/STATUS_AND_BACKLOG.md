@@ -21,12 +21,12 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 | Repositorio Git inicializado | ✅ | Línea base `baseline-0.0.1` creada el 1 de agosto de 2026 con la suite en verde. |
 | Lockfile y versiones Node | ✅ | pnpm lock, Node >=22, pnpm 10.12.4. |
 | TypeScript estricto | ✅ | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`. |
-| Pruebas TypeScript | ✅ | 1.031 pruebas el 27 de agosto de 2026, 1.030 en verde y 1 saltada donde el sistema de archivos ignora `chmod`. |
+| Pruebas TypeScript | ✅ | 1.072 pruebas el 28 de agosto de 2026, 1.071 en verde y 1 saltada donde el sistema de archivos ignora `chmod`. |
 | Pruebas Python | ✅ | 165 pruebas el 27 de agosto de 2026, repartidas en los tres bancos que ejecuta `pnpm test:python` (20 + 90 + 55). |
 | Build Electron/React de desarrollo | ✅ | `pnpm build` y `pnpm desktop:start`. |
-| CI en GitHub/otro proveedor | ⬜ | No hay workflow. |
-| Lint/format automatizado | ⬜ | No hay ESLint/Prettier/Ruff configurados. |
-| Versionado/release notes | ⬜ | Versión fija 0.0.1 y sin changelog. El único tag es la línea base `baseline-0.0.1`; no hay tags de publicación. Desde el 23 de agosto de 2026 la versión al menos se enseña y viaja en lo que sale de la máquina (D-081). |
+| CI en GitHub/otro proveedor | 🧪 | `.github/workflows/ci.yml` desde el 28 de agosto de 2026. Corre en Windows lo mismo que se corre a mano, menos las diez pruebas del sidecar, que se saltan porque el binario no está versionado. Ver D-097. |
+| Lint/format automatizado | ➖ | **Decidido no tenerlo**: exigiría dependencias nuevas y el árbol pequeño es una propiedad del producto. En su lugar, `pnpm lint` comprueba las reglas escritas de la casa sin instalar nada. Ver D-097 y la fila de «Reglas de la casa comprobadas». |
+| Versionado/release notes | 🧪 | Hay `CHANGELOG.md` poblado desde el historial real y `docs/RELEASING.md` con la regla mínima, desde el 28 de agosto de 2026. La versión sigue en 0.0.1 y no hay tags de publicación, que es lo correcto mientras el instalador no esté firmado. Desde el 23 de agosto la versión se enseña y viaja en lo que sale de la máquina (D-081). |
 | Fixtures/corpus versionado legalmente | 🧪 | Hay pruebas generadas y evidencia local, no corpus humano completo. |
 
 ### Multimedia e inputs
@@ -219,7 +219,9 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 | Onboarding primer uso | ⬜ | Falta flujo guiado para modelos/HF/GPU. Es lo único de P1-07 que no es una corrección sino una función nueva, y sus preguntas son de producto: espera decisión del usuario. |
 | Accesibilidad completa | 🧪 | Auditada y corregida en la aplicación viva el 26 de agosto de 2026 (D-092): contraste AA en los dos temas, anillo de foco en toda la aplicación, los ocho diálogos atrapan el foco y lo devuelven, y ningún objetivo por debajo de 24×24. **Falta un repaso con lector de pantalla de verdad** —NVDA o Narrador—, que es otra cosa que tener puestos los roles. |
 | Reduced motion | 🧪 | Universal desde el 26 de agosto de 2026; antes cubría una animación de trece. Falta encender la preferencia en el sistema y mirar: desde el navegador de pruebas no se puede forzar. |
-| UI E2E automatizada | ⬜ | No Playwright/Spectron equivalente. |
+| UI E2E automatizada | 🧪 | Desde el 28 de agosto de 2026 (D-097): los componentes de verdad se montan con `renderToStaticMarkup` —que ya está, porque `react-dom` es dependencia de producción— en los nueve idiomas y los dos temas. Cubre que las pantallas se pintan sin reventar y que ningún texto cae al inglés; **no** cubre arrastrar y soltar, clics reales ni la ventana de Electron. Ver P1-08. |
+| Reglas de la casa comprobadas | ✅ | `pnpm lint` (`scripts/house-rules.ts`). No es un linter: comprueba las reglas escritas de este repositorio —mojibake, finales de línea, `test.only`, `outline: 0`, y que toda prueba esté registrada— sin instalar nada. Encontró seis cosas reales el primer día. |
+| Integración continua | 🧪 | `.github/workflows/ci.yml`: Windows, Node 22, Python 3.12, con `check`, `lint`, `test`, `test:python` y `build`. **Las diez pruebas que corren contra el FFmpeg que se distribuye se saltan**, porque el binario no está versionado: CI no protege contra la clase de fallo de D-093. |
 | Localización de errores backend | ✅ | Desde el 26 de agosto de 2026 el código viaja dentro del mensaje —es lo único que sobrevive al puente de Electron— y la interfaz lo traduce. Llevan código los 22 errores que una persona encuentra usando el programa; los 227 de validación del puente no, porque sólo salen cuando hay un defecto. Ver D-091. |
 
 ### NLE
@@ -541,9 +543,15 @@ Ahora `pnpm i18n:gaps` da cero y hay pruebas que lo mantienen así.
 
 Recorrido sólo teclado, foco modal, lector de pantalla, contraste, reduced motion, tamaños táctiles, primer uso y traducción de errores de main/workers. Aceptación: auditoría WCAG AA y pruebas en los 9 idiomas de interfaz.
 
-#### P1-08 — UI/Electron E2E
+#### P1-08 — UI/Electron E2E — 🧪 cubre el pintado, no el clic
 
 Automatizar drag/drop, cola, edición por archivo, grabación simulada, estudio, fullscreen, exportación y persistencia. No depender de modelos reales para el smoke diario; reservar una suite GPU separada.
+
+**Hecho el 28 de agosto de 2026** (D-097), y **sin instalar nada**, que era la condición: `react-dom` ya es dependencia de producción, así que `renderToStaticMarkup` monta los componentes de verdad. Se cubre la ventana principal, el estudio de revisión, el panel de perfiles de QC y las seis filas de la cola, en los nueve idiomas y los dos temas, contra un puente falso que implementa **los 67 métodos** del contrato y se comprueba en los dos sentidos.
+
+**Obligó a mover código, y el motivo vale la pena:** `renderToStaticMarkup` **no ejecuta efectos**, y `App` pide la cola dentro de uno, así que montando la ventana entera un puente con seis filas producía el mismo marcado que uno con cero. Las filas salieron a `apps/ui/src/QueueList.tsx` —extracción presentacional, todo por props— y con eso los seis estados se montan de verdad.
+
+**Lo que NO cubre, y por eso esto es 🧪 y no ✅:** arrastrar y soltar, clics reales, la ventana de Electron y el teclado en un DOM vivo. Fabricar un DOM a mano habría sido un doble del navegador, y la prueba acabaría afirmando cosas sobre clics que se inventa. Para eso hace falta Playwright o equivalente, o sea una dependencia.
 
 #### P1-09 — Azure real operativo
 

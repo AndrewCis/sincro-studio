@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import test from "node:test";
+import { basename, join, resolve } from "node:path";
+import test, { type TestContext } from "node:test";
 import type {
   DesktopJobResult,
   DesktopMediaInspection,
@@ -23,7 +24,7 @@ import {
   translationTargetsOf
 } from "../apps/desktop/src/translation-targets.js";
 import { validateStartLocalJobRequest } from "../apps/desktop/src/validation.js";
-import { inspectMedia, resolveMediaBinary, runCommand } from "../packages/media-core/src/index.js";
+import { inspectMedia, resolveMediaBinary, runCommand, sidecarBinaryPath } from "../packages/media-core/src/index.js";
 import { HY_MT2_FAST_MODEL, type TranslationProgress } from "../packages/providers/src/index.js";
 import { composeSubtitles, type CompositionResult, type SubtitleConfig } from "../packages/subtitle-core/src/index.js";
 import {
@@ -57,6 +58,44 @@ import { resolveFixtureFfmpeg } from "./fixture-ffmpeg.js";
  * el código de producción: la validación de la petición, el trabajo de traducción, el planificador
  * de nombres, FFmpeg de verdad para integrar y leer las pistas, y SQLite de verdad para la cola.
  */
+
+/**
+ * Los binarios que se distribuyen: el mux y la lectura de pistas tienen que correr contra ellos.
+ *
+ * Se resuelven al cargar el módulo, no dentro de las pruebas, porque `traducir()` mueve
+ * `SINCRO_REPO_ROOT` a la raíz falsa mientras dura la llamada y `sidecarBinaryPath` lo lee: pedirlos
+ * ahí adentro daría la ruta de un repositorio de mentira.
+ */
+const FFMPEG_SIDECAR = sidecarBinaryPath("ffmpeg");
+const FFPROBE_SIDECAR = sidecarBinaryPath("ffprobe");
+
+/**
+ * Sin el FFmpeg que se distribuye esto se salta, porque si no mediría el binario equivocado.
+ *
+ * Aquí el peligro no es un rojo, es un verde. Medido el 27 de agosto de 2026 con el sidecar
+ * escondido: las cinco pruebas de abajo **pasaban igual**, porque `resolveMediaBinary` cae hacia el
+ * `ffmpeg-static` de desarrollo —un binario GPL completo, D-025— y con ése el mux y la lectura de
+ * pistas funcionan de sobra. O sea que un clon recién hecho, donde `sidecars/ffmpeg/*` no está por
+ * el `.gitignore`, daba por verificado contra el binario del producto algo que nunca lo tocó. Ésa
+ * es exactamente la forma del fallo de D-093, sólo que del lado del banco de pruebas.
+ *
+ * Saltarse no afloja nada: donde el binario está, corre lo mismo que corría y afirma lo mismo. Lo
+ * que cambia es que donde no está, lo dice en vez de mentir en verde.
+ *
+ * Los medios de prueba se siguen fabricando con `resolveFixtureFfmpeg`, que es otro binario a
+ * propósito: el sidecar no lleva `lavfi`, `mpeg4` ni `aac` y no puede sintetizar un video.
+ */
+async function saltarSinSidecar(context: TestContext): Promise<boolean> {
+  for (const binario of [FFMPEG_SIDECAR, FFPROBE_SIDECAR]) {
+    const hay = await access(binario, constants.X_OK).then(() => true, () => false);
+    if (hay) continue;
+    context.skip(
+      `Falta ${basename(binario)}, el binario que se distribuye: compílalo con "pnpm ffmpeg:build". Sin él esto integraría y leería las pistas con otro FFmpeg que el de la aplicación instalada, y pasaría sin haber comprobado lo que dice comprobar.`
+    );
+    return true;
+  }
+  return false;
+}
 
 /** Español de Ecuador, que es el idioma de origen de todos los casos de aquí. */
 const LOCALE = "es-EC" as const;
@@ -460,7 +499,8 @@ function abrirCola(escenario: Escenario): DesktopJobStore {
   });
 }
 
-test("pide tres idiomas y salen el original y los tres, cada archivo y cada pista con lo suyo", { timeout: 120_000 }, async () => {
+test("pide tres idiomas y salen el original y los tres, cada archivo y cada pista con lo suyo", { timeout: 120_000 }, async (context) => {
+  if (await saltarSinSidecar(context)) return;
   /**
    * Los dos primeros criterios de aceptación juntos, que es como se viven: **original + N idiomas**
    * y **nombres y etiquetas de idioma correctos**. Los tres idiomas se piden en un orden que no es
@@ -571,7 +611,8 @@ test("pide tres idiomas y salen el original y los tres, cada archivo y cada pist
   }
 });
 
-test("un idioma que falla no borra a los demás ni deja nada a medias", { timeout: 120_000 }, async () => {
+test("un idioma que falla no borra a los demás ni deja nada a medias", { timeout: 120_000 }, async (context) => {
+  if (await saltarSinSidecar(context)) return;
   /**
    * El tercer criterio de aceptación, con el que falla **en medio** y no al final: los dos que sí
    * salieron tienen que llegar completos a la carpeta del usuario y a las pistas del video, el que
@@ -693,7 +734,8 @@ test("un idioma que falla no borra a los demás ni deja nada a medias", { timeou
   }
 });
 
-test("un trabajo encolado con la forma vieja corre hoy y entrega exactamente lo mismo", { timeout: 120_000 }, async () => {
+test("un trabajo encolado con la forma vieja corre hoy y entrega exactamente lo mismo", { timeout: 120_000 }, async (context) => {
+  if (await saltarSinSidecar(context)) return;
   /**
    * La invariante 10 vista desde la petición. La forma vieja se fabrica **literal**: un
    * `translationTarget` y ni rastro de `translationTargets`, que es lo que hay hoy en la cola de
@@ -778,7 +820,8 @@ test("un trabajo encolado con la forma vieja corre hoy y entrega exactamente lo 
   }
 });
 
-test("un resultado guardado con la forma vieja se lee, se exporta y se vuelve a guardar sin perderse nada", { timeout: 120_000 }, async () => {
+test("un resultado guardado con la forma vieja se lee, se exporta y se vuelve a guardar sin perderse nada", { timeout: 120_000 }, async (context) => {
+  if (await saltarSinSidecar(context)) return;
   /**
    * La invariante 10 vista desde el resultado, y el ciclo entero: lo que se guardó ayer con un solo
    * idioma se lee hoy, se exporta como se exportaba y vuelve a guardarse. Ese último tramo es el que
@@ -889,7 +932,8 @@ test("un resultado guardado con la forma vieja se lee, se exporta y se vuelve a 
   }
 });
 
-test("reanudar un idioma no toca el checkpoint del otro, y el del nombre antiguo se sigue aprovechando", { timeout: 120_000 }, async () => {
+test("reanudar un idioma no toca el checkpoint del otro, y el del nombre antiguo se sigue aprovechando", { timeout: 120_000 }, async (context) => {
+  if (await saltarSinSidecar(context)) return;
   /**
    * Invariante 10 con la forma que toma en P1-05.
    *
@@ -988,6 +1032,10 @@ test("el nombre del checkpoint por idioma es el mismo en los dos lados del tubo"
    * y **no lo nota nadie**: reanudar simplemente vuelve a empezar, en silencio. Por eso se lee el
    * código, igual que hacen las pruebas del `.qa.json` y del cableado IPC con los tramos que no se
    * pueden ejecutar en la suite.
+   *
+   * Ésta es la única de este archivo sin la guarda del sidecar, y a propósito: no ejecuta ningún
+   * binario, sólo lee los dos extremos del tubo. Un clon sin el FFmpeg que se distribuye tiene que
+   * seguir corriéndola.
    */
   const worker = await readFile(new URL("../workers/translator/worker.py", import.meta.url), "utf8");
   assert.match(

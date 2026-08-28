@@ -72,10 +72,12 @@ import { JOB_LOG_UI_COPY } from "./job-log-i18n.js";
 import { ERROR_UI_COPY } from "./error-i18n.js";
 import { localizedErrorMessage } from "./errors.js";
 import { useModalFocus } from "./use-modal-focus.js";
-import { buildSubtitlePreview, channelPositionLabel, formatBytes, formatDuration, formatJobLogTime, formatMemoryMiB, outputFormatForDeliverables, precisionFacts, STAGE_IDS, transcriptionModelLabel, transcriptionPrecisionNote } from "./presentation.js";
+import {
+  fileStem, buildSubtitlePreview, channelPositionLabel, formatBytes, formatDuration, formatJobLogTime, formatMemoryMiB, outputFormatForDeliverables, precisionFacts, STAGE_IDS, transcriptionModelLabel, transcriptionPrecisionNote } from "./presentation.js";
 import { fillPrecisionSentence, PRECISION_LABELS, PRECISION_UI_COPY } from "./precision-i18n.js";
 import { QC_UI_COPY } from "./qc-i18n.js";
 import { QcProfilesPanel } from "./QcProfiles.js";
+import { QueueList } from "./QueueList.js";
 import { counted } from "./plural.js";
 import { QUEUE_UI_COPY } from "./queue-i18n.js";
 import {
@@ -246,14 +248,6 @@ function translationLanguageInProgress(detail: string, targets: readonly Transla
  * nombre porque la línea ya lleva el motor, el idioma del audio, la pista y los entregables: con
  * cuatro idiomas escritos enteros, nadie leería ninguno.
  */
-function translationTargetsSummary(request: StartLocalJobRequest): string {
-  const targets = translationTargetsOf(request);
-  return targets.length > 0 ? ` → ${targets.map((target) => target.toUpperCase()).join(", ")}` : "";
-}
-
-function fileStem(filename: string): string {
-  return filename.replace(/\.[^.]+$/, "");
-}
 
 /** Tamaños de modelo en GB con un decimal: los MiB exactos no ayudan a decidir si cabe. */
 function formatGigabytes(bytes: number): string {
@@ -2245,73 +2239,21 @@ export function App() {
                 : <button className="primary-button" type="button" onClick={() => { void runQueue(); }} disabled={!desktopAvailable || runnableQueueCount === 0}><Icon name="spark"/> {queueCounts.completed > 0 || queueCounts.failed > 0 ? queueCopy.resumeQueue : queueCopy.startQueue}</button>}
             </div>
           </header>
-          <div className="queue-list">
-            {/* La fila terminada a la que le faltan idiomas se marca con `incomplete`: sin clase
-                propia, `.queue-item.completed .queue-state` la pintaba blanco sobre verde y el aviso
-                se leía como éxito. El icono sigue siendo el check —el trabajo está hecho— y quien
-                cuenta lo que falta es el texto de al lado, no el color. */}
-            {queue.map((item) => <article className={`queue-item ${item.status}${
-              item.status === "completed" && hasFailedTranslations(item.result) ? " incomplete" : ""
-            }`} key={item.id}>
-              {/* Un trabajo completo al que le faltan idiomas no lleva el mismo check que uno sin
-                  incidencias: el archivo está, y eso es lo primero, pero decirlo igual escondería que
-                  algo no salió. El estado no se guarda, se deriva del resultado. */}
-              <span className="queue-state"><Icon name={
-                item.status === "completed" ? "check"
-                  : item.status === "failed" ? "warning" : item.status === "running" ? "spark" : "clock"
-              }/></span>
-              <div className="queue-file">
-                <strong>{fileStem(item.inspection.filename)}</strong>
-                <small>{item.request.provider === "azure" ? "Azure Speech" : copy.thisComputer} · {item.request.locale} · {copy.track} {item.request.trackOrdinal + 1}{item.request.channelIndex !== null ? ` / ${audioChannelCopy.channel} ${item.request.channelIndex + 1}` : ""} · {formatDuration(item.inspection.durationMs)} · {item.request.exportSettings.exportSrt ? "SRT" : ""}{item.request.exportSettings.exportSrt && item.request.exportSettings.exportText ? " + " : ""}{item.request.exportSettings.exportText ? "TXT" : ""}{item.request.exportSettings.embedSubtitles ? " + Video" : ""}{translationTargetsSummary(item.request)}{
-  // Sólo cuando no es la de fábrica: un trabajo encolado para transcribirse con menos bits tiene
-  // que verse antes de arrancar la cola, y repetir «float16» en cada fila sería ruido que acabaría
-  // haciendo que nadie leyera esta línea.
-  item.request.provider === "local" && item.request.precision && item.request.precision !== DEFAULT_TRANSCRIPTION_PRECISION
-    ? ` · ${precisionCopy.usedLabel} ${item.request.precision}`
-    : ""
-}</small>
-                {item.status === "running" && <div className="queue-progress"><i style={{ width: `${(item.progress?.fraction ?? 0) * 100}%` }}/></div>}
-                {/* Con qué se transcribió DE VERDAD este elemento, en la fila y no en un panel que
-                    la cola no enseña. La línea de arriba dice lo pedido; ésta dice lo que salió, y
-                    son cosas distintas en cuanto falta memoria. Sin esto, una tanda de diez archivos
-                    podía salir entera en nf4 sin que la interfaz lo dijera ni una vez: el aviso vive
-                    en la tarjeta de resultado y `runQueue` la borra al empezar. */}
-                {item.status === "completed" && item.result && (() => {
-                  const note = transcriptionPrecisionNote(item.result);
-                  if (!note) return null;
-                  const alerta = note.differs || note.missing;
-                  const texto = note.missing
-                    ? precisionCopy.usedMissing
-                    : note.differs
-                      ? fillPrecisionSentence(precisionCopy.usedDiffers, { requested: note.requested, used: note.used })
-                      : `${precisionCopy.usedLabel} · ${note.used}`;
-                  return <p className={alerta ? "queue-precision alert" : "queue-precision"} title={texto}>{texto}</p>;
-                })()}
-                {item.error && <p title={item.error}>{item.error}</p>}
-              </div>
-              {/**
-                * La insignia del pausado lleva `title` y las otras no, y es a propósito: «En pausa»
-                * a secas no dice si hay que volver a empezar. El texto explica que iniciar la cola
-                * sigue donde se quedó, que es justo lo que el usuario se pregunta al volver.
-                */}
-              <span
-                className={`queue-status${item.status === "paused" ? " paused" : ""}`}
-                {...(item.status === "paused" ? { title: queueCopy.pausedHint } : {})}
-              >{item.status === "pending" ? queueCopy.pending
-                : item.status === "paused" ? queueCopy.paused
-                : item.status === "running" ? `${queueCopy.running} ${Math.round((item.progress?.fraction ?? 0) * 100)}%`
-                : item.status === "completed"
-                  ? hasFailedTranslations(item.result) ? queueCopy.completedWithFailures : queueCopy.completed
-                : queueCopy.failed}</span>
-              <div className="queue-item-actions">
-                {item.status === "completed" && item.result && <button type="button" onClick={() => window.sincro?.openOutput(item.result!.outputDirectory)} title={queueCopy.openFolder}><Icon name="folder"/></button>}
-                {item.status === "completed" && item.result && <button type="button" onClick={() => { void openSubtitleStudio({ inspection: item.inspection, request: item.request, result: item.result! }); }} disabled={isBusy} title={studioCopy.review}><Icon name="edit"/></button>}
-                {item.status === "failed" && <button type="button" onClick={() => retryQueueItem(item.id)} disabled={queueRunning} title={queueCopy.retry}><Icon name="spark"/></button>}
-                {item.status !== "running" && <button type="button" onClick={() => openQueueItemEditor(item)} disabled={isBusy} title={queueCopy.edit}><Icon name="edit"/></button>}
-                {item.status !== "running" && <button type="button" onClick={() => removeQueueItem(item.id)} disabled={queueRunning} title={queueCopy.remove}><Icon name="x"/></button>}
-              </div>
-            </article>)}
-          </div>
+          <QueueList
+            items={queue}
+            copy={copy}
+            queueCopy={queueCopy}
+            reviewLabel={studioCopy.review}
+            channelLabel={audioChannelCopy.channel}
+            precisionCopy={precisionCopy}
+            busy={isBusy}
+            queueRunning={queueRunning}
+            onOpenFolder={(item) => window.sincro?.openOutput(item.result!.outputDirectory)}
+            onReview={(item) => { void openSubtitleStudio({ inspection: item.inspection, request: item.request, result: item.result! }); }}
+            onRetry={retryQueueItem}
+            onEdit={openQueueItemEditor}
+            onRemove={removeQueueItem}
+          />
         </section>}
 
         {!inspection && <section

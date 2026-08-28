@@ -23,6 +23,11 @@ export const STAGE_IDS: DesktopStage[] = [
   "complete"
 ];
 
+/** El nombre del archivo sin su extensión, que es como se lee un medio en una lista. */
+export function fileStem(filename: string): string {
+  return filename.replace(/\.[^.]+$/u, "");
+}
+
 export function formatDuration(milliseconds: number): string {
   const totalSeconds = Math.max(0, Math.round(milliseconds / 1_000));
   const hours = Math.floor(totalSeconds / 3_600);

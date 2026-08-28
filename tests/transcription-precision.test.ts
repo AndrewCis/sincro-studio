@@ -909,16 +909,27 @@ test("la cola enseña la precisión de cada elemento terminado, no sólo la pant
   // `runQueue` hace `setResult(null)`, así que el aviso de la tarjeta de resultado no existe en modo
   // cola: una tanda de diez archivos podía salir entera en nf4 sin que la interfaz lo dijera una
   // sola vez. Lo que se exige aquí es que la fila de la cola use el MISMO resumen que la tarjeta.
+  /**
+   * Se leen los DOS archivos porque la fila de la cola salió de `App.tsx` a `QueueList.tsx`.
+   *
+   * La mudanza fue para poder montar las filas en una prueba —`renderToStaticMarkup` no ejecuta
+   * efectos, así que dentro de `App` la cola siempre sale vacía— y no cambió nada de lo que esta
+   * prueba protege: el resumen sigue siendo el mismo en la tarjeta y en la fila. Sumar los dos
+   * archivos, en vez de mirar sólo uno, es lo que mantiene la exigencia intacta después de mover
+   * código: si mañana alguien escribe un segundo resumen en cualquiera de los dos, el total sube.
+   */
   const app = await readFile(new URL("../apps/ui/src/App.tsx", import.meta.url), "utf8");
+  const lista = await readFile(new URL("../apps/ui/src/QueueList.tsx", import.meta.url), "utf8");
+  const ambos = `${app}\n${lista}`;
   assert.equal(
-    app.match(/transcriptionPrecisionNote\(/gu)?.length,
+    ambos.match(/transcriptionPrecisionNote\(/gu)?.length,
     2,
     "el resumen tiene que usarse en los dos sitios: la tarjeta de resultado y la fila de la cola"
   );
-  assert.match(app, /transcriptionPrecisionNote\(item\.result\)/u, "la fila de la cola mira el resultado");
+  assert.match(lista, /transcriptionPrecisionNote\(item\.result\)/u, "la fila de la cola mira el resultado");
   assert.match(app, /transcriptionPrecisionNote\(result\)/u, "la tarjeta mira el resultado del trabajo suelto");
   // Y lo pinta como aviso cuando difiere o cuando falta, no sólo cuando difiere.
-  assert.equal(app.match(/note\.differs \|\| note\.missing/gu)?.length, 2);
+  assert.equal(ambos.match(/note\.differs \|\| note\.missing/gu)?.length, 2);
 });
 
 /* ------------------------------------------------------------------------------------------------

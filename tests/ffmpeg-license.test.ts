@@ -50,9 +50,31 @@ test("el sidecar se busca por plataforma y arquitectura", () => {
   assert.match(path, /sidecars[\\/]ffmpeg[\\/]\w+-\w+[\\/]ffmpeg(\.exe)?$/u);
 });
 
-test("el binario realmente resuelto se puede auditar en cualquier momento", async () => {
+/**
+ * El único salto de este archivo, y **no** mira el sidecar. Está medido, no supuesto.
+ *
+ * Las otras dos pruebas que tocan un binario —`shots-e2e` y `translation-multi-e2e`— se saltan sin
+ * el FFmpeg que se distribuye porque miden lo que ese binario concreto sabe y no sabe hacer. Ésta
+ * no: audita el que la aplicación vaya a resolver, sea el sidecar o el `ffmpeg-static` de
+ * desarrollo, y esa pregunta tiene respuesta en las dos situaciones. Medido el 27 de agosto de 2026
+ * escondiendo el sidecar: este archivo pasaba igual, 6 de 6. Ponerle aquí la guarda del sidecar
+ * apagaría en un clon justo la comprobación de licencia, que es de lo que trata el archivo.
+ *
+ * Lo que sí puede faltar de verdad es FFmpeg entero: `ffmpeg-static` y `ffprobe-static` son
+ * dependencias **opcionales** en `package.json`, así que un `pnpm install --no-optional`, una
+ * plataforma sin binario publicado o una descarga fallida dejan a `resolveMediaBinary` sin nada que
+ * devolver y sin nada que auditar. Ése, y sólo ése, es el caso que se salta.
+ */
+test("el binario realmente resuelto se puede auditar en cualquier momento", async (context) => {
+  const binario = await resolveMediaBinary("ffmpeg").catch(() => null);
+  if (binario === null) {
+    context.skip(
+      'No hay ningún FFmpeg que auditar en este equipo: compila el que se distribuye con "pnpm ffmpeg:build", instala las dependencias opcionales o define SINCRO_FFMPEG.'
+    );
+    return;
+  }
   // No afirma que la compilación actual sea apta —hoy no lo es— sino que su estado es medible.
-  const build = await inspectMediaBinaryBuild(await resolveMediaBinary("ffmpeg"));
+  const build = await inspectMediaBinaryBuild(binario);
   assert.equal(typeof build.redistributable, "boolean");
   assert.ok(build.version.length > 0);
 });

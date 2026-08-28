@@ -90,10 +90,15 @@ Verificación completa:
 
 ```powershell
 pnpm check
+pnpm lint
 pnpm test
 pnpm test:python
 pnpm build
 ```
+
+`pnpm lint` **no es un linter**: comprueba las reglas escritas de este archivo —UTF-8 sin mojibake,
+finales de línea, ninguna prueba sin registrar en el script `test`, el anillo de foco de D-092— y no
+instala nada. Corre en cien milisegundos y encontró seis cosas reales el día que se escribió.
 
 Las comprobaciones caras, que no viven en la suite porque tardan, bajan gigas o necesitan la GPU:
 

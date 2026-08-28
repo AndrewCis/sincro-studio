@@ -1,0 +1,173 @@
+# Verificación automática de Sincro Studio.
+#
+# Corre en Windows lo mismo que pide `CLAUDE.md` antes de dar un cambio por terminado:
+# `pnpm check`, `pnpm lint`, `pnpm test`, `pnpm test:python` y `pnpm build`. Ni más ni menos.
+#
+# ======================================================================================
+#  LO QUE ESTE CI **NO** COMPRUEBA
+# ======================================================================================
+#
+# Se escribe aquí, y no en un documento aparte, porque quien mira una insignia verde mira este
+# archivo y no el `docs/`. Un CI que parece cubrir más de lo que cubre es peor que no tenerlo:
+# convierte «pasó la verificación» en una frase que no significa nada.
+#
+# 1. NO CORRE CONTRA EL FFmpeg QUE SE DISTRIBUYE, y eso es el agujero grande.
+#
+#    `sidecars/ffmpeg/*/` está en `.gitignore`, así que un clon —y este runner es un clon recién
+#    hecho— no lo trae, y compilarlo (`pnpm ffmpeg:build`) son horas de máquina. Sin él,
+#    `resolveMediaBinary` cae hacia `ffmpeg-static`, que es una compilación GPL completa (D-025) y
+#    sabe hacer cosas que el binario del producto no sabe.
+#
+#    Medido el 27 de agosto de 2026 sobre el repositorio real, con la raíz apuntando a una carpeta
+#    vacía para reproducir lo que ve el runner: de las 17 pruebas de `tests/shots-e2e.test.ts`,
+#    `tests/translation-multi-e2e.test.ts` y `tests/ffmpeg-license.test.ts`, **10 se saltan**. Son
+#    las 5 de `shots-e2e` y 5 de las 6 de `translation-multi-e2e`. `ffmpeg-license` corre entera
+#    porque audita el FFmpeg que se resuelva, sea cual sea, y esa pregunta tiene respuesta también
+#    con el de desarrollo.
+#
+#    Consecuencia directa: **este CI no protege contra la clase de fallo que cazó D-093** — una
+#    receta de FFmpeg que funciona con un binario completo y muere con el nuestro, recortado a
+#    propósito a un solo codificador de video. Detectar cortes de plano terminando en `-f null -`
+#    volvería a colarse aquí en verde. Eso sigue dependiendo de correr la suite en un equipo con
+#    los sidecars compilados, y no hay atajo.
+#
+# 2. NO COMPRUEBA LA INSTALACIÓN LIMPIA (P0-06).
+#
+#    `pnpm build` compila; no dice nada de si lo instalado arranca. Aquí no se genera el NSIS
+#    (`pnpm package`), no se instala en ningún sitio, y no hay una máquina sin Node, Python ni
+#    FFmpeg preinstalados. Los fallos D-079 y D-080 —una instalación que no podía transcribir en
+#    absoluto— vivían exactamente en ese hueco y la suite entera pasaba. Quien los caza es
+#    `pnpm verify:package`, `pnpm verify:engine` y `pnpm verify:installed`, a mano y fuera de aquí.
+#
+# 3. NADA QUE NECESITE GPU, MODELOS O GIGAS DE DESCARGA.
+#
+#    `windows-latest` no tiene NVIDIA. El motor local (VAD → transcripción → alineación), la
+#    traducción con pesos de verdad y `pnpm verify:glossary` —que fue quien destapó D-087— quedan
+#    fuera. El `.venv` que se crea abajo está **vacío a propósito**: ver el comentario de su paso.
+#
+# 4. NO TOCA AZURE. Nadie paga una transcripción aquí; ese proveedor se prueba con dobles.
+#
+# 5. NO HAY UN USUARIO NI UNA VENTANA DE ELECTRON.
+#
+#    Las pruebas de interfaz montan los componentes con `renderToStaticMarkup`: comprueban que las
+#    pantallas se pintan sin reventar en los nueve idiomas y en los dos temas, que es la clase de
+#    fallo más frecuente. No comprueban arrastrar y soltar, clics reales, ni el recorrido con el
+#    teclado en un DOM vivo. Por eso P1-08 está 🧪 y no ✅ en `docs/STATUS_AND_BACKLOG.md`.
+#
+# 6. SÓLO WINDOWS. MAC-0 está escrito pero nada se ha ejecutado en hardware Apple, y este runner
+#    no lo cambia. Nunca leas un verde de aquí como que hay versión de Mac.
+#
+# 7. LAS ACCIONES ESTÁN FIJADAS POR ETIQUETA MAYOR, NO POR SHA. `@v4` sigue moviéndose dentro de
+#    su mayor, así que esto confía en sus dueños (GitHub y pnpm). Clavarlas a un SHA es más
+#    estricto y hay que hacerlo con la red delante para no inventar un hash que rompa el CI.
+#
+# ======================================================================================
+
+name: Verificación
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Para poder relanzarlo a mano cuando falle algo de red y no un cambio del código.
+  workflow_dispatch:
+
+# Empujar dos veces seguidas a la misma rama no debe dejar dos tandas peleándose por el runner:
+# sólo importa el resultado de la última.
+concurrency:
+  group: verificacion-${{ github.ref }}
+  cancel-in-progress: true
+
+# Sólo lee. Este flujo no publica, no etiqueta y no escribe en el repositorio.
+permissions:
+  contents: read
+
+jobs:
+  verificacion:
+    name: Windows · Node 22 · Python 3.12
+    runs-on: windows-latest
+    # La suite arranca FFmpeg de verdad varias veces (medios de prueba, mux, cortes de plano), así
+    # que no es de segundos. El tope está para cortar un cuelgue, no para apretar.
+    timeout-minutes: 60
+
+    steps:
+      - name: Traer el repositorio
+        uses: actions/checkout@v4
+
+      # pnpm va antes que Node a propósito: `setup-node` necesita encontrarlo ya instalado para
+      # poder cachear su almacén. Y no se le pasa `version`: la versión está en el campo
+      # `packageManager` de `package.json` (hoy 10.12.4) y la acción la lee de ahí. Una sola fuente
+      # de verdad; poner el número también aquí es la forma de que un día digan cosas distintas.
+      - name: Preparar pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - name: Preparar Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Preparar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # El binario de Electron son más de cien megas que se bajan en el `postinstall` y no viven en
+      # el almacén de pnpm, así que el caché de arriba no los alcanza. Fallar el acierto sólo cuesta
+      # tiempo: nunca rompe la tanda.
+      - name: Caché del binario de Electron
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/electron/Cache
+          key: electron-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            electron-${{ runner.os }}-
+
+      # Con candado: si `pnpm-lock.yaml` no cuadra con `package.json`, esto se pone rojo aquí en vez
+      # de resolver versiones distintas a las que se probaron en el equipo de desarrollo.
+      #
+      # OJO CON UNA COSA: `ffmpeg-static` y `ffprobe-static` están en `optionalDependencies`. Es lo
+      # único que le da a este runner un FFmpeg con el que correr, así que un día que alguien añada
+      # `--no-optional` aquí, o que su descarga falle, la suite no se pondrá roja: se pondrá a
+      # saltarse pruebas en silencio. Si de golpe hay muchas más saltadas de las 10 que dice el
+      # bloque de arriba, mira por aquí antes que por el código.
+      - name: Instalar dependencias
+        run: pnpm install --frozen-lockfile
+
+      # `pnpm test:python` invoca `.\.venv\Scripts\python.exe` por nombre fijo, así que hace falta
+      # que ese `.venv` exista. Se crea **vacío, sin instalar nada**, y no es un atajo: medido el 27
+      # de agosto de 2026, las suites de `workers/` sólo usan la biblioteca estándar —los dobles
+      # inyectan el motor— y corren enteras con un Python 3.12 pelado, código 0. Instalar el entorno
+      # del worker serían unos 4 GB de torch para comprobar exactamente lo mismo.
+      #
+      # Efecto lateral bueno y buscado: con el `.venv` presente, `tests/translation-protocol-e2e.test.ts`
+      # deja de saltarse y sí corre aquí. Recupera de un checkpoint completo y vuelve antes de
+      # importar torch, así que cuesta milisegundos. Es la prueba que existe por P1-05, cuando 1.022
+      # pruebas en verde taparon un tubo roto entre el proveedor y el worker.
+      - name: Crear el entorno de Python vacío
+        run: python -m venv .venv
+
+      - name: Tipos
+        run: pnpm check
+
+      # No es un linter y no hay ninguno instalado. `pnpm lint` comprueba las reglas escritas de
+      # esta casa —mojibake, finales de línea mezclados, un `.only` olvidado que apagaría la suite
+      # sin ponerse rojo, `console.log` fuera de su canal, `outline: 0` (D-092) y que toda prueba de
+      # `tests/` esté en el script `test`—. Se llama `lint` porque es donde la gente lo busca.
+      # Va antes que las pruebas porque tarda menos de un segundo y falla por cosas obvias.
+      - name: Reglas de la casa
+        run: pnpm lint
+
+      - name: Suite de TypeScript
+        run: pnpm test
+
+      - name: Suite de Python
+        run: pnpm test:python
+
+      # Al final y no al principio: compilar es lo más lento y lo que menos dice. Que `tsc` emita y
+      # que Vite empaquete la interfaz no significa que la aplicación instalada arranque; ver el
+      # punto 2 de arriba.
+      - name: Compilación
+        run: pnpm build

@@ -130,9 +130,14 @@ header small { margin-top: 2px; color: var(--muted); font-size: 9px; }
   border-radius: 8px;
   color: var(--ink);
   background: #1b201c;
-  outline: 0;
+  /* No apaga el contorno: le reserva el sitio. Apagarlo dejaba sin rastro a quien navega con el
+     teclado, que es lo que cerró D-092 en la aplicación y aquí se había quedado fuera —la prueba de
+     accesibilidad sólo mira el CSS de la ventana, y estos paneles viajan en el instalador—. */
+  outline-color: transparent;
   font-size: 9px;
 }
+
+.compact-settings select:focus-visible { outline: 1px solid var(--green); outline-offset: 2px; }
 .progress-card > div:first-child { display: flex; justify-content: space-between; font-size: 9px; }
 .progress-track {
   height: 5px;

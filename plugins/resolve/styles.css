@@ -18,7 +18,11 @@ header strong,header small { display:block; } header strong { font-family:Georgi
 .track-row.selected { border-color:#668f74;background:#202e25;box-shadow:inset 0 0 0 1px rgba(120,176,139,.16)} .track-row.muted:not(.selected){opacity:.62}
 .track-row input { accent-color:var(--green); } .track-index{color:#8fb79b;font-size:9px;font-weight:800}.track-copy{min-width:0}.track-copy strong,.track-copy small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.track-copy strong{font-size:10px}.track-copy small{margin-top:3px;color:var(--muted);font-size:8px}
 .role { padding:4px 5px;border-radius:5px;color:#b9c0ba;background:#2b312c;font-size:7px;font-weight:800;letter-spacing:.4px}.role.dialogue{color:#b8d8c2;background:#294032}.role.music{color:#d2b79f;background:#3a3028}.role.effects{color:#c3b7d4;background:#332d3a}
-.compact-settings { --alto-etiqueta:15px;display:grid;grid-template-columns:1fr 1fr;gap:8px; }.compact-settings label>span{display:block;margin:0 0 5px;color:var(--muted);font-size:8px;font-weight:700;line-height:10px}.compact-settings select{width:100%;height:34px;padding:0 9px;border:1px solid var(--line);border-radius:8px;color:var(--ink);background:#1b201c;outline:0;font-size:9px}
+.compact-settings { --alto-etiqueta:15px;display:grid;grid-template-columns:1fr 1fr;gap:8px; }.compact-settings label>span{display:block;margin:0 0 5px;color:var(--muted);font-size:8px;font-weight:700;line-height:10px}.compact-settings select{width:100%;height:34px;padding:0 9px;border:1px solid var(--line);border-radius:8px;color:var(--ink);background:#1b201c;outline-color:transparent;font-size:9px}
+/* Mismo criterio que el deslizador de arriba y que D-092: al contorno se le reserva el sitio, no se
+   apaga, y el anillo lo pinta :focus-visible. Estos paneles viajan dentro del instalador y nadie los
+   había auditado, porque la prueba de accesibilidad sólo lee el CSS de la ventana. */
+.compact-settings select:focus-visible { outline:1px solid var(--green); outline-offset:2px; }
 /* La casilla va en la segunda columna, junto a Precisión, porque es la decisión que la acompaña:
    cruzando las dos columnas dejaba media fila vacía debajo del desplegable. El `padding-top`
    la baja hasta el borde de arriba del desplegable —los 10px de la etiqueta más sus 5 de margen,

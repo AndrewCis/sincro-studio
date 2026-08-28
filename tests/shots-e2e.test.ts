@@ -4,7 +4,7 @@ import { constants } from "node:fs";
 import { access, mkdtemp, rm, stat, unlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import {
   inspectMedia,
   inspectMediaStreams,
@@ -63,18 +63,31 @@ async function existe(path: string): Promise<boolean> {
 }
 
 /**
- * Sin sidecar esta prueba no prueba nada, así que se planta.
+ * Sin sidecar esta prueba no prueba nada, así que se salta en vez de correr.
  *
  * `resolveMediaBinary` cae hacia `node_modules/ffmpeg-static` cuando el sidecar no está, y ése es un
  * binario GPL completo que no se puede distribuir (D-025) y que sabe hacer cosas que el del producto
  * no. Dejar que la prueba siga por ese camino sería medir un programa que nadie va a instalar.
+ *
+ * Antes esto se plantaba con `assert.ok`, y como `sidecars/ffmpeg/*` está en `.gitignore`, un clon
+ * recién hecho abría con las cinco pruebas de este archivo en rojo sin que hubiera ningún defecto
+ * que enseñar. Un rojo que no señala nada enseña a ignorar los rojos. Saltarse **no** afloja nada:
+ * en el equipo donde el binario está —que es donde esto importa— no cambia una sola afirmación, y
+ * el mensaje dice qué falta y cómo conseguirlo.
+ *
+ * El precio hay que decirlo en voz alta: donde se salta, nadie está cazando la clase de fallo de
+ * D-093 —una receta que funciona con un FFmpeg completo y muere con el nuestro—. Eso sigue
+ * dependiendo de correr la suite en un equipo con los sidecars compilados.
  */
-async function exigirSidecar(): Promise<void> {
-  assert.ok(
-    await existe(FFMPEG_SIDECAR),
-    `No está el FFmpeg que se distribuye (${basename(FFMPEG_SIDECAR)}). Sin él la aplicación instalada corre otro binario que el que se mide aquí: compílalo con "pnpm ffmpeg:build".`
-  );
-  assert.ok(await existe(FFPROBE_SIDECAR), `No está el ffprobe que se distribuye (${basename(FFPROBE_SIDECAR)}).`);
+async function saltarSinSidecar(context: TestContext): Promise<boolean> {
+  for (const binario of [FFMPEG_SIDECAR, FFPROBE_SIDECAR]) {
+    if (await existe(binario)) continue;
+    context.skip(
+      `Falta ${basename(binario)}, el binario que se distribuye: compílalo con "pnpm ffmpeg:build". Sin él esto correría contra otro FFmpeg que el de la aplicación instalada, que es justo lo que esta prueba existe para medir.`
+    );
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -107,8 +120,8 @@ async function fabricarTresPlanos(directory: string): Promise<string> {
   return video;
 }
 
-test("los cortes salen donde se sabe que están, y con el FFmpeg que se distribuye", { timeout: 120_000 }, async () => {
-  await exigirSidecar();
+test("los cortes salen donde se sabe que están, y con el FFmpeg que se distribuye", { timeout: 120_000 }, async (context) => {
+  if (await saltarSinSidecar(context)) return;
   const directory = await mkdtemp(join(tmpdir(), "sincro-planos-e2e-"));
   try {
     const video = await fabricarTresPlanos(directory);
@@ -158,8 +171,8 @@ test("los cortes salen donde se sabe que están, y con el FFmpeg que se distribu
   }
 });
 
-test("la receta natural `-f null -` no funciona con el binario que se distribuye", { timeout: 120_000 }, async () => {
-  await exigirSidecar();
+test("la receta natural `-f null -` no funciona con el binario que se distribuye", { timeout: 120_000 }, async (context) => {
+  if (await saltarSinSidecar(context)) return;
   const directory = await mkdtemp(join(tmpdir(), "sincro-planos-null-"));
   try {
     const video = await fabricarTresPlanos(directory);
@@ -186,8 +199,8 @@ test("la receta natural `-f null -` no funciona con el binario que se distribuye
   }
 });
 
-test("un medio sin pista de video se ataja antes, y si igual se analiza falla diciendo por qué", { timeout: 120_000 }, async () => {
-  await exigirSidecar();
+test("un medio sin pista de video se ataja antes, y si igual se analiza falla diciendo por qué", { timeout: 120_000 }, async (context) => {
+  if (await saltarSinSidecar(context)) return;
   const directory = await mkdtemp(join(tmpdir(), "sincro-planos-audio-"));
   try {
     const audio = join(directory, "dialogo.wav");
@@ -268,8 +281,8 @@ async function esperarA(condicion: () => Promise<boolean>, mensaje: string, limi
   }
 }
 
-test("cancelar corta el análisis de verdad y no deja ningún FFmpeg vivo", { timeout: 180_000 }, async () => {
-  await exigirSidecar();
+test("cancelar corta el análisis de verdad y no deja ningún FFmpeg vivo", { timeout: 180_000 }, async (context) => {
+  if (await saltarSinSidecar(context)) return;
   const directory = await mkdtemp(join(tmpdir(), "sincro-planos-cancelar-"));
   try {
     const ffmpeg = await resolveFixtureFfmpeg();
@@ -429,8 +442,8 @@ async function analizarConCache(
   return { detection, cached: false };
 }
 
-test("la segunda vez sale de la caché sin volver a analizar, y un medio cambiado no la reutiliza", { timeout: 120_000 }, async () => {
-  await exigirSidecar();
+test("la segunda vez sale de la caché sin volver a analizar, y un medio cambiado no la reutiliza", { timeout: 120_000 }, async (context) => {
+  if (await saltarSinSidecar(context)) return;
   const directory = await mkdtemp(join(tmpdir(), "sincro-planos-cache-"));
   try {
     const video = await fabricarTresPlanos(directory);
