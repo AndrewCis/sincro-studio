@@ -122,6 +122,10 @@ svg { width: 20px; height: 20px; }
 .queue-item.running .queue-state { color: var(--green); background: var(--green-soft); }
 .queue-item.completed .queue-state { color: #fff; background: var(--green); }
 .queue-item.failed .queue-state { color: #8f5c51; background: #f3e3df; }
+/* Hecho, pero sin algunas traducciones. Ámbar: ni el verde del éxito ni el rojo del fallo, y a
+   5,9:1 sobre su fondo —medido, no estimado—. Va después de la regla de `completed` porque la
+   sobrescribe. */
+.queue-item.completed.incomplete .queue-state { color: #7d5214; background: #f8eeda; }
 .queue-file { min-width: 0; }
 .queue-file strong, .queue-file small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .queue-file strong { font-size: 10px; }
@@ -137,6 +141,7 @@ svg { width: 20px; height: 20px; }
 .queue-progress i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #3d7a5a, #78a383); transition: width .3s ease; }
 .queue-status { min-width: 76px; color: #7d847d; font-size: 8px; font-weight: 750; text-align: right; text-transform: uppercase; letter-spacing: .55px; }
 .queue-item.running .queue-status, .queue-item.completed .queue-status { color: var(--green); }
+.queue-item.completed.incomplete .queue-status { color: #7d5214; }
 .queue-item.failed .queue-status { color: #965c50; }
 /* En pausa va en cacao y no en el gris de «pendiente»: los dos se pueden ejecutar, pero sólo uno
    tiene trabajo hecho detrás, y ésa es la diferencia que el usuario necesita ver de un vistazo. */
@@ -1481,7 +1486,14 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 :root[data-theme="dark"] .queue-status { color: #9da69f; }
 :root[data-theme="dark"] .queue-state { color: #a3aca4; background: #2a302b; }
 :root[data-theme="dark"] .queue-item.running .queue-state { color: #a9d2b6; background: #263a2e; }
+/* En oscuro no había regla para completado, así que caía al neutro y quedaba idéntico a un
+   pendiente: la insignia dejaba de distinguir lo hecho de lo que ni ha empezado. Se le da el verde
+   fuerte que sí tiene en claro, a 6,22:1 medido, y su fondo se separa del de «corriendo». */
+:root[data-theme="dark"] .queue-item.completed .queue-state { color: #eaf6ee; background: #2e644c; }
 :root[data-theme="dark"] .queue-item.failed .queue-state { color: #e0a194; background: #402a26; }
+/* 8,37:1 sobre su fondo. Ver la regla clara. */
+:root[data-theme="dark"] .queue-item.completed.incomplete .queue-state { color: #f0c98c; background: #3a2f1e; }
+:root[data-theme="dark"] .queue-item.completed.incomplete .queue-status { color: #f0c98c; }
 :root[data-theme="dark"] .queue-progress { background: #292f2a; }
 :root[data-theme="dark"] .queue-item-actions button { color: #bcc4bd; border-color: #414941; background: #202621; }
 :root[data-theme="dark"] .source-tabs,

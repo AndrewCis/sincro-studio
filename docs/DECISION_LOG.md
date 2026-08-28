@@ -731,6 +731,76 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-096 — Hecho, pero sin algunas traducciones: por qué no es un estado de la cola
+
+**Fecha:** 27 de agosto de 2026. **Estado:** cerrado. Decisión del usuario tras exponerle las opciones.
+
+### La pregunta
+
+La transcripción sale, **todas** las traducciones fallan. ¿Qué enseña la fila de la cola?
+
+Antes de P1-05 el trabajo fallaba y punto. Al pasar a N idiomas eso dejó de valer —fallar uno no
+puede borrar los demás— y con ello se perdió el caso de uno solo: veinte archivos con el traductor
+sin memoria daban veinte filas con el check verde.
+
+### Los dos hechos que decidieron, y uno corrige lo que yo había dicho
+
+1. **La exportación corre DESPUÉS del trabajo.** En `main.ts` es `runLocalDesktopJob(...)` y luego
+   `finalizeDesktopExport(...)`. Si el trabajo lanza, **no se escribe ni un archivo**: ni SRT, ni
+   TXT. La carpeta queda vacía después de una hora de transcripción.
+2. **Reintentar no vuelve a cobrar Azure.** Los bloques están checkpointeados y el propio mensaje de
+   progreso lo dice: «recuperado de su checkpoint; no se vuelve a cobrar». Yo había justificado no
+   fallar diciendo que se descartaría una transcripción pagada; el daño es real pero por la primera
+   razón, no por dinero.
+
+### Por qué no un sexto estado
+
+Un valor nuevo en `DesktopQueueStatus` es lo correcto en el papel y cuesta tres cosas:
+
+- **Nueve archivos comparan el estado**, muchos con `!== "completed"`, que pasaría a significar algo
+  distinto en cada sitio, en silencio.
+- **Dos invariantes de `job-store`** dicen que sólo un trabajo completado puede tener resultado, y
+  habría que aflojar las dos: existen para cazar corrupción de la cola.
+- **Una puerta de ida.** El estado se guarda como texto y se valida contra un conjunto de cinco. Una
+  fila con el valor nuevo, leída por una versión anterior, **se descarta en silencio** —el cargador
+  salta las filas malas para que el resto sobreviva—, así que el trabajo desaparecería de la lista.
+
+Las dos últimas las paga el usuario, no el repositorio. Por eso la distinción se **deriva** del
+resultado, que ya está en la fila: `hasFailedTranslations`.
+
+### Lo que de verdad le servía al usuario no era el icono
+
+`runQueue` sólo corre `pending` y `paused`, y **ni siquiera una fila fallida se relanza en bloque**:
+hay que pulsar reintentar una por una. O sea que en el escenario real —veinte archivos, el traductor
+mal configurado, lo arreglas— cualquier opción basada en el estado pedía veinte interacciones.
+
+De ahí `requeueFailedTranslations`: una acción que deja pendientes de golpe las filas que se quedaron
+sin traducción. La transcripción no se repite, porque sus bloques están checkpointeados.
+
+El resultado de esas filas se pone en `null` a propósito: el almacén exige que sólo un trabajo
+completado tenga resultado, y volver a encolar es precisamente dejar de tenerlo. Los archivos siguen
+en el disco; lo que se pierde hasta que vuelva a correr son los atajos de «abrir carpeta» y «Revisar».
+
+### Y el icono no bastaba, que lo enseñó mirar
+
+Poner el triángulo de aviso no servía: **`.queue-item.completed .queue-state` es blanco sobre verde**,
+así que el aviso salía blanco sobre el círculo del éxito y se leía como «todo bien». La clase de la
+fila mandaba sobre el icono.
+
+La fila lleva ahora `incomplete` y el círculo es **ámbar**: 5,9:1 en claro y 8,37:1 en oscuro, medido
+en el navegador con el CSS real. **El icono vuelve a ser el check** —el trabajo está hecho— para que
+la diferencia con una fila fallida no dependa sólo del color; y la diferencia con una fila limpia la
+lleva el texto, «Hecho, sin algunas traducciones» frente a «Completado» (WCAG 1.4.1).
+
+La misma medición destapó un defecto anterior a esta tanda: **en tema oscuro no había regla para
+`completed`**, así que caía al neutro y quedaba idéntico a un pendiente. Corregido; las cuatro
+insignias tienen ahora fondos distintos y todas pasan de 5,7:1.
+
+### Lo que no da
+
+El botón de reintentar de una fila, que está atado a `failed`. En una fila completada el gesto es
+editar y volver a encolar, y ese botón ya existe para cualquier fila que no esté corriendo.
+
 ## D-095 — Varios idiomas por trabajo, y el tubo que estaba roto con mil pruebas en verde
 
 **Fecha:** 27 de agosto de 2026. **Estado:** P1-05 cerrado. Sin validar con material real largo.

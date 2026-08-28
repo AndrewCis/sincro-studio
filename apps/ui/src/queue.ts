@@ -118,6 +118,60 @@ export function exportQueueCounts(items: readonly ExportQueueItem[]): Record<Exp
   }, { pending: 0, running: 0, paused: 0, completed: 0, failed: 0 });
 }
 
+/**
+ * Un trabajo que terminó pero se dejó traducciones por el camino.
+ *
+ * ## Por qué esto existe y no un estado nuevo de la cola
+ *
+ * Cuando la transcripción sale y **todas** las traducciones fallan, el trabajo está completo: el
+ * SRT del original se escribió y se puede abrir y revisar. Hacerlo fallar habría sido peor de lo
+ * que parece —la exportación corre **después** del trabajo, así que un fallo deja la carpeta
+ * vacía— y le quitaría al usuario el archivo por el que esperó una hora.
+ *
+ * Pero enseñar el mismo check verde que un trabajo sin incidencias esconde la noticia, y sobre todo
+ * la deja al alcance de «Quitar completados», que barrería la fila junto con las buenas.
+ *
+ * Un sexto valor en `DesktopQueueStatus` lo resolvería y costaría más de lo que da: nueve archivos
+ * comparan el estado —muchos con `!== "completed"`, que pasaría a significar otra cosa en cada
+ * sitio—, dos invariantes de `job-store` dicen que sólo un trabajo completado puede tener resultado,
+ * y el estado se guarda como texto validado contra un conjunto de cinco: una fila escrita con el
+ * valor nuevo y leída por una versión anterior **desaparecería en silencio** de la cola.
+ *
+ * Así que la distinción se **deriva** del resultado, que ya está en la fila, en vez de guardarse.
+ */
+export function hasFailedTranslations(result: DesktopJobResult | null): boolean {
+  return (result?.translations ?? []).some((outcome) => outcome.failure !== null);
+}
+
+/** Las filas completadas que se dejaron alguna traducción. En el orden de la cola. */
+export function queueItemsWithFailedTranslations(items: readonly ExportQueueItem[]): ExportQueueItem[] {
+  return items.filter((item) => item.status === "completed" && hasFailedTranslations(item.result));
+}
+
+/**
+ * Deja listas para volver a correr las filas que se dejaron traducciones.
+ *
+ * Es lo que de verdad le sirve al usuario: cuando el traductor estaba mal configurado, el problema
+ * era **uno** y las filas afectadas son veinte. Sin esto habría que tocarlas una por una, porque
+ * `runQueue` sólo corre lo pendiente y lo pausado, y ni siquiera una fila fallida se relanza en
+ * bloque.
+ *
+ * **El resultado se pone en `null` a propósito**, y no es una pérdida: el almacén exige que sólo un
+ * trabajo completado tenga resultado, y volver a encolar es precisamente dejar de tenerlo. Los
+ * archivos siguen en el disco; lo que se pierde hasta que vuelva a correr son los atajos de «abrir
+ * carpeta» y «Revisar» de esa fila.
+ *
+ * La transcripción no se repite: sus bloques están checkpointeados, y en Azure eso además
+ * significa que no se vuelve a cobrar.
+ */
+export function requeueFailedTranslations(items: readonly ExportQueueItem[]): ExportQueueItem[] {
+  return items.map((item) => (
+    item.status === "completed" && hasFailedTranslations(item.result)
+      ? { ...item, status: "pending" as const, progress: null, result: null, error: "" }
+      : item
+  ));
+}
+
 export interface SequentialQueueHooks {
   shouldStop?(): boolean;
   onStart?(item: ExportQueueItem): void;

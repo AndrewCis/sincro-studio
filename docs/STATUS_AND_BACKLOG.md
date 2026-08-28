@@ -21,7 +21,7 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 | Repositorio Git inicializado | ✅ | Línea base `baseline-0.0.1` creada el 1 de agosto de 2026 con la suite en verde. |
 | Lockfile y versiones Node | ✅ | pnpm lock, Node >=22, pnpm 10.12.4. |
 | TypeScript estricto | ✅ | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`. |
-| Pruebas TypeScript | ✅ | 1.023 pruebas el 27 de agosto de 2026, 1.022 en verde y 1 saltada donde el sistema de archivos ignora `chmod`. |
+| Pruebas TypeScript | ✅ | 1.031 pruebas el 27 de agosto de 2026, 1.030 en verde y 1 saltada donde el sistema de archivos ignora `chmod`. |
 | Pruebas Python | ✅ | 165 pruebas el 27 de agosto de 2026, repartidas en los tres bancos que ejecuta `pnpm test:python` (20 + 90 + 55). |
 | Build Electron/React de desarrollo | ✅ | `pnpm build` y `pnpm desktop:start`. |
 | CI en GitHub/otro proveedor | ⬜ | No hay workflow. |
@@ -515,7 +515,9 @@ Cambiar `translationTarget` único a colección, ejecutar modelos eficientemente
 
 De la misma auditoría salieron otros cinco: la fracción se dividía dos veces, el idioma iba dos veces en el texto, la lista de avance suponía un orden de ejecución que los grupos no respetan, `orderMatters` prometía dos cosas falsas en los nueve idiomas, y un worker que moría después de emitir pasaba por éxito.
 
-**Falta:** material real largo —lo medido son dos frases con M2M100 y checkpoints sembrados—, y decidir qué enseña la fila colapsada de la cola cuando la transcripción salió y todas las traducciones fallaron: hacer fallar el trabajo descartaría una transcripción de Azure ya pagada.
+**La fila de la cola, decidido el 27 de agosto de 2026** (D-096): un trabajo terminado al que le faltan traducciones se enseña con insignia ámbar y «Hecho, sin algunas traducciones», **no se lo lleva «Quitar completados»**, y hay una acción que vuelve a encolar de golpe todas las filas afectadas. No es un estado nuevo de la cola sino uno derivado del resultado: un sexto valor en `DesktopQueueStatus` costaría nueve archivos, dos invariantes del almacén y una puerta de ida —una fila con ese valor desaparecería en silencio al leerla una versión anterior—. Lo que de verdad le servía al usuario no era el icono sino no tener que tocar veinte filas a mano cuando el problema era uno solo.
+
+**Falta:** material real largo. Lo medido son dos frases con M2M100 y checkpoints sembrados, no ocho idiomas sobre noventa minutos.
 
 #### P1-06 — Exportar audio original — ✅ completado el 24 de agosto de 2026
 

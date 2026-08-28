@@ -79,6 +79,9 @@ import { QcProfilesPanel } from "./QcProfiles.js";
 import { counted } from "./plural.js";
 import { QUEUE_UI_COPY } from "./queue-i18n.js";
 import {
+  hasFailedTranslations,
+  queueItemsWithFailedTranslations,
+  requeueFailedTranslations,
   createExportQueueItem,
   exportQueueCounts,
   manualMinGapPatch,
@@ -1965,9 +1968,31 @@ export function App() {
     ));
   }
 
+  /**
+   * Quita las filas terminadas, **menos las que se dejaron traducciones**.
+   *
+   * Es la mitad del problema que resolvía esta tanda: enseñar el check verde de un trabajo al que le
+   * faltan idiomas ya escondía la noticia, y dejarla al alcance de este botón la borraba antes de
+   * que nadie la leyera. Quien quiera quitarlas puede hacerlo fila a fila, que es una decisión
+   * consciente en vez de una limpieza que se lleva algo por delante.
+   */
   function clearCompletedQueueItems(): void {
     if (queueRunning) return;
-    setQueue((current) => current.filter((item) => item.status !== "completed"));
+    setQueue((current) => current.filter((item) => (
+      item.status !== "completed" || hasFailedTranslations(item.result)
+    )));
+  }
+
+  /**
+   * Vuelve a encolar todo lo que se quedó sin traducción, de una vez.
+   *
+   * Cuando el traductor estaba mal configurado el problema era **uno** y las filas son veinte, y ni
+   * `runQueue` ni el botón de reintentar de una fila fallida las alcanzan en bloque. Sin esto habría
+   * que tocarlas a mano una por una para arreglar algo que ya se arregló.
+   */
+  function requeueFailedTranslationItems(): void {
+    if (queueRunning) return;
+    setQueue((current) => requeueFailedTranslations(current));
   }
 
   function openSettings(tab: "general" | "azure" | "export" = "general"): void {
@@ -2126,6 +2151,9 @@ export function App() {
   const queueCounts = exportQueueCounts(queue);
   // Los pausados tambien se pueden correr, asi que cuentan para saber si hay algo que iniciar.
   const runnableQueueCount = queueCounts.pending + queueCounts.paused;
+  // Las filas terminadas a las que les falta algún idioma. El botón de relanzarlas en bloque sólo
+  // aparece cuando hay alguna: un botón permanente para un caso que casi nunca ocurre es ruido.
+  const queueWithFailedTranslations = queueItemsWithFailedTranslations(queue);
   const exportPresetMatchesSelection =
     (exportPreset === "subtitles" && exportSrt && !exportText && !effectiveEmbedSubtitles) ||
     (exportPreset === "files" && exportSrt && exportText && !effectiveEmbedSubtitles) ||
@@ -2204,6 +2232,13 @@ export function App() {
             <div className="queue-heading"><span className="queue-icon"><Icon name="upload"/></span><div><h2>{queueCopy.title}</h2><p>{queue.length} {counted(uiLanguage, queue.length, queueCopy.files)} · {queueCopy.pending}: {queueCounts.pending}{queueCounts.paused > 0 ? ` · ${queueCopy.paused}: ${queueCounts.paused}` : ""} · {queueCopy.completed}: {queueCounts.completed}{queueCounts.failed > 0 ? ` · ${queueCopy.failed}: ${queueCounts.failed}` : ""}</p></div></div>
             <div className="queue-toolbar">
               <button className="secondary-button" type="button" onClick={() => { void chooseQueueMedia(); }} disabled={isBusy}><Icon name="folder"/> {queueCopy.addFiles}</button>
+              {queueWithFailedTranslations.length > 0 && <button
+                className="secondary-button"
+                type="button"
+                onClick={requeueFailedTranslationItems}
+                disabled={queueRunning}
+                title={queueCopy.retryFailedHint}
+              ><Icon name="spark"/> {queueCopy.retryFailedTranslations}</button>}
               {queueCounts.completed > 0 && <button className="secondary-button" type="button" onClick={clearCompletedQueueItems} disabled={queueRunning}>{queueCopy.clearCompleted}</button>}
               {queueRunning
                 ? <button className="secondary-button danger" type="button" onClick={() => { void stopQueue(); }}>{queueCopy.stopQueue}</button>
@@ -2211,8 +2246,20 @@ export function App() {
             </div>
           </header>
           <div className="queue-list">
-            {queue.map((item) => <article className={`queue-item ${item.status}`} key={item.id}>
-              <span className="queue-state"><Icon name={item.status === "completed" ? "check" : item.status === "failed" ? "warning" : item.status === "running" ? "spark" : "clock"}/></span>
+            {/* La fila terminada a la que le faltan idiomas se marca con `incomplete`: sin clase
+                propia, `.queue-item.completed .queue-state` la pintaba blanco sobre verde y el aviso
+                se leía como éxito. El icono sigue siendo el check —el trabajo está hecho— y quien
+                cuenta lo que falta es el texto de al lado, no el color. */}
+            {queue.map((item) => <article className={`queue-item ${item.status}${
+              item.status === "completed" && hasFailedTranslations(item.result) ? " incomplete" : ""
+            }`} key={item.id}>
+              {/* Un trabajo completo al que le faltan idiomas no lleva el mismo check que uno sin
+                  incidencias: el archivo está, y eso es lo primero, pero decirlo igual escondería que
+                  algo no salió. El estado no se guarda, se deriva del resultado. */}
+              <span className="queue-state"><Icon name={
+                item.status === "completed" ? "check"
+                  : item.status === "failed" ? "warning" : item.status === "running" ? "spark" : "clock"
+              }/></span>
               <div className="queue-file">
                 <strong>{fileStem(item.inspection.filename)}</strong>
                 <small>{item.request.provider === "azure" ? "Azure Speech" : copy.thisComputer} · {item.request.locale} · {copy.track} {item.request.trackOrdinal + 1}{item.request.channelIndex !== null ? ` / ${audioChannelCopy.channel} ${item.request.channelIndex + 1}` : ""} · {formatDuration(item.inspection.durationMs)} · {item.request.exportSettings.exportSrt ? "SRT" : ""}{item.request.exportSettings.exportSrt && item.request.exportSettings.exportText ? " + " : ""}{item.request.exportSettings.exportText ? "TXT" : ""}{item.request.exportSettings.embedSubtitles ? " + Video" : ""}{translationTargetsSummary(item.request)}{
@@ -2253,7 +2300,8 @@ export function App() {
               >{item.status === "pending" ? queueCopy.pending
                 : item.status === "paused" ? queueCopy.paused
                 : item.status === "running" ? `${queueCopy.running} ${Math.round((item.progress?.fraction ?? 0) * 100)}%`
-                : item.status === "completed" ? queueCopy.completed
+                : item.status === "completed"
+                  ? hasFailedTranslations(item.result) ? queueCopy.completedWithFailures : queueCopy.completed
                 : queueCopy.failed}</span>
               <div className="queue-item-actions">
                 {item.status === "completed" && item.result && <button type="button" onClick={() => window.sincro?.openOutput(item.result!.outputDirectory)} title={queueCopy.openFolder}><Icon name="folder"/></button>}
