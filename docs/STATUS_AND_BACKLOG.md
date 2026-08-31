@@ -21,7 +21,7 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 | Repositorio Git inicializado | ✅ | Línea base `baseline-0.0.1` creada el 1 de agosto de 2026 con la suite en verde. |
 | Lockfile y versiones Node | ✅ | pnpm lock, Node >=22, pnpm 10.12.4. |
 | TypeScript estricto | ✅ | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`. |
-| Pruebas TypeScript | ✅ | 1.072 pruebas el 28 de agosto de 2026, 1.071 en verde y 1 saltada donde el sistema de archivos ignora `chmod`. |
+| Pruebas TypeScript | ✅ | 1.073 pruebas el 28 de agosto de 2026, 1.072 en verde y 1 saltada donde el sistema de archivos ignora `chmod`. |
 | Pruebas Python | ✅ | 165 pruebas el 27 de agosto de 2026, repartidas en los tres bancos que ejecuta `pnpm test:python` (20 + 90 + 55). |
 | Build Electron/React de desarrollo | ✅ | `pnpm build` y `pnpm desktop:start`. |
 | CI en GitHub/otro proveedor | 🧪 | `.github/workflows/ci.yml` desde el 28 de agosto de 2026. Corre en Windows lo mismo que se corre a mano, menos las diez pruebas del sidecar, que se saltan porque el binario no está versionado. Ver D-097. |

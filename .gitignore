@@ -20,3 +20,7 @@ artifacts/kakao-*
 dist-legal/
 # Worktrees de los agentes y configuracion local del editor: son de esta maquina.
 .claude/
+
+# Exploración de diseño: los artboards son fuente, pero el HTML sembrado lleva el editor entero
+# dentro (2 MB por iteración) y el entregable vive publicado como Artifact, no en el repositorio.
+.design/

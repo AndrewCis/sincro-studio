@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
 import { createContext, runInContext } from "node:vm";
+import { resolvePluginInstallArguments } from "../packages/platform-core/src/index.js";
 
 const repositoryRoot = resolve(import.meta.dirname, "..");
 
@@ -1016,4 +1017,56 @@ test("si el trabajo muere, la barra se va y el error se queda", async () => {
   assert.equal(panel.state, "error");
   assert.match(panel.message, /sin memoria del sistema/u, "el porqué se queda escrito");
   assert.equal(panel.barraOculta, true, "y la barra desaparece: un progreso parado invita a esperar");
+});
+
+test("el instalador pone el plugin de Resolve, y no se atreve a tumbar la instalación", async () => {
+  /**
+   * Hasta el 28 de agosto de 2026 el plugin viajaba en el paquete pero **sólo** se instalaba desde
+   * Configuración: hasta que alguien abría Sincro Studio una vez, el panel de Resolve pedía «abre
+   * la aplicación a mano». Ahora lo pone el propio instalador.
+   *
+   * Lo que esta prueba protege son las dos reglas que lo hacen aceptable, porque las dos son
+   * fáciles de romper sin que nada avise:
+   *
+   * 1. **Un equipo sin Resolve no ve nada.** El script exige el SDK y fallaría sin él.
+   * 2. **Un fallo del plugin no tumba la instalación.** El plugin es un extra.
+   *
+   * Y una tercera que es de sincronía: los argumentos tienen que ser los mismos que arma
+   * `resolvePluginInstallArguments`. Si se separan, el `engine.json` apuntaría a un ejecutable que
+   * no existe y el autoarranque quedaría roto **en silencio**, que es exactamente como estuvo roto
+   * días por el BOM de PowerShell.
+   */
+  const yml = await source("electron-builder.yml");
+  assert.match(yml, /include: build\/installer\.nsh/u, "el instalador ya no incluye el enganche");
+  assert.ok(existsSync(resolve(repositoryRoot, "build/installer.nsh")), "falta build/installer.nsh");
+
+  const nsh = await source("build/installer.nsh");
+  assert.match(nsh, /!macro customInstall/u, "sin customInstall no se instala nada");
+  assert.match(nsh, /!macro customUnInstall/u, "desinstalar tiene que llevarse el plugin");
+
+  // 1. La guarda: se comprueba el SDK antes de ejecutar el script.
+  assert.match(
+    nsh,
+    /IfFileExists[^\n]*WorkflowIntegration\.node/u,
+    "sin comprobar el SDK, un equipo sin Resolve vería fallar el instalador"
+  );
+
+  // 2. Nada de abortar. NSIS aborta con `Abort` o con `Quit`; ninguno puede estar aquí.
+  const instrucciones = nsh.split(/\r?\n/u).map((linea) => linea.replace(/;.*$/u, "").trim());
+  assert.deepEqual(
+    instrucciones.filter((linea) => /^(Abort|Quit)\b/u.test(linea)),
+    [],
+    "un fallo del plugin no puede tumbar la instalación de la aplicación"
+  );
+
+  // 3. Los mismos argumentos que la aplicación. Se comparan con los que arma el propio helper.
+  const plan = {
+    script: "S", repositoryRoot: "R", launcher: "L"
+  };
+  for (const bandera of resolvePluginInstallArguments(plan).filter((a) => a.startsWith("-"))) {
+    assert.ok(nsh.includes(bandera), `el enganche del instalador no pasa ${bandera}`);
+  }
+  // Y las dos rutas, que son las que hacen que el engine.json apunte a algo que existe.
+  assert.match(nsh, /-RepositoryRoot "\$INSTDIR\\resources"/u, "los recursos no están donde la app los busca");
+  assert.match(nsh, /-Launcher "\$INSTDIR\\\$\{APP_EXECUTABLE_FILENAME\}"/u, "el lanzador no es el ejecutable instalado");
 });

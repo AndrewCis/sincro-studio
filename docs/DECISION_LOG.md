@@ -731,6 +731,75 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-098 — El instalador pone el plugin de Resolve, y la elevación que creíamos necesaria no lo era
+
+**Fecha:** 28 de agosto de 2026. **Estado:** hecho y compilado; falta ejecutarlo en una máquina con Resolve.
+
+### Lo que estaba pasando
+
+El plugin de Resolve viajaba dentro del instalador desde que se añadió a `extraResources`, pero
+**sólo se instalaba desde Configuración**. Hasta que alguien abría Sincro Studio una vez y pulsaba
+el botón, el panel dentro de Resolve le decía «abre Sincro Studio a mano».
+
+El comentario del propio `electron-builder.yml` daba dos razones para no hacerlo automático, y una
+de las dos era falsa.
+
+### La razón que no era cierta
+
+«Haría falta elevar el instalador.» **No.** Medido el 28 de agosto de 2026 sobre un equipo con
+Resolve instalado, desde una sesión que **no** es de administrador:
+
+```text
+¿Existe la carpeta de plugins?: True
+¿Soy administrador?: False
+--- ACL de la carpeta de plugins ---
+  Everyone : FullControl
+  NT AUTHORITY\SYSTEM : FullControl
+```
+
+Resolve crea `Workflow Integration Plugins` con `Everyone: FullControl`. Por eso el botón de
+Configuración funciona hoy sin pedir nada, y por eso el instalador puede hacer lo mismo: sigue
+siendo `perMachine: false` y **no aparece ningún aviso de UAC**.
+
+### La razón que sí era cierta, y cómo se resuelve
+
+«El script exige el SDK de Resolve y reventaría en un equipo sin Resolve.» Cierto, y es el caso
+mayoritario. `build/installer.nsh` comprueba que exista `WorkflowIntegration.node` antes de ejecutar
+nada; si falta, no se ejecuta el script y se anota una línea en el detalle. En un equipo sin Resolve
+esto no es un problema, es lo normal.
+
+Y la segunda regla, que importa más: **un fallo del plugin nunca puede tumbar la instalación de la
+aplicación**. `ExecWait` deja el código en `$0` y ahí no se aborta con él; hay una prueba que
+comprueba que no aparezca ningún `Abort` ni `Quit` en el archivo.
+
+### Tres decisiones de implementación que no son gratuitas
+
+1. **Sólo instrucciones base de NSIS.** Nada de `${If}` —viene de LogicLib, que se incluye por
+   caminos que no controlo desde un `include`— ni de constantes como `$COMMONPROGRAMDATA`, que no
+   pude verificar. `ReadEnvStr` sobre `ProgramData` es inequívoco en tiempo de ejecución.
+2. **`${APP_EXECUTABLE_FILENAME}`, no `"Sincro Studio.exe"`.** Es el nombre que define el propio
+   electron-builder (`templates/nsis/common.nsh:16`); recomponerlo a mano se desincronizaría el día
+   que cambie `productName`, y el síntoma sería un `engine.json` apuntando a un ejecutable que no
+   existe: el autoarranque roto **en silencio**, igual que estuvo con el BOM de PowerShell.
+3. **Los mismos argumentos que `resolvePluginInstallArguments`.** Hay prueba que compara las banderas
+   del enganche contra las que arma el helper de la aplicación, para que las dos rutas no se separen.
+
+### Cómo se comprobó que esto de verdad se compila
+
+`pnpm package` pasó a la primera, pero eso sólo dice que la compilación no falló. Buscar mis cadenas
+dentro del `.exe` dio **cero** —falso negativo: el instalador va comprimido con LZMA—.
+
+La prueba decisiva fue romperlo a propósito: se añadió una instrucción inventada al `.nsh` y
+`makensis` respondió `Invalid command: "EstoNoEsUnaInstruccionDeNSIS" / Error in macro customHeader`.
+O sea que el archivo entra en la compilación. Restaurado, `pnpm package` vuelve a construir y
+`pnpm verify:package` da 20/20.
+
+### Lo que queda sin comprobar
+
+**Nadie ha ejecutado el instalador en una máquina con Resolve.** Lo verificado es que compila, que
+el enganche entra, y que las rutas y los argumentos coinciden con los de la aplicación. Que el panel
+arranque el motor tras una instalación limpia sigue siendo parte de P0-06, que pide una VM.
+
 ## D-097 — Probar la interfaz sin navegador, y un comprobador que no es un linter
 
 **Fecha:** 28 de agosto de 2026. **Estado:** P1-08 🧪 —cubre el pintado, no el clic—; higiene cerrada.

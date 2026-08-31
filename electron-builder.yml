@@ -50,8 +50,9 @@ extraResources:
   # no tuviera el repositorio: los archivos sencillamente no estaban en el paquete. Van como archivos
   # reales fuera del asar porque Resolve los copia a ProgramData y PowerShell no puede leer del asar.
   #
-  # NO se instalan durante la instalación de Sincro Studio: el script exige el SDK de Resolve y
-  # reventaría en un equipo sin Resolve. Se instalan desde la aplicación, cuando el usuario lo pide.
+  # **Se instalan al terminar de instalar Sincro Studio**, desde `build/installer.nsh`, que antes
+  # comprueba que el SDK de Resolve exista: en un equipo sin Resolve no se ejecuta nada. Y sigue
+  # existiendo el botón de Configuración, que es el camino para quien instale Resolve después.
   #
   # Premiere no viaja todavía porque no tiene instalador: copiarlo sin forma de instalarlo sería
   # engordar el paquete con algo inalcanzable.
@@ -84,8 +85,15 @@ win:
 nsis:
   # Instalación por usuario: no pide permisos de administrador, que es una fricción innecesaria
   # para una herramienta de escritorio de un solo usuario.
+  #
+  # **Y el plugin de Resolve cabe dentro de esa decisión.** Medido el 28 de agosto de 2026: Resolve
+  # crea su carpeta `Workflow Integration Plugins` con `Everyone: FullControl`, así que el script
+  # escribe ahí desde una sesión que no es de administrador. No hay que elevar nada para instalarlo.
   oneClick: false
   perMachine: false
+  # Instala el plugin de Resolve al terminar, y lo quita al desinstalar. Nunca aborta la instalación
+  # de la aplicación: ver los comentarios del propio archivo.
+  include: build/installer.nsh
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
