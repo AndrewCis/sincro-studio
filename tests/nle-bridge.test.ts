@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { firstCueStartMs, NleBridge, offsetSrtTimestamps } from "../apps/desktop/src/nle-bridge.js";
 import type { DesktopJobResult } from "../apps/desktop/src/contracts.js";
+import { sincroError } from "../apps/desktop/src/errors.js";
 import type { LocalEngineMemoryReport } from "../packages/providers/src/index.js";
 
 /**
@@ -23,6 +24,7 @@ const INFORME_DE_MEMORIA: LocalEngineMemoryReport = {
 interface BridgeSnapshot {
   state: string;
   result: { srtPath: string; relativeSrtPath: string; firstCueMs: number; placementOffsetMs: number } | null;
+  error?: string | null;
 }
 
 /** Un resultado de trabajo con lo mínimo que el puente mira. Lo demás no participa en esto. */
@@ -340,6 +342,53 @@ test("el preflight dice qué va a pasar con la memoria antes de empezar", async 
     // Y sin token no se contesta, como el resto del puente.
     const sinToken = await fetch(`${discovery.endpoint}/v1/preflight?precision=float16`);
     assert.equal(sinToken.status, 401);
+  } finally {
+    bridge.disposeSync();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("el panel recibe el texto del error, nunca la etiqueta del código", async () => {
+  /**
+   * El panel de Resolve enseña el error tal cual, sin traducir por código. Hasta D-099 el puente le
+   * mandaba el mensaje entero, etiqueta incluida: una falta de memoria salía en el panel como
+   * «[sincro:gpu_memory_exhausted] …», y `errors.ts` promete que esa etiqueta no se ve nunca.
+   *
+   * Salió al llevar la guarda de modelos a `executeDesktopJob`: desde entonces también un modelo
+   * ausente llega al panel con código, y era el momento de cerrar esta puerta para todos.
+   */
+  const directory = await mkdtemp(join(tmpdir(), "sincro-nle-etiqueta-"));
+  const audioPath = join(directory, "timeline.wav");
+  await writeFile(audioPath, Buffer.alloc(64, 1));
+  const bridge = new NleBridge({
+    discoveryPath: join(directory, "nle-bridge.json"),
+    status: () => ({ azureReady: false, busy: false }),
+    memoryReport: async () => INFORME_DE_MEMORIA,
+    startJob: async () => {
+      throw sincroError("model_not_downloaded", "Faltan modelos para transcribir en este equipo (org/modelo).");
+    }
+  });
+  try {
+    const discovery = await bridge.start();
+    const headers = { Authorization: `Bearer ${discovery.token}`, "Content-Type": "application/json" };
+    const started = await fetch(`${discovery.endpoint}/v1/jobs`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        host: "davinci-resolve",
+        audioPath,
+        timelineName: "Timeline 1",
+        provider: "local",
+        locale: "es-EC",
+        placementOffsetMs: 0
+      })
+    });
+    assert.equal(started.status, 202);
+    const { id } = await started.json() as { id: string };
+    const snapshot = await esperarTrabajo(discovery, headers, id);
+    assert.equal(snapshot.state, "error");
+    assert.equal(snapshot.error, "Faltan modelos para transcribir en este equipo (org/modelo).");
+    assert.doesNotMatch(snapshot.error ?? "", /\[sincro:/u, "la etiqueta del código llegó a la pantalla del panel");
   } finally {
     bridge.disposeSync();
     await rm(directory, { recursive: true, force: true });

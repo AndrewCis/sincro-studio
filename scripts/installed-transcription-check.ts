@@ -103,6 +103,22 @@ try {
   process.env.HF_HOME = huggingFaceCacheDirectory(RAIZ);
   console.log(`Modelos:    ${process.env.HF_HOME}`);
 
+  /**
+   * **Los pesos sí; la credencial, no.** La caché de desarrollo lleva dentro el archivo `token` que
+   * deja `hf-login.ps1`, y una instalación no lo tiene. Tomándola prestada entera, esta comprobación
+   * pasó el 23 de agosto de 2026 con el token del desarrollador, y escondió que una instalación de
+   * verdad **no podía transcribir**: sin token, Hugging Face contestaba «gated repo» al cargar Cohere
+   * aunque los pesos estuvieran en disco. Lo destapó D-099, el 26 de noviembre.
+   *
+   * Desde D-099 los workers no salen a la red y esto ya no muerde, pero la comprobación tiene que
+   * parecerse a una instalación por sí misma, no por suerte: sin variable y sin archivo de token.
+   */
+  delete process.env.HF_TOKEN;
+  delete process.env.HUGGING_FACE_HUB_TOKEN;
+  process.env.HF_TOKEN_PATH = join(datos, "sin-token-como-una-instalacion");
+  process.env.HF_HUB_DISABLE_IMPLICIT_TOKEN = "1";
+  console.log("Token:      ninguno, como en una instalación");
+
   const salida = join(datos, "salida");
   const trabajo = join(datos, "trabajo");
   const peticion: StartLocalJobRequest = {

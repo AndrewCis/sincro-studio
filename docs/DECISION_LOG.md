@@ -731,6 +731,52 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-099 — Los workers cargan del disco, sin red y sin credenciales: un token caducado tumbaba los cinco modelos
+
+**Fecha:** 26 de noviembre de 2026. **Estado:** hecho, con pruebas, y **verificado con una transcripción y una traducción reales** sobre la caché que tenía el token caducado, sin tocarlo.
+
+**Lo que vio el usuario:** «No se pudo completar el paso» y debajo, en inglés, `401 Client Error … Repository Not Found for url: …/CohereLabs/cohere-transcribe-03-2026/tree/main/additional_chat_templates … OAuth token has expired: "exp" claim timestamp check failed`. Sobre un modelo que tenía entero en el disco.
+
+**La causa, medida y no supuesta.** El token de `workers\local-asr\.cache\huggingface\token` no era de lectura: era de **sesión** —`hf_oauth_` y un JWT, lo que deja el inicio de sesión con el navegador—, emitido el 21 de agosto, **caducado el 20 de septiembre**, 68 días antes. Y los workers consultaban Hugging Face en cada carga: `AutoProcessor.from_pretrained` lista `additional_chat_templates` en el Hub aunque los pesos estén en disco. Reproducido modelo por modelo:
+
+```text
+                                     con red (como estaba)     sin red
+CohereLabs/cohere-transcribe (gated)  401                       carga
+Qwen3-ForcedAligner (público)         401                       carga
+Hy-MT2 1.8B (público)                 OSError                   carga
+m2m100_418M (público)                 OSError                   carga
+```
+
+**Los modelos públicos también caían**, y eso cambió el arreglo. Medido contra Hugging Face: un token opaco que el Hub no reconoce **se ignora** en los repositorios públicos (200), pero un JWT de OAuth caducado o mal firmado **se rechaza en todo** (401, «OAuth token signature verification failed»). Un token de sesión vencido es peor que no tener ninguno.
+
+**El arreglo que se propuso primero y NO se hizo.** Pasarle al worker el token de Configuración › Modelos, que nunca le llegaba —sólo lo leía `models:download`—. Habría cerrado un agujero real, pero con un token caducado lo habría roto todo igual, y le daba una credencial a un proceso que no la necesita.
+
+**Lo hecho:**
+
+1. **Los workers se lanzan sin red y sin credenciales.** `workerEnvironment()` (`packages/providers/src/worker-environment.ts`) pone `HF_HUB_OFFLINE=1` y `TRANSFORMERS_OFFLINE=1` y quita `HF_TOKEN` y `HUGGING_FACE_HUB_TOKEN`; lo usan los dos `spawn`, el de transcripción y el de traducción, que ya no arman el entorno cada uno a su manera. La aplicación ya descarga y verifica los pesos con su gestor; el worker no tenía nada que buscar fuera. Además, cada trabajo le avisaba a un tercero de qué modelo se usaba en este equipo, en un producto que se vende como local.
+2. **Comprobado con las dos disposiciones de caché que existen.** Los cinco modelos de esta máquina los bajó Hugging Face (`blobs/` con enlaces), así que la primera medición no decía nada de una **instalación**, cuyos modelos baja nuestro descargador (archivos directos en `snapshots/` y `refs/main`). Se bajó con `fetchModel` un modelo de prueba público de 27 MiB y cargó sin red por las cuatro vías que usan los workers. Sin esa comprobación, el arreglo podía romper todas las instalaciones mientras funcionaba perfecto aquí: la misma clase de fallo que D-079.
+3. **Un modelo ausente sale con código, `model_not_downloaded`, y su nombre.** Lo convierte `workers/shared/hub.py`, que reconoce `LocalEntryNotFoundError` en la cadena de causas **por el nombre de la clase**, no por el texto en inglés. La falta de memoria pasa intacta a la escalera de reintentos, y una prueba impide que la causa —que habla de «disk cache»— se confunda algún día con un OOM.
+4. **El traductor comprueba antes de cargar.** La prueba que lanza el `worker.py` real sobre una caché vacía destapó que `M2M100Tokenizer`, al ser una clase concreta y no `Auto…`, **no avisa**: da por opcionales los archivos que faltan y revienta abriendo `None` con «expected str, bytes or os.PathLike object, not NoneType». `locate_on_disk` consulta la caché sin red con `snapshot_download(local_files_only=True)`, al instante.
+5. **Guarda previa para la traducción.** Hasta aquí, un modelo de traducción ausente se bajaba **a escondidas dentro del trabajo**: hasta 16 GB, sin barra, sin reanudación y sin mirar el espacio. Sin red ya no puede, y descubrirlo al llegar a la traducción sería después de horas de transcripción, o **después de pagarle a Azure**: la traducción es local aunque la transcripción no lo sea. `assertJobCanRun` comprueba motor y modelos de traducción antes de empezar, con `translationModelChoices`, que pregunta al mismo selector que el proveedor. **Es un cambio de comportamiento:** quien tradujera sin haber descargado el modelo antes obtenía la traducción tarde y sin saber por qué; ahora se le dice antes de empezar qué descargar.
+6. **El automático cae al 1.8B si el 7B no está.** `model_not_downloaded` se suma a los códigos tras los que el perfil automático reintenta con el pequeño, con su propia frase —«no está descargado», no «la GPU no pudo»—. Con el perfil de calidad elegido a mano no se cae: quien eligió el 7B eligió esa traducción.
+
+**Y lo más grave, que no era el fallo que se estaba mirando: ninguna instalación limpia podía transcribir.** Una instalación no tiene el archivo `token` que deja `hf-login.ps1` en la caché de desarrollo, y el token de Configuración › Modelos no le llegaba al worker. Medido el 26 de noviembre de 2026, con red como antes y sin token ninguno: `OSError: You are trying to access a gated repo … 401` al cargar Cohere, **con los pesos enteros en disco**. Sin red, carga. D-079 lo dio por verificado porque `pnpm verify:installed` tomaba prestada la caché de desarrollo **con el token dentro**, entonces vigente. Ahora la comprobación borra el token del entorno y apunta `HF_TOKEN_PATH` a un archivo que no existe, para parecerse a una instalación por sí misma y no por suerte. **Un instalador construido antes de D-099 sigue fallando en cualquier otro equipo**: hay que reconstruirlo con `pnpm package`.
+
+**Lo que salió de paso, y se arregló porque estaba al lado:**
+
+- **La guarda se la saltaban los trabajos del panel de Resolve.** Vivía en el canal `job:start`, y el puente NLE llama a `executeDesktopJob` directamente. El comentario de `assertLocalEngineReady` decía lo contrario —«un trabajo puede iniciarse desde la cola o desde el puente NLE»—, y era la razón de que existiera. Ahora vive en `executeDesktopJob`, con una segunda mirada a `job_already_running` tras esperar a la guarda.
+- **El panel de Resolve enseñaba la etiqueta del código.** El puente mandaba `error.message` tal cual, y una falta de memoria salía como «[sincro:gpu_memory_exhausted] …». `errorMessage` la quita ahora con `readErrorCode`.
+- **`assertLocalEngineReady` lanzaba sin código.** «Falta el motor» y «faltan modelos» salían en español en las nueve interfaces; ahora son `engine_missing` y `model_not_downloaded` (regla de D-091).
+- **El descargador pedía pegar el token que ya estaba pegado.** Con un token guardado y rechazado, `accessDeniedMessage` decía lo mismo que sin token. Ahora nombra las dos causas posibles: que caducó o se revocó, o que la cuenta no aceptó las condiciones de ese modelo.
+- **El campo del token confundía con uno de sesión.** Ya lo rechazaba —lleva puntos—, pero diciendo «los tokens de lectura empiezan por hf_», y éste también empieza así. Ahora dice que es de sesión y que caduca a los 30 días.
+- **`hf-login.ps1`** avisa de que tiene que ser un token de lectura, deja de mencionar a un asistente concreto y explica que los workers ya no leen lo que guarda.
+- **Una prueba de `error-codes.test.ts` dependía del formato**: buscaba `sincroError("código"` en una sola línea y fallaba en falso con una llamada partida en dos. Ahora tolera el espacio.
+- **Un comentario de `python-runtime` citaba números de línea** de los workers; dos los desplazó este cambio y el tercero ya apuntaba a otra cosa. Se cambiaron por nombres de función.
+
+**Consecuencia para el desarrollo:** el token que guarda `hf-login.ps1` ya no lo usa ningún trabajo. Un equipo de desarrollo nuevo baja los modelos desde Configuración › Modelos, como una instalación, en vez de que el primer trabajo los descargue por su cuenta.
+
+**Lo que no se hizo y queda como propuesta:** comprobar el token contra el servidor al guardarlo, una sola vez y no en cada tecla. Atraparía un token de lectura caducado o revocado al pegarlo; los de sesión ya se atrapan sin red. No se hizo porque D-080 decidió no validar contra el servidor y cambiarlo es decisión de producto.
+
 ## D-098 — El instalador pone el plugin de Resolve, y la elevación que creíamos necesaria no lo era
 
 **Fecha:** 28 de agosto de 2026. **Estado:** hecho y compilado; falta ejecutarlo en una máquina con Resolve.

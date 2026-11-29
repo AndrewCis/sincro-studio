@@ -40,6 +40,14 @@
 export const DESKTOP_ERROR_CODES = [
   /** No hay motor local instalado en este equipo. */
   "engine_missing",
+  /**
+   * Falta en disco un modelo que el trabajo necesita (D-099).
+   *
+   * Lo nombran igual los dos workers y la guarda previa del proceso principal: el mismo vocabulario
+   * en los tres sitios, que es la regla de D-027. Hasta D-099 no existía porque un modelo ausente
+   * se bajaba solo dentro del worker; ahora los workers no salen a la red.
+   */
+  "model_not_downloaded",
   /** El acelerador se quedó sin memoria transcribiendo, después de reducir el fragmento. */
   "gpu_memory_exhausted",
   /** El acelerador se quedó sin memoria alineando; reducir el fragmento no ayuda. */

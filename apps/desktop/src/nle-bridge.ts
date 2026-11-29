@@ -10,6 +10,7 @@ import {
 } from "../../../packages/provider-contracts/src/index.js";
 import type { LocalEngineMemoryReport } from "../../../packages/providers/src/index.js";
 import type { DesktopJobProgress, DesktopJobResult, StartLocalJobRequest } from "./contracts.js";
+import { readErrorCode } from "./errors.js";
 import { SUPPORTED_LOCALES } from "./validation.js";
 
 export type NleHost = "davinci-resolve" | "adobe-premiere-pro";
@@ -190,8 +191,17 @@ function json(response: ServerResponse, statusCode: number, value: unknown): voi
   response.end(`${JSON.stringify(value)}\n`);
 }
 
+/**
+ * El texto del error, sin la etiqueta de código.
+ *
+ * El panel de Resolve enseña este texto tal cual: no traduce por código como la aplicación. Así que
+ * la etiqueta `[sincro:…]`, que en la aplicación siempre quita `readErrorCode`, aquí llegaba a la
+ * pantalla —una falta de memoria salía como «[sincro:gpu_memory_exhausted] …»—, y `errors.ts`
+ * promete que nunca se ve. Encontrado el 26 de noviembre de 2026 al llevar la guarda de modelos a
+ * `executeDesktopJob`, que es por donde entran los trabajos del panel (D-099).
+ */
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return readErrorCode(error instanceof Error ? error.message : String(error)).message;
 }
 
 function parseSrtTimestamp(value: string): number {

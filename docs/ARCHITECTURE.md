@@ -140,6 +140,10 @@ sandbox          = true
 
 Cada worker recibe una solicitud JSON Lines por stdin y devuelve progreso/resultado/error por stdout. stderr se reserva para diagnóstico. No abre un puerto de red.
 
+**Y no sale a la red, ni lleva credenciales** (D-099). Los dos workers se lanzan con el entorno de `workerEnvironment()` en `packages/providers/src/worker-environment.ts`: `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1` —el nombre antiguo, porque el motor admite un rango de `transformers` y no una versión fija— y sin `HF_TOKEN` ni `HUGGING_FACE_HUB_TOKEN`. Los pesos los descarga y verifica la aplicación con `model-core`; un worker que además consultara Hugging Face al cargar sólo podía añadir fallos, y los tres se vieron: un token de sesión caducado tumbaba los cinco modelos a la vez —el Hub lo rechaza incluso en los públicos—, sin conexión no se transcribía, y la traducción se bajaba a escondidas el modelo que faltara. Con la red cortada se comprobó que cargan del disco las dos disposiciones de caché que existen: la que deja Hugging Face (`blobs/` con enlaces) y la que deja nuestro descargador (archivos directos en `snapshots/`, más `refs/main`).
+
+Un modelo ausente sale con `code: "model_not_downloaded"` y su nombre, no con el `OSError` en inglés de `transformers`: lo convierte `workers/shared/hub.py`, que reconoce `LocalEntryNotFoundError` en la cadena de causas **por el nombre de la clase**. Las clases `Auto…` la lanzan solas; `M2M100Tokenizer`, que es concreta, no —da por opcionales los archivos que no encuentra y revienta abriendo `None`—, y por eso el traductor llama antes a `locate_on_disk`, que consulta la caché sin red con `snapshot_download(local_files_only=True)`.
+
 El worker ASR atiende una solicitud por proceso. Esto ayuda a liberar memoria al terminar incluso si una biblioteca retiene referencias internas.
 
 Un `{"type":"error"}` puede llevar además `code` y `metrics`. `code` es una cadena estable para que quien invoca distinga qué pasó sin analizar texto en español; `metrics` describe la política de memoria que se aplicó. `LocalWorkerError` en `packages/providers/src/local.ts` los expone como `code` y `workerMetrics`. Códigos vigentes:
@@ -149,6 +153,7 @@ Un `{"type":"error"}` puede llevar además `code` y `metrics`. `code` es una cad
 | `gpu_memory_exhausted` | Faltó VRAM al transcribir con todos los tamaños de fragmento de la escalera. | Los checkpoints de transcripción de cada tamaño probado. |
 | `alignment_memory_exhausted` | Faltó VRAM al alinear. El fragmento **no** se reduce: la transcripción de ese tamaño ya está completa. | La transcripción entera del bloque y lo que la alineación llevara hecho. |
 | `host_memory_exhausted` | Faltó RAM del equipo. Reducir el fragmento no lo arregla porque el fragmento se procesa en el acelerador. | Igual que el anterior; el trabajo se detiene sin reintentar. |
+| `model_not_downloaded` | Un modelo que hace falta no está en disco (D-099). No pasa por la escalera de memoria: fragmentos más cortos no lo arreglan. | Si falta el alineador, la transcripción entera; reanudar tras descargarlo repite sólo la alineación (invariante 10). |
 
 ## 3.1 Capacidades de cómputo
 
@@ -319,6 +324,10 @@ La tarifa configurada por el usuario se usa como estimación. No representa una 
 ## 7. Traducción
 
 `runDesktopTranslation` recibe cues ya compuestos y extrae sus textos. `LocalTranslationProvider` selecciona backend/modelo por perfil, par de idiomas y memoria de GPU.
+
+**El modelo tiene que estar descargado antes de empezar** (D-099). Hasta entonces el worker se bajaba solo el que faltara —hasta 16 GB dentro del trabajo, sin barra, sin reanudación y sin mirar el espacio—; sin red ya no puede. Por eso `executeDesktopJob` llama a `assertJobCanRun`, que comprueba los modelos de traducción **antes de transcribir**, también en los trabajos de Azure: la traducción es local aunque la transcripción no lo sea, y descubrirlo al final sería pagar una hora de nube para entregar la mitad. Qué modelos hacen falta lo dice `translationModelChoices`, que no reimplementa la elección: pregunta a `resolveLocalTranslationRuntime` con la memoria de ahora y devuelve grupos de los que basta con tener uno. En automático, si toca el 7B, el grupo incluye el 1.8B, porque `model_not_downloaded` está entre los códigos tras los que el automático cae al pequeño; con el perfil de calidad elegido a mano no se cae, porque quien eligió el 7B eligió esa traducción.
+
+La guarda vive en `executeDesktopJob` y no en el canal `job:start`, y eso fue parte del arreglo: el puente NLE llama a `executeDesktopJob` directamente, así que los trabajos del panel de Resolve se saltaban la comprobación de motor y modelos. Se vuelve a mirar si ya hay un trabajo después de esperar a la guarda, porque mientras se comprobaba pudo arrancar otro (invariante 9).
 
 El worker agrupa cues con contexto, pero la unidad de integridad son IDs. Un resultado sólo es válido si conserva exactamente esos IDs. Los bloques válidos quedan reanudables.
 
@@ -663,6 +672,8 @@ El trabajo terminado devuelve **dos** SRT: `srtPath` con tiempos absolutos de la
 
 El plugin es responsable de restaurar la mezcla del NLE. El bridge es responsable de transcribir, desplazar timestamps y devolver el path importable.
 
+**Un error llega al panel como texto, sin la etiqueta de código** (D-099). El panel no traduce por código, así que `errorMessage` quita el `[sincro:…]` con `readErrorCode` antes de mandarlo. Hasta entonces se veía: una falta de memoria salía en el panel como «[sincro:gpu_memory_exhausted] …». Los trabajos del panel pasan además por la misma guarda que los de la aplicación, porque la guarda vive en `executeDesktopJob` (ver §7).
+
 ### Modo motor (`--nle-engine`)
 
 La misma aplicación tiene **dos formas de arrancar**. Con el flag levanta puente, cola e IPC y **no crea ninguna `BrowserWindow`**: es lo que el plugin lanza, con `windowsHide: true`, cuando el puente no responde y el `engine.json` que el instalador dejó **junto al plugin** —en ProgramData, no en `%APPDATA%`— le dice dónde está el ejecutable.
@@ -693,7 +704,8 @@ En plataformas alternativas se usa `safeStorage`, pero esas plataformas no está
 | `SINCRO_REPO_ROOT` | desktop | Raíz de recursos. |
 | `SINCRO_UI_URL` | desktop dev | Renderer Vite. |
 | `HF_HOME` | providers | Caché compartida de modelos. |
-| `HF_TOKEN` | Hugging Face | Descarga/autorización gated. |
+| `HF_TOKEN` | CLI de desarrollo | Sólo `pnpm preflight` lo mira. La aplicación descarga con el token de Configuración › Modelos (Credential Manager), y los workers **no lo reciben**: se lanzan sin red (D-099). |
+| `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE` | workers | Los pone `workerEnvironment()` a `1`, siempre. No es configuración: quitarlos devuelve los tres fallos de D-099. |
 | `AZURE_SPEECH_*` | CLI | Credenciales/configuración Azure para herramientas internas. |
 
 Resolución FFmpeg/ffprobe: opción explícita → variable de entorno → **sidecar de `sidecars/ffmpeg/<plataforma>-<arquitectura>/`** → paquete estático local → PATH. El sidecar gana sobre los paquetes de desarrollo porque lo que lleve el instalador debe ser lo que se ejecute.

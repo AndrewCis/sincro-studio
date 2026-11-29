@@ -47,6 +47,7 @@ from shared.devices import (  # noqa: E402
     release_memory,
     select_backend,
 )
+from shared.hub import loading_from_disk  # noqa: E402
 from languages import aligner_language, language_code  # noqa: E402
 from protocol import encode_jsonl  # noqa: E402
 
@@ -456,10 +457,13 @@ def transcribe_chunks(
     # precisión como peldaño de la escalera importa el doble: el peldaño siguiente carga los mismos
     # pesos con menos bits, y no sirve de nada si los de este intento siguen ocupando la tarjeta.
     try:
-        processor = AutoProcessor.from_pretrained(model_id)
-        model = CohereAsrForConditionalGeneration.from_pretrained(
-            model_id, device_map=device_string(backend), **load_options
-        )
+        # Del disco y sólo del disco: ver `shared/hub.py`. Un modelo ausente sale con código y no
+        # como el `OSError` en inglés de `transformers`; la falta de memoria pasa intacta.
+        with loading_from_disk(model_id, WorkerFailure):
+            processor = AutoProcessor.from_pretrained(model_id)
+            model = CohereAsrForConditionalGeneration.from_pretrained(
+                model_id, device_map=device_string(backend), **load_options
+            )
         for index in range(resumed_count, len(chunks)):
             chunk = chunks[index]
             audio, sample_rate = sf.read(chunk["path"], dtype="float32")
@@ -535,10 +539,11 @@ def align_chunks(
     # reintento con fragmentos más cortos encontraría el acelerador igual de lleno y volvería a
     # morir. El `finally` es lo que hace que la reducción tenga alguna posibilidad de servir.
     try:
-        processor = AutoProcessor.from_pretrained(model_id)
-        aligner = AutoModelForTokenClassification.from_pretrained(
-            model_id, dtype=torch.float16, device_map=device_string(backend)
-        )
+        with loading_from_disk(model_id, WorkerFailure):
+            processor = AutoProcessor.from_pretrained(model_id)
+            aligner = AutoModelForTokenClassification.from_pretrained(
+                model_id, dtype=torch.float16, device_map=device_string(backend)
+            )
         for index in range(resumed_count, len(chunks)):
             chunk = chunks[index]
             text = chunk["text"].strip()

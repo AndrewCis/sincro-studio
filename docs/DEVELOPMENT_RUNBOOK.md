@@ -40,6 +40,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\hf-login.ps1
 
 Antes, aceptar en el navegador las condiciones del modelo Cohere. Usar un token de lectura y no guardarlo como credencial Git. Nunca pegar el token en un chat, issue o archivo versionado.
 
+**Un token de lectura, no el inicio de sesión con el navegador.** Ése deja un token de sesión (`hf_oauth_…`) que caduca a los 30 días y que, vencido, Hugging Face rechaza **incluso en los modelos públicos**. El 26 de noviembre de 2026 tumbó los cinco modelos a la vez (D-099).
+
+**Desde D-099 los workers no leen este token**: se lanzan sin red y cargan los modelos del disco. Lo que guarda `hf-login.ps1` sólo lo usa el CLI `hf`. Para descargar los modelos en un equipo de desarrollo nuevo, usar **Configuración › Modelos** en la aplicación, con el token pegado allí, como haría una instalación: el primer trabajo ya no los baja por su cuenta.
+
 Comprobar el entorno:
 
 ```powershell
@@ -414,10 +418,16 @@ Ejecutar `pnpm install` y `pnpm build`. El lanzador no contiene Electron ni el b
 
 ### Hugging Face devuelve 401/403
 
+Desde D-099 esto sólo puede pasar **al descargar** desde Configuración › Modelos: los trabajos ya no hablan con Hugging Face.
+
 - Aceptar el acceso al modelo Cohere con la misma cuenta.
-- Ejecutar `scripts\hf-login.ps1`.
-- Confirmar `HF_HOME` y que el token tenga lectura.
+- Pegar un token **de lectura** en Configuración › Modelos. Uno de sesión (`hf_oauth_…`) caduca a los 30 días; la aplicación lo rechaza al pegarlo.
+- Si ya había uno guardado, puede haber caducado o haberse revocado: crear otro en huggingface.co/settings/tokens.
 - No poner el token en el repositorio.
+
+### Un trabajo dice que falta un modelo
+
+Es `model_not_downloaded` (D-099). Los workers cargan sin red, así que un modelo que no está en disco ya no se baja solo dentro del trabajo: descargarlo en Configuración › Modelos. Con traducción, el trabajo lo dice **antes de empezar**, también si la transcripción es de Azure.
 
 ### No hay suficiente VRAM
 

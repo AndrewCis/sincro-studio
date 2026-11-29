@@ -3,11 +3,11 @@ import { freemem } from "node:os";
 import { resolve } from "node:path";
 import {
   detectComputeCapabilities,
-  huggingFaceCacheDirectory,
   meetsFreeMemoryRequirement,
   sampleAcceleratorMemoryMiB,
   type ComputeCapabilities
 } from "../../platform-core/src/index.js";
+import { workerEnvironment } from "./worker-environment.js";
 import {
   DEFAULT_TRANSCRIPTION_PRECISION,
   LOCAL_ENGINE_OBSERVED_RUNNING_FLOOR_MIB,
@@ -627,13 +627,8 @@ export class LocalAsrProvider implements TranscriptionProvider {
     const child = spawn(this.#options.pythonPath, [workerPath], {
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
-      env: {
-        ...process.env,
-        PYTHONUNBUFFERED: "1",
-        PYTHONIOENCODING: "utf-8",
-        PYTHONUTF8: "1",
-        HF_HOME: process.env.HF_HOME ?? huggingFaceCacheDirectory()
-      }
+      // Sin red y sin credenciales: los pesos ya están en disco y verificados (D-099).
+      env: workerEnvironment()
     });
     let stderr = "";
     let buffer = "";

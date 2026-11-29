@@ -197,6 +197,9 @@ class FakeEngine:
         # reanudando desde su checkpoint.
         self.aligned_chunks: list[int] = []
         self.released: list[str] = []
+        # Modelos que «no están en el disco»: su carga falla como falla `transformers` sin red
+        # (D-099). Vacío, que es lo normal, no cambia nada de lo que ya probaban las demás pruebas.
+        self.missing_models: set[str] = set()
 
     def check(self, stage: str, index: int, seconds: float) -> None:
         failure = self.oom(stage, index, seconds)
@@ -221,10 +224,32 @@ class FakeQuantizationConfig:
         return str(self.options.get("bnb_4bit_quant_type", "desconocida"))
 
 
+class LocalEntryNotFoundError(Exception):
+    """Mismo nombre que la de `huggingface_hub`: el worker la reconoce por el nombre, no por el texto."""
+
+
+def missing_from_cache(model_id: str) -> OSError:
+    """La forma exacta que dio `transformers` 5.14 sin red el 26 de noviembre de 2026."""
+    try:
+        try:
+            raise LocalEntryNotFoundError(
+                "Cannot find the requested files in the disk cache and outgoing traffic has been disabled."
+            )
+        except LocalEntryNotFoundError as cause:
+            raise OSError(
+                "We couldn't connect to 'https://huggingface.co' to load the files, and couldn't find "
+                f"them in the cached files. ({model_id})"
+            ) from cause
+    except OSError as error:
+        return error
+
+
 def build_transformer_classes(engine: FakeEngine) -> tuple[Any, Any, Any, Any]:
     class FakeProcessor:
         @classmethod
         def from_pretrained(cls, model_id: str) -> "FakeProcessor":
+            if model_id in engine.missing_models:
+                raise missing_from_cache(model_id)
             return cls()
 
         def __call__(

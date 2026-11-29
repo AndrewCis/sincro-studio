@@ -39,6 +39,7 @@ from shared.devices import (  # noqa: E402
     release_memory,
     select_backend,
 )
+from shared.hub import loading_from_disk, locate_on_disk  # noqa: E402
 
 PROTOCOL_OUT = sys.stdout
 sys.stdout = sys.stderr
@@ -753,10 +754,18 @@ def translate(request: dict[str, Any]) -> dict[str, Any]:
         # `get_lang_id` y Hy-MT2 en el prompt—, así que cargarlo por idioma sería repetir minutos
         # de disco y de VRAM sin ganar nada. Si la carga falla, falla el trabajo entero y el error
         # sube con su código para que el proveedor conserve su caída de modelo.
-        if backend == "m2m100":
-            model, tokenizer = load_m2m100(model_id, device, dtype)
-        else:
-            model, tokenizer = load_hy_mt2(model_id, quantization, device, dtype)
+        #
+        # Del disco y sólo del disco (`shared/hub.py`). Hasta D-099 un modelo de traducción que
+        # faltaba se bajaba aquí mismo, a escondidas: hasta 16 GB sin barra, sin reanudación y sin
+        # mirar el espacio libre. Ahora sale con código, y el perfil automático sabe caer al pequeño.
+        with loading_from_disk(model_id, WorkerFailure):
+            # Antes de cargar: `M2M100Tokenizer` no avisa de que falta el modelo, revienta abriendo
+            # `None`. Ver `locate_on_disk`.
+            locate_on_disk(model_id)
+            if backend == "m2m100":
+                model, tokenizer = load_m2m100(model_id, device, dtype)
+            else:
+                model, tokenizer = load_hy_mt2(model_id, quantization, device, dtype)
     except WorkerFailure:
         raise
     except BaseException as error:

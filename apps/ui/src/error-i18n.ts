@@ -17,6 +17,7 @@ export type ErrorUiCopy = Record<DesktopErrorCode, string>;
 
 const en: ErrorUiCopy = {
   engine_missing: "No local engine on this computer. Install it from Settings → Models.",
+  model_not_downloaded: "A model this job needs isn't downloaded on this computer. Download it from Settings → Models, where it shows as not downloaded.",
   gpu_memory_exhausted: "The accelerator ran out of memory while transcribing, even after shrinking the chunk. Close what else is using the GPU and try again.",
   alignment_memory_exhausted: "The accelerator ran out of memory while aligning. The transcription of that block is complete; a smaller chunk would not help.",
   host_memory_exhausted: "This computer ran out of RAM, not the accelerator. Close other applications and try again.",
@@ -47,6 +48,7 @@ const en: ErrorUiCopy = {
 
 const es: ErrorUiCopy = {
   engine_missing: "No se encontró el motor local en este equipo. Instálalo desde Configuración → Modelos.",
+  model_not_downloaded: "Falta en este equipo un modelo que este trabajo necesita. Descárgalo desde Configuración → Modelos, donde aparece como no descargado.",
   gpu_memory_exhausted: "El acelerador se quedó sin memoria al transcribir, incluso reduciendo el fragmento. Cierra lo que esté usando la GPU y vuelve a intentarlo.",
   alignment_memory_exhausted: "El acelerador se quedó sin memoria al alinear. La transcripción de ese bloque está completa; reducir el fragmento no ayudaría.",
   host_memory_exhausted: "Se quedó sin RAM este equipo, no el acelerador. Cierra otras aplicaciones y vuelve a intentarlo.",
@@ -77,6 +79,7 @@ const es: ErrorUiCopy = {
 
 const de: ErrorUiCopy = {
   engine_missing: "Auf diesem Computer ist keine lokale Engine installiert. Installiere sie unter Einstellungen → Modelle.",
+  model_not_downloaded: "Ein Modell, das diese Aufgabe braucht, ist auf diesem Computer nicht heruntergeladen. Lade es unter Einstellungen → Modelle herunter, wo es als nicht heruntergeladen erscheint.",
   gpu_memory_exhausted: "Dem Beschleuniger ging beim Transkribieren der Speicher aus, selbst mit kleineren Blöcken. Schließe, was sonst die GPU nutzt, und versuche es erneut.",
   alignment_memory_exhausted: "Dem Beschleuniger ging beim Ausrichten der Speicher aus. Die Transkription dieses Blocks ist vollständig; ein kleinerer Block würde nicht helfen.",
   host_memory_exhausted: "Diesem Computer ging der Arbeitsspeicher aus, nicht dem Beschleuniger. Schließe andere Anwendungen und versuche es erneut.",
@@ -107,6 +110,7 @@ const de: ErrorUiCopy = {
 
 const fr: ErrorUiCopy = {
   engine_missing: "Aucun moteur local sur cet ordinateur. Installe-le depuis Paramètres → Modèles.",
+  model_not_downloaded: "Un modèle nécessaire à cette tâche n’est pas téléchargé sur cet ordinateur. Télécharge-le depuis Paramètres → Modèles, où il apparaît comme non téléchargé.",
   gpu_memory_exhausted: "L'accélérateur a manqué de mémoire pendant la transcription, même en réduisant le bloc. Ferme ce qui utilise le GPU et réessaie.",
   alignment_memory_exhausted: "L'accélérateur a manqué de mémoire pendant l'alignement. La transcription de ce bloc est complète ; un bloc plus petit n'y changerait rien.",
   host_memory_exhausted: "C'est la mémoire vive de cet ordinateur qui a manqué, pas celle de l'accélérateur. Ferme d'autres applications et réessaie.",
@@ -137,6 +141,7 @@ const fr: ErrorUiCopy = {
 
 const it: ErrorUiCopy = {
   engine_missing: "Su questo computer non c'è un motore locale. Installalo da Impostazioni → Modelli.",
+  model_not_downloaded: "Un modello necessario per questo lavoro non è scaricato su questo computer. Scaricalo da Impostazioni → Modelli, dove compare come non scaricato.",
   gpu_memory_exhausted: "L'acceleratore ha esaurito la memoria durante la trascrizione, anche riducendo il blocco. Chiudi ciò che sta usando la GPU e riprova.",
   alignment_memory_exhausted: "L'acceleratore ha esaurito la memoria durante l'allineamento. La trascrizione di quel blocco è completa; un blocco più piccolo non aiuterebbe.",
   host_memory_exhausted: "È finita la RAM di questo computer, non quella dell'acceleratore. Chiudi altre applicazioni e riprova.",
@@ -167,6 +172,7 @@ const it: ErrorUiCopy = {
 
 const pt: ErrorUiCopy = {
   engine_missing: "Não há motor local neste computador. Instala-o em Definições → Modelos.",
+  model_not_downloaded: "Falta neste computador um modelo de que este trabalho precisa. Descarrega-o em Definições → Modelos, onde aparece como não descarregado.",
   gpu_memory_exhausted: "O acelerador ficou sem memória a transcrever, mesmo reduzindo o bloco. Fecha o que estiver a usar a GPU e tenta de novo.",
   alignment_memory_exhausted: "O acelerador ficou sem memória a alinhar. A transcrição desse bloco está completa; um bloco mais pequeno não ajudaria.",
   host_memory_exhausted: "Foi a RAM deste computador que acabou, não a do acelerador. Fecha outras aplicações e tenta de novo.",
@@ -197,6 +203,7 @@ const pt: ErrorUiCopy = {
 
 const ja: ErrorUiCopy = {
   engine_missing: "このコンピューターにローカルエンジンがありません。設定 → モデル からインストールしてください。",
+  model_not_downloaded: "この作業に必要なモデルがこのコンピューターにダウンロードされていません。設定 → モデル でダウンロードしてください（未ダウンロードと表示されています）。",
   gpu_memory_exhausted: "文字起こし中にアクセラレーターのメモリが不足しました。分割を小さくしても足りません。GPU を使っている他のものを閉じて、もう一度お試しください。",
   alignment_memory_exhausted: "整列中にアクセラレーターのメモリが不足しました。そのブロックの文字起こしは完了しています。分割を小さくしても解決しません。",
   host_memory_exhausted: "不足したのはアクセラレーターではなく、このコンピューターのメインメモリです。他のアプリケーションを閉じて、もう一度お試しください。",
@@ -227,6 +234,7 @@ const ja: ErrorUiCopy = {
 
 const ko: ErrorUiCopy = {
   engine_missing: "이 컴퓨터에 로컬 엔진이 없습니다. 설정 → 모델에서 설치하세요.",
+  model_not_downloaded: "이 작업에 필요한 모델이 이 컴퓨터에 다운로드되어 있지 않습니다. 설정 → 모델에서 다운로드하세요. 다운로드되지 않음으로 표시되어 있습니다.",
   gpu_memory_exhausted: "전사 중에 가속기 메모리가 부족했습니다. 조각을 줄여도 마찬가지입니다. GPU를 쓰는 다른 프로그램을 닫고 다시 시도하세요.",
   alignment_memory_exhausted: "정렬 중에 가속기 메모리가 부족했습니다. 그 블록의 전사는 이미 끝났고, 조각을 줄여도 해결되지 않습니다.",
   host_memory_exhausted: "가속기가 아니라 이 컴퓨터의 RAM이 부족했습니다. 다른 프로그램을 닫고 다시 시도하세요.",
@@ -257,6 +265,7 @@ const ko: ErrorUiCopy = {
 
 const zh: ErrorUiCopy = {
   engine_missing: "这台电脑上没有本地引擎。请在 设置 → 模型 中安装。",
+  model_not_downloaded: "这台电脑上没有下载此任务所需的模型。请在 设置 → 模型 中下载，它会显示为未下载。",
   gpu_memory_exhausted: "转录时加速器显存不足，即便缩小分块也一样。请关闭其他占用 GPU 的程序后重试。",
   alignment_memory_exhausted: "对齐时加速器显存不足。该分块的转录已经完成，缩小分块也无济于事。",
   host_memory_exhausted: "不足的是这台电脑的内存，不是加速器的显存。请关闭其他程序后重试。",

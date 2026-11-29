@@ -1,13 +1,14 @@
 # Pruebas y validación
 
-Última ejecución completa: **16 de agosto de 2026**.
+Última ejecución completa: **26 de noviembre de 2026** (D-099).
 
 ## Resultado de la suite
 
 ```text
+pnpm lint          PASS — nada que señalar, 254 archivos
 pnpm check         PASS
-pnpm test          PASS — 594 TypeScript: 593 pasan, 1 saltada
-pnpm test:python   PASS — 117/117 Python (20 + 90 + 7 en tres grupos)
+pnpm test          PASS — 1086 TypeScript: 1085 pasan, 1 saltada
+pnpm test:python   PASS — 177/177 Python (29 + 92 + 56 en tres grupos)
 pnpm build         PASS
 ```
 
@@ -29,6 +30,7 @@ Estas pruebas no equivalen a ejecutar Cohere/Qwen/Hy-MT2 completos ni a consumir
 | `qc-report-ui.test.ts` | que los nueve idiomas tengan todas las claves, que la insignia del cue y el reporte publiquen el mismo límite y la misma severidad, y que exportar no reviente en ningún idioma | Unitaria pura |
 | `ipc-wiring.test.ts` | que cada método declarado en `SincroDesktopApi` esté implementado en el puente y registrado en el proceso principal: un método declarado y no registrado es un botón que revienta al pulsarlo | Unitaria sobre las cuatro esquinas |
 | `job-log.test.ts` | redacción al escribir, rotación con techo, y que un log truncado a mitad siga siendo legible | Unitaria sobre archivos temporales |
+| `offline-workers.test.ts` | D-099: que los dos workers **nazcan** sin red y sin el token aunque el proceso principal lo tenga —se comprueba lo que recibe el proceso hijo, no leyendo el código—; que el automático caiga al 1.8B si el 7B no está, con su motivo verdadero, y que el perfil de calidad no lo haga; que la guarda de traducción nunca bloquee un modelo que el selector usaría, en todas las combinaciones de perfil, memoria e idioma; y que la guarda viva en `executeDesktopJob`, por donde pasa también el puente NLE | Workers falsos en Node + lectura de `main.ts` |
 | `app-version.test.ts` | que se pueda saber con qué compilación pasó lo que pasó: la versión en la cabecera del registro exportado y arriba, obligatoria en la firma de `formatJobLogForExport`, salida de `app.getVersion()` y no escrita a mano, pintada al pie de Configuración junto a los dos botones de soporte, presente en el diagnóstico y con marcador `{v}` en los nueve idiomas | Archivo temporal real + lectura de las cuatro esquinas |
 | `job-store-migrations.test.ts` | versión de esquema, copia previa, orden bloqueo→copia→migración, rechazo de una base más nueva e idempotencia | Bases SQLite temporales reales, no dobles |
 | `translation-core.test.ts` | que la traducción abra la separación recortando el OUT y avise cuando no puede | Unitaria pura |
@@ -100,6 +102,15 @@ El recuento incluye casos generados y parametrizados; por eso contar sólo llama
 - parser conserva cardinalidad, orden y Unicode;
 - prompt con contexto e IDs;
 - checkpoint completo evita cargar el modelo.
+
+### Sin red — D-099
+
+- `workers/shared/tests/test_hub.py`: reconoce un modelo ausente por la clase de la causa y no por el texto; un `OSError` cualquiera —un peso corrupto, un disco que no deja leer— **no** es un modelo ausente; la causa, que habla de «disk cache», no se confunde con falta de memoria; y una prueba que carga `transformers` de verdad en un subproceso sin red sobre una caché vacía, que es la que vería romperse el reconocimiento con una versión nueva de la biblioteca.
+- `workers/local-asr/tests/test_worker_offline.py`: con el motor falso, un modelo de transcripción ausente sale con `model_not_downloaded` sin pasar por la escalera de memoria, y un alineador ausente **conserva la transcripción** entera en su checkpoint (invariante 10).
+- `workers/translator/tests/test_worker_offline.py`: el `worker.py` real sobre una caché vacía contesta `model_not_downloaded` y no baja nada. Es la prueba que destapó que `M2M100Tokenizer` no avisa por su cuenta y revienta abriendo `None`.
+- En `model-download.test.ts`: un token guardado y rechazado nombra caducidad y condiciones en vez de pedir que se pegue uno, y un token de sesión se reconoce. En `nle-bridge.test.ts`: el panel recibe el texto del error sin la etiqueta `[sincro:…]`.
+
+Las cuatro piezas centrales se comprobaron además por mutación: quitando `HF_HUB_OFFLINE`, el reintento por modelo ausente, la limpieza de la etiqueta en el puente o la distinción del token guardado, la suite falla (3, 1, 1 y 1 pruebas).
 
 ## Regresiones de interfaz protegidas
 
@@ -293,6 +304,19 @@ son los mismos 17 de velocidad de lectura que encontró el control externo. Ver 
 
 Lo que esto **no** demuestra: WER medido, acentos no estadounidenses, varios hablantes, música o
 ruido de fondo, duraciones largas. Es una primera medición, no una validación.
+
+### Sin red y con un token caducado — 26 de noviembre de 2026
+
+La caché de desarrollo conservaba un token de sesión de Hugging Face caducado el 20 de septiembre, el que había tumbado los cinco modelos (D-099). Sin tocarlo, y con los workers ya sin red:
+
+```text
+Transcripción  30 s de kakao-10m   9 cues en 39 s   «En el Ecuador tenemos un serio problema.»
+Traducción     ES→EN, Hy-MT2 1.8B  2 cues en 29 s   «In Ecuador, we have a serious problem.»
+```
+
+Los 9 cues y la primera frase son los mismos que midió D-079 en agosto: el resultado no cambia por cargar del disco.
+
+Los cinco modelos de este equipo los bajó Hugging Face, así que eso no decía nada de una instalación, cuyos modelos baja nuestro descargador con otra disposición. Se bajó con `fetchModel` un modelo público de prueba de 27 MiB y cargó sin red por las cuatro vías que usan los workers: `snapshot_download(local_files_only)`, `AutoTokenizer`, una clase concreta de tokenizador y `AutoModel` con pesos.
 
 ### Traducción ES→EN, RTX 3070
 

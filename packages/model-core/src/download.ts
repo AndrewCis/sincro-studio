@@ -70,7 +70,20 @@ export interface DownloadResult {
  * falla. Sin este mensaje, lo que se ve es `HTTP 401 al descargar model.safetensors`, que cualquiera
  * lee como «se cayó internet» y reintenta para siempre.
  */
-export function accessDeniedMessage(repository: string): string {
+export function accessDeniedMessage(repository: string, tokenSent = false): string {
+  /**
+   * Con un token ya guardado, la frase de siempre mandaba a pegar un token: el que la persona ya
+   * había pegado. Ahí las causas son otras —que el token caducó o se revocó, o que la cuenta todavía
+   * no aceptó las condiciones de este modelo en concreto— y hay que nombrarlas, porque cada una se
+   * arregla en un sitio distinto. Encontrado el 26 de noviembre de 2026 con un token de OAuth
+   * vencido hacía 68 días (D-099).
+   */
+  if (tokenSent) {
+    return `Hugging Face no aceptó el token guardado para ${repository}. O tu cuenta todavía no aceptó `
+      + `las condiciones del modelo —entra en huggingface.co/${repository} y acéptalas—, o el token `
+      + `caducó o se revocó: crea uno de lectura en huggingface.co/settings/tokens y pégalo en `
+      + `Configuración → Modelos.`;
+  }
   return `${repository} es un modelo restringido: su autor exige aceptar las condiciones. `
     + `Entra en huggingface.co/${repository} con una cuenta gratuita, acepta las condiciones `
     + `—la aprobación es automática— y pega un token de lectura en Configuración → Modelos.`;
@@ -88,6 +101,21 @@ export function looksLikeHuggingFaceToken(value: string): boolean {
   const limpio = value.trim();
   if (limpio.length < 20) return false;
   return /^hf_[A-Za-z0-9]+$/u.test(limpio);
+}
+
+/**
+ * ¿Es un token de **sesión** de Hugging Face y no uno de lectura?
+ *
+ * Es lo que deja el inicio de sesión con el navegador: `hf_oauth_` seguido de un JWT. Caduca a los
+ * treinta días —el que se encontró el 26 de noviembre de 2026 había vencido hacía 68— y, vencido,
+ * el Hub lo rechaza en todo, también en los modelos públicos (D-099).
+ *
+ * `looksLikeHuggingFaceToken` ya lo rechaza, porque lleva puntos. Esto existe para **decir por
+ * qué**: el mensaje genérico —«los tokens de lectura empiezan por hf_»— confundía justo en este
+ * caso, porque éste también empieza por `hf_`.
+ */
+export function looksLikeHuggingFaceSessionToken(value: string): boolean {
+  return value.trim().startsWith("hf_oauth_");
 }
 
 export class ModelDownloadError extends Error {
@@ -170,7 +198,7 @@ async function fetchListing(
     ...(signal ? { signal } : {})
   }).catch(() => null);
   if (response && (response.status === 401 || response.status === 403)) {
-    throw new ModelDownloadError(accessDeniedMessage(descriptor.repository), "access_denied");
+    throw new ModelDownloadError(accessDeniedMessage(descriptor.repository, Boolean(source.token)), "access_denied");
   }
   if (!response || !response.ok) {
     throw new ModelDownloadError(
@@ -316,7 +344,7 @@ export async function resolveRevision(
   const url = `${source.baseUrl.replace(/\/+$/u, "")}/api/models/${repository}/revision/${reference}`;
   const response = await request(url, { headers, ...(signal ? { signal } : {}) }).catch(() => null);
   if (response && (response.status === 401 || response.status === 403)) {
-    throw new ModelDownloadError(accessDeniedMessage(repository), "access_denied");
+    throw new ModelDownloadError(accessDeniedMessage(repository, Boolean(source.token)), "access_denied");
   }
   if (!response || !response.ok) {
     throw new ModelDownloadError(
@@ -412,7 +440,7 @@ export async function downloadModel(
       // El nombre del repositorio sólo se conoce aquí, y sin él el mensaje no sirve de nada: lo que
       // hay que hacer depende de CUÁL es el modelo cerrado.
       if (error instanceof ModelDownloadError && error.code === "access_denied") {
-        throw new ModelDownloadError(accessDeniedMessage(descriptor.repository), "access_denied");
+        throw new ModelDownloadError(accessDeniedMessage(descriptor.repository, Boolean(source.token)), "access_denied");
       }
       throw error;
     });

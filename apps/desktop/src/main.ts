@@ -21,6 +21,7 @@ import {
   freeDiskBytes,
   HUGGING_FACE_SOURCE,
   inspectModelCatalog,
+  looksLikeHuggingFaceSessionToken,
   looksLikeHuggingFaceToken,
   missingRequiredModels,
   planModelDownloads,
@@ -56,6 +57,11 @@ import {
   localEngineMemoryReport,
   type LocalEngineMemoryReport
 } from "../../../packages/providers/src/local.js";
+import {
+  translationMemoryFromCapabilities,
+  translationModelChoices
+} from "../../../packages/providers/src/translation.js";
+import { transcriptionLocaleToTranslationLanguage } from "../../../packages/translation-core/src/index.js";
 import {
   DEFAULT_SUBTITLE_CONFIG,
   evaluateQc,
@@ -105,6 +111,7 @@ import type {
 import { conformStudioSession } from "./conform-job.js";
 import { createDiagnosticReport, validateDiagnosticRequest } from "./diagnostics.js";
 import { finalizeDesktopExport } from "./export-job.js";
+import { translationTargetsOf } from "./translation-targets.js";
 import {
   JobLog,
   formatJobLogForExport,
@@ -476,13 +483,7 @@ async function runAutomaticRetention(): Promise<void> {
 async function assertLocalEngineReady(): Promise<void> {
   // El motor primero: sin intérprete el trabajo moriría dentro del proveedor con un `spawn ENOENT`,
   // que no le dice nada a nadie. Con modelos descargados y Python ausente pasaba exactamente eso.
-  const runtimeDirectory = pythonRuntimeCandidates().at(-1)!;
-  const runtime = await inspectPythonRuntime(runtimeDirectory);
-  if (runtime.status !== "ready") {
-    throw new Error(
-      `${runtime.detail} Instálalo desde Configuración → Modelos, o usa Azure Speech.`
-    );
-  }
+  await assertPythonRuntimeReady(", o usa Azure Speech");
 
   // La RAM del host, no sólo la del acelerador: un fallo real demostró que es el recurso que
   // primero se agota al cargar los pesos.
@@ -494,7 +495,9 @@ async function assertLocalEngineReady(): Promise<void> {
   const missing = missingRequiredModels(states);
   if (missing.length > 0) {
     const names = missing.map((state) => state.descriptor.repository).join(", ");
-    throw new Error(
+    // Con código desde D-099: hasta entonces este mensaje salía en español en las nueve interfaces.
+    throw sincroError(
+      "model_not_downloaded",
       `Faltan modelos para transcribir en este equipo (${names}). `
       + "Descárgalos desde Configuración → Modelos, o usa Azure Speech."
     );
@@ -510,6 +513,78 @@ async function assertLocalEngineReady(): Promise<void> {
       );
     }
   }
+}
+
+/**
+ * El intérprete del motor local. Lo necesitan transcribir en local **y traducir**, que es local
+ * aunque la transcripción venga de Azure.
+ *
+ * `alternativa` completa la frase con lo que cada llamante puede ofrecer en su lugar.
+ */
+async function assertPythonRuntimeReady(alternativa: string): Promise<void> {
+  const runtimeDirectory = pythonRuntimeCandidates().at(-1)!;
+  const runtime = await inspectPythonRuntime(runtimeDirectory);
+  if (runtime.status !== "ready") {
+    // Con código desde D-099, como el mismo fallo cuando lo encuentra `local-job.ts`.
+    throw sincroError("engine_missing", `${runtime.detail} Instálalo desde Configuración → Modelos${alternativa}.`);
+  }
+}
+
+/**
+ * Los modelos de traducción que pide el trabajo, en disco **antes de empezar** (D-099).
+ *
+ * Hasta D-099 no hacía falta mirarlo: el worker se bajaba solo el modelo que faltara —hasta
+ * 16 GB, sin barra y sin reanudación—. Sin red ya no puede, y enterarse al llegar a la traducción
+ * sería enterarse después de horas de transcripción, o **después de pagarle a Azure** por ella.
+ *
+ * Qué modelo toca lo decide `translationModelChoices`, que pregunta al mismo selector que usará el
+ * proveedor: con la memoria de ahora, que es la que habrá al traducir porque la transcripción suelta
+ * la GPU antes. En automático vale cualquiera de los dos Hy-MT2 si el grande cabe, porque el
+ * proveedor cae al pequeño cuando el grande falta.
+ */
+async function assertTranslationModelsReady(request: ReturnType<typeof validateStartLocalJobRequest>): Promise<void> {
+  const targets = translationTargetsOf(request);
+  if (targets.length === 0) return;
+  const capabilities = await detectComputeCapabilities().catch(() => null);
+  const choices = translationModelChoices(
+    request.translationProfile ?? "auto",
+    transcriptionLocaleToTranslationLanguage(request.locale),
+    targets,
+    translationMemoryFromCapabilities(capabilities)
+  );
+  const present = new Set(
+    (await inspectModelCatalog(modelCacheRoot()))
+      .filter((state) => state.status === "ready")
+      .map((state) => state.descriptor.repository)
+  );
+  const missing = choices.filter((group) => !group.some((repository) => present.has(repository)));
+  if (missing.length > 0) {
+    const names = missing.map((group) => group.join(" o ")).join(", ");
+    throw sincroError(
+      "model_not_downloaded",
+      `Para traducir este trabajo hace falta ${names}, y no está descargado en este equipo. `
+      + "Descárgalo desde Configuración → Modelos, o quita la traducción de este trabajo."
+    );
+  }
+}
+
+/**
+ * Todo lo que un trabajo necesita antes de empezar, **venga de donde venga**.
+ *
+ * Vive dentro de `executeDesktopJob` y no en el canal `job:start`, y eso es el arreglo. Hasta D-099
+ * estaba en el canal, y el puente NLE llama a `executeDesktopJob` directamente: un trabajo lanzado
+ * desde el panel de Resolve se saltaba la guarda que el comentario de `assertLocalEngineReady` decía
+ * que lo protegía, y moría dentro del worker sin modelos.
+ */
+async function assertJobCanRun(request: ReturnType<typeof validateStartLocalJobRequest>): Promise<void> {
+  if (request.provider === "local") {
+    await assertLocalEngineReady();
+  } else if (translationTargetsOf(request).length > 0) {
+    // Azure con traducción: la transcripción es de pago y la traducción, local. Sin motor, el
+    // trabajo pagaría una hora de nube para entregar la mitad de lo pedido.
+    await assertPythonRuntimeReady(", o quita la traducción de este trabajo");
+  }
+  await assertTranslationModelsReady(request);
 }
 
 function timestamp(): string {
@@ -561,6 +636,10 @@ async function executeDesktopJob(
 ) {
   if (controllers.size > 0) throw sincroError("job_already_running", "Ya hay un trabajo en curso.");
   const request = validateStartLocalJobRequest(value);
+  await assertJobCanRun(request);
+  // Se vuelve a mirar después de esperar: mientras se comprobaban motor y modelos pudo arrancar otro
+  // trabajo, y con una sola mirada al principio los dos la habrían pasado (invariante 9).
+  if (controllers.size > 0) throw sincroError("job_already_running", "Ya hay un trabajo en curso.");
   const jobId = randomUUID();
   const controller = new AbortController();
   controllers.set(jobId, controller);
@@ -1678,6 +1757,13 @@ function registerIpc(): void {
 
   ipcMain.handle("models:set-token", async (_event, value: unknown): Promise<DesktopHuggingFaceTokenStatus> => {
     const token = typeof value === "string" ? value.trim() : "";
+    if (looksLikeHuggingFaceSessionToken(token)) {
+      throw new Error(
+        "Ése es un token de sesión de Hugging Face: caduca a los 30 días y, vencido, deja de "
+        + "funcionar hasta con los modelos públicos. Crea uno de lectura en "
+        + "huggingface.co/settings/tokens y pégalo aquí."
+      );
+    }
     if (!looksLikeHuggingFaceToken(token)) {
       throw new Error(
         "Eso no parece un token de Hugging Face. Los tokens de lectura empiezan por «hf_» y se crean "
@@ -2059,7 +2145,7 @@ function registerIpc(): void {
     await shell.openExternal(allowedExternalUrl(value));
   });
   ipcMain.handle("job:start", async (event, value: unknown) => {
-    if ((value as { provider?: unknown } | null)?.provider === "local") await assertLocalEngineReady();
+    // La guarda vive dentro de `executeDesktopJob`, que es por donde pasa también el puente NLE.
     return executeDesktopJob(value, (update) => event.sender.send("job:progress", update));
   });
   ipcMain.handle("job:cancel", (_event, jobId: unknown) => {

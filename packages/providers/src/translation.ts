@@ -2,11 +2,11 @@ import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import {
   detectComputeCapabilities,
-  huggingFaceCacheDirectory,
   sampleAcceleratorMemoryMiB,
   type ComputeBackend,
   type ComputeCapabilities
 } from "../../platform-core/src/index.js";
+import { workerEnvironment } from "./worker-environment.js";
 import type {
   LocalTranslationProfile,
   TranslationLanguage
@@ -178,7 +178,15 @@ const HY_MT2_LANGUAGES = new Set<TranslationLanguage>([
 
 const AUTOMATIC_QUALITY_TOTAL_MIB = 7_500;
 const AUTOMATIC_QUALITY_FREE_MIB = 6_000;
-const AUTOMATIC_RETRY_CODES = new Set(["translation_oom", "quantization_unavailable"]);
+/**
+ * Los fallos del 7B tras los que el perfil automático sigue con el 1.8B.
+ *
+ * `model_not_downloaded` entra con D-099. Antes no hacía falta porque el 7B que faltaba se bajaba
+ * solo, a escondidas; con el worker sin red, quien tenga sólo el pequeño y una GPU grande vería el
+ * automático elegir el 7B y fallar. Cuesta unos cinco segundos —el fallo llega al buscar el primer
+ * archivo, antes de tocar la GPU— y deja al automático hacer lo que su nombre promete.
+ */
+const AUTOMATIC_RETRY_CODES = new Set(["translation_oom", "quantization_unavailable", "model_not_downloaded"]);
 
 class TranslationWorkerError extends Error {
   readonly code: string | null;
@@ -291,6 +299,38 @@ export function resolveLocalTranslationRuntime(
 }
 
 /**
+ * Qué modelos de traducción tiene que haber en disco para que una petición pueda salir (D-099).
+ *
+ * Existe para comprobarlo **antes de empezar**. Con el worker sin red, un modelo ausente ya no se
+ * baja solo, y descubrirlo al llegar a la traducción es descubrirlo después de horas de
+ * transcripción —o después de pagarle a Azure por ella—.
+ *
+ * Devuelve grupos de alternativas: de cada grupo basta con tener **uno**. No reimplementa la
+ * elección: pregunta a `resolveLocalTranslationRuntime`, que es quien decide de verdad, y sólo
+ * añade lo que hace el reintento de `#runGroup` —en automático, si toca el 7B y no está, se sigue
+ * con el 1.8B—. Dos sitios que decidieran por separado qué modelo se usa acabarían contestando
+ * distinto, y la guarda bloquearía un trabajo que habría salido, o dejaría pasar uno que no.
+ *
+ * Los grupos repetidos se quitan: diez idiomas con el mismo modelo son una sola comprobación.
+ */
+export function translationModelChoices(
+  profile: LocalTranslationProfile,
+  sourceLanguage: TranslationLanguage,
+  targetLanguages: readonly TranslationLanguage[],
+  gpuMemory: GpuMemoryInfo | null
+): string[][] {
+  const groups = new Map<string, string[]>();
+  for (const target of targetLanguages) {
+    const runtime = resolveLocalTranslationRuntime(profile, sourceLanguage, target, gpuMemory);
+    const group = profile === "auto" && runtime.model === HY_MT2_QUALITY_MODEL
+      ? [HY_MT2_QUALITY_MODEL, HY_MT2_FAST_MODEL]
+      : [runtime.model];
+    groups.set(group.join("|"), group);
+  }
+  return [...groups.values()];
+}
+
+/**
  * Model selection needs both figures. A backend that cannot report them yields null, which the
  * selector reads as "no measured headroom" and answers with the smaller model.
  */
@@ -376,13 +416,8 @@ export class LocalTranslationProvider {
     const child = spawn(this.#options.pythonPath, [workerPath], {
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
-      env: {
-        ...process.env,
-        PYTHONUNBUFFERED: "1",
-        PYTHONIOENCODING: "utf-8",
-        PYTHONUTF8: "1",
-        HF_HOME: process.env.HF_HOME ?? huggingFaceCacheDirectory()
-      }
+      // Sin red y sin credenciales (D-099): un modelo que falte ya no se baja aquí a escondidas.
+      env: workerEnvironment()
     });
     let stderr = "";
     let buffer = "";
@@ -592,10 +627,15 @@ export class LocalTranslationProvider {
       ) {
         throw error;
       }
+      // Dos causas, dos frases: «la GPU no pudo» ante un modelo que ni está descargado mandaría a la
+      // persona a liberar memoria de una tarjeta que no tiene nada que ver.
+      const missing = error.code === "model_not_downloaded";
       const notice: TranslationProgress = {
         stage: "loading",
         fraction: null,
-        detail: "La GPU no pudo cargar Hy-MT2 7B; continuando con Hy-MT2 1.8B."
+        detail: missing
+          ? "Hy-MT2 7B no está descargado en este equipo; continuando con Hy-MT2 1.8B."
+          : "La GPU no pudo cargar Hy-MT2 7B; continuando con Hy-MT2 1.8B."
       };
       const only = languages.length === 1 ? languages[0] : undefined;
       if (only) notice.targetLanguage = only;
@@ -611,7 +651,9 @@ export class LocalTranslationProvider {
         request,
         languages,
         fallbackRuntime,
-        "Hy-MT2 7B no pudo cargarse de forma segura; se utilizó Hy-MT2 1.8B.",
+        missing
+          ? "Hy-MT2 7B no está descargado; se utilizó Hy-MT2 1.8B."
+          : "Hy-MT2 7B no pudo cargarse de forma segura; se utilizó Hy-MT2 1.8B.",
         backend
       );
     }

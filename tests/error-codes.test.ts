@@ -122,7 +122,9 @@ test("todo código declarado se lanza desde algún sitio", async () => {
   );
   const todo = fuentes.join("\n");
   for (const codigo of DESKTOP_ERROR_CODES) {
-    const lanzado = todo.includes(`sincroError("${codigo}"`);
+    // Con espacio libre tras el paréntesis: un `sincroError(` partido en dos líneas también lanza.
+    // Buscar el texto literal en una sola línea fallaba en falso por formato (D-099).
+    const lanzado = new RegExp(`sincroError\\(\\s*"${codigo}"`, "u").test(todo);
     // Los del worker no se escriben a mano: llegan por `errorCodeFromWorker`.
     const delWorker = ["gpu_memory_exhausted", "alignment_memory_exhausted", "host_memory_exhausted", "translation_oom", "quantization_unavailable"];
     assert.ok(lanzado || delWorker.includes(codigo), `${codigo} no lo lanza nadie`);

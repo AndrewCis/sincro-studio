@@ -11,6 +11,7 @@ import {
   fetchModel,
   fileUrl,
   listingUrl,
+  looksLikeHuggingFaceSessionToken,
   looksLikeHuggingFaceToken,
   ModelDownloadError,
   parseRemoteListing,
@@ -352,6 +353,51 @@ test("con el token guardado, el mismo modelo restringido se descarga entero", as
     server.close();
     await rm(cacheRoot, { recursive: true, force: true });
   }
+});
+
+test("con un token guardado que no sirve, no se pide pegar un token: se dice por qué falló", async () => {
+  /**
+   * D-099. La frase de siempre —«es un modelo restringido… pega un token»— le pedía a la persona el
+   * token que ya había pegado. Con uno guardado y rechazado las causas son otras: que caducó o se
+   * revocó, o que su cuenta no aceptó las condiciones de **este** modelo. Cada una se arregla en un
+   * sitio distinto, y el mensaje tiene que nombrar los dos.
+   */
+  const { server, baseUrl } = await startServer({ gated: true });
+  const cacheRoot = await mkdtemp(join(tmpdir(), "sincro-token-rechazado-"));
+  try {
+    const error = await fetchModel(DESCRIPTOR, {
+      cacheRoot,
+      source: { baseUrl, token: "hf_untokenquenoeseldelservidor" }
+    }).then(() => null, (reason: unknown) => reason);
+    assert.ok(error instanceof ModelDownloadError, `se esperaba un ModelDownloadError y llego ${error}`);
+    assert.equal(error.code, "access_denied");
+    assert.match(error.message, /token guardado/u, "tiene que reconocer que ya hay un token");
+    assert.match(error.message, /caduc/u, "y nombrar la caducidad");
+    assert.match(error.message, /condiciones/u, "y las condiciones del modelo, que es la otra causa");
+    assert.match(error.message, /settings\/tokens/u, "y dónde se crea uno nuevo");
+    assert.doesNotMatch(error.message, /su autor exige/u, "ésa es la frase para quien no tiene token");
+  } finally {
+    server.close();
+    await rm(cacheRoot, { recursive: true, force: true });
+  }
+});
+
+test("un token de sesión se reconoce y se dice por qué no sirve", () => {
+  /**
+   * El que tumbó los cinco modelos el 26 de noviembre de 2026 era de éstos: `hf_oauth_` y un JWT,
+   * lo que deja el inicio de sesión con el navegador. Caduca a los 30 días y, vencido, Hugging Face
+   * lo rechaza hasta en los modelos públicos.
+   *
+   * `looksLikeHuggingFaceToken` ya lo rechazaba, por los puntos. Lo que faltaba era decir por qué: el
+   * mensaje genérico —«los tokens de lectura empiezan por hf_»— confundía justo aquí, porque éste
+   * también empieza por `hf_`.
+   */
+  const sesion = "hf_oauth_eyJhbGciOiJFZERTQSJ9.eyJleHAiOjE3NTgzMzg3MjR9.firma-de-mentira";
+  assert.equal(looksLikeHuggingFaceSessionToken(sesion), true);
+  assert.equal(looksLikeHuggingFaceSessionToken(`  ${sesion}
+`), true, "pegado con espacios");
+  assert.equal(looksLikeHuggingFaceToken(sesion), false, "y no se acepta como token de lectura");
+  assert.equal(looksLikeHuggingFaceSessionToken("hf_abcdefghijklmnopqrstuvwx"), false, "uno de lectura no es de sesión");
 });
 
 test("un token a medias se rechaza al escribirlo, no con un 401 media hora despues", () => {

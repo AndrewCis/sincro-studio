@@ -64,7 +64,9 @@ export function selectPythonRuntime(
  * Paquetes sin los que el worker no arranca. Se comprueban por nombre de importación.
  *
  * `accelerate` no estaba, y hacía falta: los dos modelos se cargan con `device_map`
- * (`workers/local-asr/worker.py:461` y `:540`, `workers/translator/worker.py:130`) y transformers
+ * (`transcribe_chunks` y `align_chunks` en `workers/local-asr/worker.py`, `load_hy_mt2` en
+ * `workers/translator/worker.py`; por nombre y no por línea, que la del traductor ya se había
+ * quedado apuntando a otra cosa) y transformers
  * exige `accelerate` para eso. Sin él, el motor se declaraba **listo** y reventaba al cargar el
  * primer modelo, que es media hora más tarde y con toda la instalación hecha.
  *
