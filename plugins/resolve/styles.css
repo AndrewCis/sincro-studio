@@ -143,7 +143,7 @@ header strong,header small { display:block; } header strong { font-family:Georgi
 .traducir > summary { display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none;font-size:11px;color:#c3cfc6; }
 .traducir > summary::-webkit-details-marker { display:none; }
 .traducir > summary svg { width:13px;height:13px;flex:none;fill:none;stroke:var(--green);stroke-width:2;stroke-linecap:round;stroke-linejoin:round; }
-.traducir > summary b { margin-left:auto;color:var(--ink);font-weight:650;text-transform:uppercase; }
+.traducir > summary b { margin-left:auto;color:var(--ink);font-weight:650; }
 .traducir[open] > summary { margin-bottom:9px; }
 .chips { display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px; }
 .chips:empty { display:none; }
