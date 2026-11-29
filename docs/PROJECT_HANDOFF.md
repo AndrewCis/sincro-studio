@@ -211,6 +211,7 @@ Detalles de integridad:
 - Traduce hasta ocho cues por bloque con contexto adyacente.
 - Exige JSON con los mismos IDs.
 - Si la estructura falla, divide el bloque y reintenta.
+- Un cue que queda suelto se traduce **sin contexto**, se limpia y se comprueba; si lo que vuelve no es creíble, el idioma falla con su motivo en vez de entregar frases de otros cues. Con contexto, Hy-MT2-7B copiaba o traducía a los vecinos: 542 cues para 139 en una prueba real; sin él, 139 correctos (D-105).
 - Guarda checkpoints compatibles con modelo, idiomas y estrategia.
 - Recompone traducciones largas dentro del intervalo original.
 - Registra modelo, perfil, fallback, tiempo, VRAM y avisos.

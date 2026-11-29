@@ -731,6 +731,43 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-105 — El cue suelto se traduce sin contexto: con él, Hy-MT2 copiaba o traducía a los vecinos
+
+**Fecha:** 29 de noviembre de 2026. **Estado:** hecho, con pruebas y **medido con el modelo real** en tres pasadas sobre el mismo material.
+
+### El fallo
+
+La prueba real de D-104 —10 minutos de voz en español, traducción local al inglés con `tencent/Hy-MT2-7B`— devolvió un SRT inglés de **542 cues para 139**, con 1034 avisos. El primer cue decía «9: Carry out the transformation process. 10: Of those 500 thousand tons…»: texto de otros cues, con su número.
+
+### La causa
+
+El camino normal es el pedido estructurado —un lote de cues en JSON, con contexto y con identificadores que se comprueban—. Cuando su respuesta no se puede leer, el lote se parte por la mitad hasta llegar a **un cue suelto**, que va por el pedido «plano». Ese pedido llevaba los vecinos como contexto, numerados como en el JSON, y `clean_plain_translation` no miraba qué volvía.
+
+### Tres pasadas, y lo que enseñó cada una
+
+| Pasada | Pedido plano del cue suelto | Cues en inglés | Lo que salió mal |
+|---|---|---|---|
+| 1 | contexto numerado | **542** | 334 líneas numeradas dentro de los cues |
+| 2 | contexto sin números, «no traducir esto» | **171** | dos cues devolvieron la instrucción; cuatro tradujeron un vecino en lugar del cue |
+| 3 | **sin contexto**, con limpieza y comprobación | **153** | nada: los 14 de más son frases inglesas largas que el compositor parte en dos |
+
+La segunda pasada es la que decidió: quitar los números no basta, porque el modelo sigue sin poder ignorar un texto que tiene delante. Para una sola frase el contexto no compensa.
+
+### Cómo quedó
+
+- `build_plain_prompt` ya no lleva contexto. El pedido estructurado lo sigue llevando: es el camino normal y el que puede aprovecharlo.
+- `clean_plain_translation` quita las líneas que repiten el pedido («Subtitle:», «Translate the following…») y, si el original no las tiene, las líneas numeradas.
+- `plausible_translation`: una traducción no puede triplicar el cue más cuarenta caracteres ni traer más de una línea de más.
+- `translate_single_plain` junta las tres cosas y recibe el modelo por parámetro, así que se prueba sin GPU. **Si lo que vuelve no es creíble, el idioma falla con su motivo**: es mejor que un SRT con frases de otros cues, y fallar un idioma no borra los demás.
+
+### Medido
+
+Tercera pasada, mismo material: 139 cues traducidos, uno por cue y en su tiempo; ninguna línea numerada ni pedido devuelto; proporción media de longitud inglés/español 0,95, la peor 1,33; **31 avisos en vez de 1034**, y 7,4 minutos de trabajo en vez de 10,7, porque ya no se generan párrafos enteros por cue.
+
+### Cómo se comprobó
+
+`workers/translator/tests/test_hy_mt2.py`, cinco pruebas nuevas con un modelo simulado que devuelve exactamente lo que devolvió el real: el pedido plano no lleva vecinos; la limpieza quita la instrucción devuelta y los vecinos numerados, y respeta un cue que empieza por un número; una traducción con los vecinos dentro no es creíble; el cue suelto se pide una vez y sale limpio; y lo que no es creíble hace fallar el idioma. Quitar la limpieza de la instrucción o la de los números pone pruebas en rojo.
+
 ## D-104 — Probado con el motor de verdad: la memoria que se enseña es la de la tarjeta, y traducir reinicia la estimación
 
 **Fecha:** 29 de noviembre de 2026. **Estado:** hecho y comprobado en la aplicación real, en Electron, con trabajos de verdad sobre esta máquina (RTX 3070, Windows).
@@ -746,7 +783,7 @@ La aplicación compilada, arrancada con el puerto de depuración y manejada por 
 
 ### Lo que salió y NO es del rediseño
 
-**La traducción local con Hy-MT2-7B entregó un SRT inglés roto**: 542 cues para 139 originales y 1034 avisos, con líneas como «9: Carry out the transformation process. 10: Of those…». La causa probable está en `workers/translator/hy_mt2.py`: cuando el lote JSON falla se recurre al pedido «plano», que lleva el contexto con números de línea, y el modelo los traduce también. Es un fallo del motor de traducción, anterior a este trabajo y con sus propias pruebas; queda anotado en el estado como pendiente. El contrato 5 sí hizo lo suyo: el archivo volvió renombrado (`… - subtitulos.en.srt`) y alineado a la timeline.
+**La traducción local con Hy-MT2-7B entregó un SRT inglés roto**: 542 cues para 139 originales y 1034 avisos, con líneas como «9: Carry out the transformation process. 10: Of those…». La causa probable está en `workers/translator/hy_mt2.py`: cuando el lote JSON falla se recurre al pedido «plano», que lleva el contexto con números de línea, y el modelo los traduce también. Es un fallo del motor de traducción, anterior a este trabajo: **arreglado y medido en D-105**. El contrato 5 sí hizo lo suyo: el archivo volvió renombrado (`… - subtitulos.en.srt`) y alineado a la timeline.
 
 ### Comprobado, sin cambios
 

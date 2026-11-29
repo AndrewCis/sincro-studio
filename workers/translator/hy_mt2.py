@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 
 LANGUAGE_NAMES = {
@@ -126,24 +126,39 @@ def parse_structured_translations(raw: str, expected_ids: Sequence[int]) -> list
     return translations
 
 
-def build_plain_prompt(
-    text: str,
-    source_language: str,
-    target_language: str,
-    context: str = "",
-) -> str:
+def build_plain_prompt(text: str, source_language: str, target_language: str) -> str:
+    """El pedido plano de un cue suelto, **sin contexto** (D-105).
+
+    Llevaba los cues vecinos como contexto, y con Hy-MT2-7B eso fue lo que rompió la traducción
+    medida el 29 de noviembre de 2026: primero el modelo copiaba los vecinos con su número
+    —139 cues dieron un SRT de 542—; sin números, traducía el vecino en lugar del cue, o devolvía
+    la propia instrucción de «no traducir esto». Para una sola frase el contexto no compensa: el
+    pedido estructurado, que sí lo lleva, sigue siendo el camino normal, y éste sólo es su respaldo.
+    """
     source_name = LANGUAGE_NAMES.get(source_language, source_language)
     target_name = LANGUAGE_NAMES.get(target_language, target_language)
-    context_section = f"\nAdjacent subtitle context:\n{context}\n" if context else ""
     return (
         f"Translate the following video subtitle from {source_name} into {target_name}. "
         "Preserve its complete meaning, names, numbers, tone, and punctuation. "
         "Output only the translation without quotation marks or explanation."
-        f"{context_section}\nSubtitle:\n{text}"
+        f"\nSubtitle:\n{text}"
     )
 
 
-def clean_plain_translation(raw: str) -> str:
+NUMBERED_LINE = re.compile(r"^\s*\d+\s*[:.)]\s+")
+# Líneas que son el pedido devuelto por el modelo, no una traducción.
+PROMPT_ECHO = re.compile(
+    r"^\s*(subtitle\s*:|translate the following|neighbou?ring subtitles|adjacent subtitle)",
+    re.IGNORECASE,
+)
+
+
+def clean_plain_translation(raw: str, source: str | None = None) -> str:
+    """Limpia la salida del pedido plano.
+
+    Quita las líneas que repiten el pedido. Con `source`, además quita las líneas numeradas que
+    el original no tiene: son cues que el modelo copió de donde no debía (D-105).
+    """
     value = raw.strip()
     value = re.sub(r"^```(?:text)?\s*", "", value, flags=re.IGNORECASE)
     value = re.sub(r"\s*```$", "", value)
@@ -154,6 +169,42 @@ def clean_plain_translation(raw: str) -> str:
                 value = decoded.strip()
         except json.JSONDecodeError:
             pass
+    value = "\n".join(line for line in value.splitlines() if not PROMPT_ECHO.match(line)).strip()
+    if source is not None and not any(NUMBERED_LINE.match(line) for line in source.splitlines()):
+        value = "\n".join(line for line in value.splitlines() if not NUMBERED_LINE.match(line)).strip()
     if not value:
         raise ValueError("Hy-MT2 devolvió una traducción vacía.")
     return value
+
+
+def plausible_translation(source: str, translated: str) -> bool:
+    """Si una traducción puede ser la de ese cue, y no la de ese cue más sus vecinos.
+
+    Los topes son holgados a propósito —un idioma puede ocupar el triple que otro—: lo que se
+    busca es el caso medido, en el que un cue de cuarenta caracteres volvía con cuatro frases.
+    """
+    source_lines = max(1, len([line for line in source.splitlines() if line.strip()]))
+    translated_lines = len([line for line in translated.splitlines() if line.strip()])
+    return len(translated) <= 3 * len(source) + 40 and translated_lines <= source_lines + 1
+
+
+def translate_single_plain(
+    text: str,
+    source_language: str,
+    target_language: str,
+    generate: Callable[[str, int], str],
+) -> str:
+    """Un cue suelto por el pedido plano, sin contexto, y sólo si lo que vuelve es creíble.
+
+    `generate(prompt, max_new_tokens)` es el modelo; va por parámetro para poder probar esto sin
+    acelerador. Si lo que vuelve no puede ser la traducción de ese cue se lanza `ValueError`: ese
+    idioma falla con su motivo, que es mejor que entregar un SRT con frases de otros cues.
+    """
+    limit = max(128, min(1_024, len(text) * 3 + 128))
+    translated = clean_plain_translation(
+        generate(build_plain_prompt(text, source_language, target_language), limit),
+        source=text,
+    )
+    if plausible_translation(text, translated):
+        return translated
+    raise ValueError("Hy-MT2 no devolvió una traducción creíble de un cue.")

@@ -24,12 +24,11 @@ from terminology import (  # noqa: E402
     restore_terms,
 )
 from hy_mt2 import (  # noqa: E402
-    build_plain_prompt,
     build_structured_prompt,
-    clean_plain_translation,
     context_block_end,
     parse_structured_translations,
     subtitle_context,
+    translate_single_plain,
 )
 from shared.devices import (  # noqa: E402
     available_backends,
@@ -324,13 +323,17 @@ def translate_hy_items(
             )
         identifier, text = items[0]
         del identifier
-        plain = generate_hy_mt2(
-            model,
-            tokenizer,
-            build_plain_prompt(text, source_language, target_language, context),
-            max(128, min(1_024, len(text) * 3 + 128)),
-        )
-        return [clean_plain_translation(plain)]
+        # El cue suelto va por el pedido plano y SIN contexto: con él, el modelo copiaba o traducía
+        # los vecinos en lugar del cue (D-105). La decisión vive en `hy_mt2.translate_single_plain`,
+        # probada sin GPU.
+        return [
+            translate_single_plain(
+                text,
+                source_language,
+                target_language,
+                lambda prompt, limit: generate_hy_mt2(model, tokenizer, prompt, limit),
+            )
+        ]
 
 
 def restore_batch(

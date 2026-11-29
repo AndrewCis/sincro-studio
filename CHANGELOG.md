@@ -37,6 +37,7 @@ frase. El estado completo, con su leyenda de implementado / por validar / pendie
 
 - **Cinco textos por debajo del contraste AA**, medidos en la aplicación viva: el gris secundario de toda la aplicación (4,22:1), el paso activo del carril (3,57:1, que desaparece con el carril), el error de una fila fallida en tema oscuro (3,11:1) y dos textos de la pantalla de inicio. Ahora pasan todos en los dos temas.
 - **Configuración › Apariencia** dice ahora que el vídeo y las herramientas del editor se quedan siempre oscuros, y sus textos dejan de estar a 7 px.
+- **La traducción local con Hy-MT2 podía entregar un SRT con frases de otros subtítulos**: 542 subtítulos en inglés para 139 en español, con los vecinos numerados dentro del texto. Pasaba cuando el modelo no devolvía bien un lote y había que traducir un subtítulo suelto. Ahora ese subtítulo se traduce sin contexto, se limpia y se comprueba; con el mismo material salen 139 traducciones correctas, en menos tiempo.
 - **La memoria que se enseñaba mientras corre un trabajo era 0 MiB en Windows**, con el modelo cargado en la tarjeta: el controlador no da la memoria por proceso y se leía como cero. Ahora se enseña la memoria de la tarjeta entera, «5.993 / 8.192 MiB», que es la que decide si un trabajo cabe.
 - **Mientras traducía, el tiempo restante decía «quedan 0:02»** durante minutos: seguía con el ritmo de la transcripción. Ahora empieza a medir de nuevo al entrar en la traducción.
 - **El número de cada subtítulo en el editor** estaba a 4,32:1, por debajo de AA, desde agosto.
