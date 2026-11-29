@@ -119,7 +119,7 @@ import {
   listJobLogs,
   readJobLog
 } from "./job-log.js";
-import { inspectForDesktop, runLocalDesktopJob } from "./local-job.js";
+import { countRecoverableLocalBlocks, inspectForDesktop, runLocalDesktopJob } from "./local-job.js";
 import { createPreviewMediaResponse } from "./media-preview.js";
 import {
   emptyProject,
@@ -166,6 +166,7 @@ import {
 } from "./retention.js";
 import { readShotCache, shotCachePath, sweepShotCacheTemporaries, writeShotCache } from "./shot-cache.js";
 import { ShotOverflowError } from "../../../packages/media-core/src/shots.js";
+import { ProgressEstimator } from "../../../packages/job-core/src/estimate.js";
 import {
   createWaveformDataUrl,
   editorialReviewFor,
@@ -655,6 +656,14 @@ async function executeDesktopJob(
   // el `onProgress` cubre de una vez las dos rutas de trabajo y la exportación, sin que ninguna
   // tenga que acordarse de registrar sus propias transiciones.
   let loggedStage: DesktopStage | null = null;
+  /**
+   * Tiempo restante y velocidad, medidos aquí y no en cada pantalla: por este punto pasan los
+   * avisos de las dos rutas y los de los trabajos que lanza el panel de Resolve, así que la ventana y
+   * el panel enseñan el mismo número. Cuando sube `recoveredBlocks`, la fracción acaba de saltar por
+   * un bloque recuperado sin trabajo detrás, y la medida empieza de nuevo (ver `ProgressEstimator`).
+   */
+  const estimator = new ProgressEstimator({ mediaDurationMs: Math.round(request.durationSeconds * 1_000) });
+  let recoveredSeen = 0;
   const observedProgress = (progress: DesktopJobProgress): void => {
     if (progress.stage !== loggedStage) {
       loggedStage = progress.stage;
@@ -665,7 +674,11 @@ async function executeDesktopJob(
         data: { elapsedMs: Math.round(progress.elapsedMs) }
       });
     }
-    onProgress(progress);
+    const recovered = progress.recoveredBlocks ?? 0;
+    const restart = recovered > recoveredSeen;
+    recoveredSeen = Math.max(recoveredSeen, recovered);
+    const estimate = estimator.observe(progress.fraction, progress.elapsedMs, { restart });
+    onProgress(estimate ? { ...progress, estimate } : progress);
   };
   log.record({
     stage: "starting",
@@ -1867,6 +1880,18 @@ function registerIpc(): void {
    * porque no hay entrada.
    */
   ipcMain.handle("app:version", () => app.getVersion());
+  // Cuántos bloques guardados tiene un trabajo en pausa. Valida la petición como cualquier trabajo:
+  // de ella sale una ruta que se lee. Cualquier fallo —el medio movido, una carpeta ilegible— vuelve
+  // como `null`, que la cola pinta como silencio y no como «0 guardados».
+  ipcMain.handle("job:recoverable", async (_event, value: unknown) => {
+    const request = validateStartLocalJobRequest(value);
+    if (request.provider !== "local") return null;
+    try {
+      return await countRecoverableLocalBlocks(request, await resumableWorkDirectory(request));
+    } catch {
+      return null;
+    }
+  });
   ipcMain.handle("diagnostics:export", async (event, value: unknown) => {
     const request = validateDiagnosticRequest(value);
     const target = BrowserWindow.fromWebContents(event.sender);

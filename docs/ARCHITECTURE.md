@@ -123,7 +123,8 @@ Responsabilidades:
 - iniciar/cancelar procesos y mantener un único controlador pesado;
 - persistir cola, configuración y checkpoints;
 - delimitar artefactos aprobados;
-- emitir progreso;
+- emitir progreso, con el bloque en curso y los guardados, los recuperados, la memoria del motor y una estimación de restante y velocidad que se calcula **aquí y sólo aquí**, en el `observedProgress` de `executeDesktopJob`, para que la ventana y el panel de Resolve enseñen el mismo número (D-100);
+- decir cuántos bloques guardados tiene un trabajo en pausa sin arrancarlo (`job:recoverable`), con la misma validación que la reanudación (D-100);
 - crear exportaciones;
 - servir previews con tokens;
 - iniciar el puente NLE.

@@ -365,6 +365,12 @@ export interface ProviderProgress {
   fraction: number | null;
   detail?: string;
   /**
+   * La última muestra de memoria que ocupa el motor, en MiB, y la que tiene el dispositivo, cuando
+   * la plataforma la puede medir. Es la misma muestra que se toma para el pico; antes se descartaba
+   * en cuanto quedaba superada. El total es `null` cuando la plataforma no lo da.
+   */
+  memory?: { usedMiB: number; totalMiB: number | null };
+  /**
    * Código estable de un aviso que merece quedar registrado: los peldaños de la política de memoria
    * —`gpu_memory_retry`, `alignment_memory_retry` y `precision_reduced`—,
    * `local_memory_below_requirement`, el trabajo que arrancó con menos memoria libre de la que su

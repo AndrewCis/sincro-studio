@@ -64,6 +64,7 @@ const api: SincroDesktopApi = {
   exportQcReport: (request) => ipcRenderer.invoke("qc:export", request),
   exportDiagnostics: (request) => ipcRenderer.invoke("diagnostics:export", request),
   getAppVersion: () => ipcRenderer.invoke("app:version") as Promise<string>,
+  recoverableBlocks: (request) => ipcRenderer.invoke("job:recoverable", request),
   listJobLogs: () => ipcRenderer.invoke("job-log:list"),
   readJobLog: (jobId: string) => ipcRenderer.invoke("job-log:read", jobId),
   exportJobLog: (jobId: string) => ipcRenderer.invoke("job-log:export", jobId),

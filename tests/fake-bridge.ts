@@ -900,6 +900,7 @@ export function createFakeBridge(options: FakeBridgeOptions = {}): FakeBridge {
     }),
     exportDiagnostics: async () => note("exportDiagnostics", { path: "D:\\Sincro Studio\\diagnostico.json" }),
     getAppVersion: async () => note("getAppVersion", "0.0.1"),
+    recoverableBlocks: async () => note("recoverableBlocks", null),
     listJobLogs: async () => note("listJobLogs", [fakeJobLogSummary()]),
     readJobLog: async (jobId) => note("readJobLog", fakeJobLogDocument({ jobId })),
     exportJobLog: async () => note("exportJobLog", { path: "D:\\Sincro Studio\\registro.jsonl" }),

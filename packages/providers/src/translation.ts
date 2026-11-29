@@ -31,6 +31,11 @@ export interface TranslationProgress {
    * pidió cuatro. Si el worker no lo etiqueta y el proceso sólo lleva un idioma, se rellena aquí.
    */
   targetLanguage?: TranslationLanguage;
+  /**
+   * La última muestra de memoria que ocupa el traductor y la que tiene el dispositivo, cuando la
+   * plataforma la puede medir. Es la misma muestra que se toma para el pico.
+   */
+  memory?: { usedMiB: number; totalMiB: number | null };
 }
 
 export interface GpuMemoryInfo {
@@ -408,7 +413,8 @@ export class LocalTranslationProvider {
     languages: readonly TranslationLanguage[],
     runtime: LocalTranslationRuntime,
     fallbackReason: string | null,
-    backend: ComputeBackend
+    backend: ComputeBackend,
+    totalMiB: number | null = null
   ): Promise<LocalTranslationLanguageResult[]> {
     const workerPath = resolve(this.#options.workerPath ?? "workers/translator/worker.py");
     const started = performance.now();
@@ -427,12 +433,18 @@ export class LocalTranslationProvider {
     // ya no sabe que se tocó. Con un array no hay que mentirle con una aserción.
     const runErrors: TranslationWorkerError[] = [];
     let peakObserved = 0;
+    // La última muestra, además del pico: es la que se enseña en vivo.
+    let lastSampleMiB: number | null = null;
     let sampling = false;
     const timer = setInterval(() => {
       if (sampling) return;
       sampling = true;
       void sampleAcceleratorMemoryMiB(backend)
-        .then((value) => { if (value !== null) peakObserved = Math.max(peakObserved, value); })
+        .then((value) => {
+          if (value === null) return;
+          peakObserved = Math.max(peakObserved, value);
+          lastSampleMiB = value;
+        })
         .finally(() => { sampling = false; });
     }, 250);
 
@@ -461,6 +473,7 @@ export class LocalTranslationProvider {
             const language = taggedLanguage(message, languages)
               ?? (rawLanguage(message) === undefined && languages.length === 1 ? primary : null);
             if (language) event.targetLanguage = language;
+            if (lastSampleMiB !== null) event.memory = { usedMiB: lastSampleMiB, totalMiB };
             request.onProgress?.(event);
           } else if (message.type === "result") {
             // Donde de verdad viaja la lista es dentro de `result`; la raíz se mira después por si
@@ -615,7 +628,8 @@ export class LocalTranslationProvider {
         runtime.selectionReason === "unsupported_language"
           ? "Hy-MT2 no admite este par de idiomas; se utilizó M2M100."
           : null,
-        backend
+        backend,
+        gpuMemory?.totalMiB ?? null
       );
     } catch (error) {
       if (
@@ -654,7 +668,8 @@ export class LocalTranslationProvider {
         missing
           ? "Hy-MT2 7B no está descargado; se utilizó Hy-MT2 1.8B."
           : "Hy-MT2 7B no pudo cargarse de forma segura; se utilizó Hy-MT2 1.8B.",
-        backend
+        backend,
+        gpuMemory?.totalMiB ?? null
       );
     }
   }

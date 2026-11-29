@@ -204,6 +204,47 @@ export interface DesktopJobProgress {
   fraction: number;
   detail: string;
   elapsedMs: number;
+  /**
+   * Los campos de abajo existen desde el rediseño de noviembre de 2026, que enseñaba bloque, tiempo
+   * restante, velocidad y memoria como si el programa los supiera. No los sabía: viajaban como texto
+   * dentro de `detail` o no existían. **Todos son opcionales y ausente quiere decir «no se sabe»**:
+   * quien los pinta no rellena el hueco con un número, lo deja vacío (la regla de D-042).
+   */
+  /**
+   * El trabajo por bloques de diez minutos, que sólo hace la ruta local: `index` es el bloque en
+   * curso contando desde cero, `count` cuántos tiene el trabajo y `saved` cuántos tienen ya su
+   * checkpoint escrito —los recuperados incluidos—. `saved` es lo que sobrevive si se cierra el
+   * programa ahora, y por eso va aparte en vez de deducirse de `index`: al terminar el último bloque
+   * y pasar a traducir, el bloque en curso deja de avanzar pero los guardados son todos.
+   */
+  block?: { index: number; count: number; saved: number };
+  /**
+   * Bloques que ya estaban hechos al empezar esta ejecución y se recuperaron de su checkpoint en vez
+   * de volver a transcribirse (invariante 10).
+   */
+  recoveredBlocks?: number;
+  /**
+   * Tiempo restante y ritmo, medidos por `ProgressEstimator` sobre el avance reciente. Ausente hasta
+   * que hay medida suficiente —veinte segundos y un 1 %— y cuando lo que proyecta no sirve.
+   */
+  estimate?: { remainingMs: number; speedFactor: number };
+  /**
+   * La memoria que ocupa el motor ahora mismo, de la muestra que ya se tomaba para el pico, y la que
+   * tiene la tarjeta. Sólo cuando la plataforma la puede medir: en memoria unificada no hay cifra
+   * comparable y no se finge una. **No lleva el umbral del motor a propósito**: ese número es un
+   * requisito de memoria libre antes de arrancar, no un tope de uso, y pintarlo sobre esta barra
+   * mezclaría las dos cosas que la invariante 14 dice que no se confundan.
+   */
+  memory?: { usedMiB: number; totalMiB: number | null };
+}
+
+/**
+ * Lo que sobrevive de un trabajo local en pausa: cuántos bloques tienen un checkpoint que la
+ * reanudación aprovecharía, y cuántos tiene el trabajo. Ver `countRecoverableLocalBlocks`.
+ */
+export interface RecoverableBlocks {
+  saved: number;
+  count: number;
 }
 
 export interface DesktopJobResult {
@@ -1057,6 +1098,12 @@ export interface SincroDesktopApi {
    * a la compilación con la que se produjo.
    */
   getAppVersion(): Promise<string>;
+  /**
+   * Cuántos bloques guardados tiene un trabajo local, sin arrancarlo. `null` cuando no se puede
+   * saber —Azure, que no trabaja por bloques, o un medio que ya no está—: la cola entonces no dice
+   * nada, en vez de decir «0 guardados».
+   */
+  recoverableBlocks(request: StartLocalJobRequest): Promise<RecoverableBlocks | null>;
   listJobLogs(): Promise<DesktopJobLogSummary[]>;
   readJobLog(jobId: string): Promise<DesktopJobLogDocument>;
   exportJobLog(jobId: string): Promise<DesktopDiagnosticResult | null>;

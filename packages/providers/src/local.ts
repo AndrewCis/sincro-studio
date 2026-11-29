@@ -637,6 +637,9 @@ export class LocalAsrProvider implements TranscriptionProvider {
     let workerErrorCode: string | null = null;
     let workerErrorMetrics: Record<string, unknown> | null = null;
     let peakObserved = 0;
+    // La última muestra, además del pico: es la que se enseña en vivo. Hasta el rediseño de
+    // noviembre de 2026 se descartaba en cuanto quedaba superada, y la pantalla no tenía qué pintar.
+    let lastSampleMiB: number | null = null;
     let sampling = false;
     // Only backends that expose a comparable metric are sampled; elsewhere the worker's own
     // figure is the single source of truth.
@@ -645,7 +648,11 @@ export class LocalAsrProvider implements TranscriptionProvider {
       if (sampling) return;
       sampling = true;
       void sampleAcceleratorMemoryMiB(samplingBackend)
-        .then((value) => { if (value !== null) peakObserved = Math.max(peakObserved, value); })
+        .then((value) => {
+          if (value === null) return;
+          peakObserved = Math.max(peakObserved, value);
+          lastSampleMiB = value;
+        })
         .finally(() => { sampling = false; });
     }, 250);
 
@@ -671,6 +678,9 @@ export class LocalAsrProvider implements TranscriptionProvider {
             if (message.detail) progress.detail = message.detail;
             // Un aviso con código deja rastro en el registro del trabajo; el progreso a secas no.
             if (message.code) progress.code = message.code;
+            if (lastSampleMiB !== null) {
+              progress.memory = { usedMiB: lastSampleMiB, totalMiB: capabilities?.memory.totalMiB ?? null };
+            }
             request.onProgress?.(progress);
           } else if (message.type === "result" && message.result) {
             finalResult = message.result;

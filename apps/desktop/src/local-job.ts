@@ -1,6 +1,6 @@
 import { errorCodeFromWorker, sincroError } from "./errors.js";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { buildBenchmarkReport, wordsOutsideSpeech, writeBenchmarkReport } from "../../../packages/benchmark-core/src/index.js";
 import {
   mergeTranscriptionBlocks,
@@ -38,6 +38,7 @@ import type {
   DesktopJobResult,
   DesktopMediaInspection,
   DesktopStage,
+  RecoverableBlocks,
   StartLocalJobRequest
 } from "./contracts.js";
 import { JOB_LOG_EVENT_BY_CODE, NULL_JOB_LOG, type JobLogSink } from "./job-log.js";
@@ -115,6 +116,42 @@ export function localEngineOptionsForJob(
   };
 }
 
+/**
+ * Dónde deja su checkpoint un bloque. Una sola función para la reanudación y para el recuento de lo
+ * guardado: si las dos rutas se escribieran por separado, la pantalla podría prometer bloques que la
+ * reanudación no va a encontrar.
+ */
+export function localBlockCheckpointPath(workDirectory: string, blockIndex: number): string {
+  return join(workDirectory, "local", `block-${String(blockIndex).padStart(4, "0")}`, "block.complete.json");
+}
+
+/**
+ * Cuántos bloques de un trabajo local servirían al reanudarlo, **sin arrancarlo**.
+ *
+ * Es lo que permite que la cola diga «9 bloques guardados» junto a un trabajo en pausa, que es la
+ * frase que vuelve creíble «puedes cerrar el programa». Usa la misma planificación y la misma
+ * validación que la reanudación —`readCompletedBlock` con el idioma y la precisión del trabajo—, así
+ * que un bloque hecho en otra precisión **no cuenta**: al reanudar tampoco se aprovecharía, y
+ * contarlo sería prometer trabajo que se va a repetir.
+ *
+ * La duración sale de la petición, que es la que se inspeccionó al encolar, y no de volver a pasar
+ * ffprobe por cada fila. Si alguna vez difiriera de la del medio, `readCompletedBlock` rechazaría los
+ * bloques cuyo tramo no coincide: el recuento podría quedarse corto, nunca pasarse.
+ */
+export async function countRecoverableLocalBlocks(
+  request: Pick<StartLocalJobRequest, "durationSeconds" | "locale" | "precision">,
+  workDirectory: string
+): Promise<RecoverableBlocks> {
+  const blocks = planTranscriptionBlocks(Math.max(1, Math.round(request.durationSeconds * 1_000)));
+  const precision = request.precision ?? DEFAULT_TRANSCRIPTION_PRECISION;
+  let saved = 0;
+  for (const block of blocks) {
+    const cached = await readCompletedBlock(localBlockCheckpointPath(workDirectory, block.index), block, "local", request.locale, precision);
+    if (cached) saved += 1;
+  }
+  return { saved, count: blocks.length };
+}
+
 export async function runLocalDesktopJob(
   jobId: string,
   request: StartLocalJobRequest,
@@ -125,12 +162,23 @@ export async function runLocalDesktopJob(
   log: JobLogSink = NULL_JOB_LOG
 ): Promise<DesktopJobResult> {
   const started = performance.now();
+  /**
+   * Lo que se sabe del trabajo por bloques y de la memoria. Vive aquí y no en cada llamada para que
+   * **todos** los avisos lo lleven, también los de componer y traducir: un aviso sin bloque haría que
+   * la pantalla dejara de decir cuántos hay guardados justo cuando alguien se plantea cerrar.
+   */
+  let blockState: { index: number; count: number; saved: number } | null = null;
+  let recoveredBlocks = 0;
+  let memory: { usedMiB: number; totalMiB: number | null } | null = null;
   const report = (stage: DesktopStage, fraction: number, detail: string) => onProgress({
     jobId,
     stage,
     fraction: Math.max(0, Math.min(1, fraction)),
     detail,
-    elapsedMs: performance.now() - started
+    elapsedMs: performance.now() - started,
+    ...(blockState ? { block: { ...blockState } } : {}),
+    ...(recoveredBlocks > 0 ? { recoveredBlocks } : {}),
+    ...(memory ? { memory: { ...memory } } : {})
   });
 
   report("analyzing", 0.02, "Leyendo el contenedor y sus pistas");
@@ -179,17 +227,22 @@ export async function runLocalDesktopJob(
     data: { blockCount: blocks.length, durationMs, provider: "local", locale: request.locale }
   });
   for (const block of blocks) {
+    blockState = { index: block.index, count: blocks.length, saved: completed.length };
     const blockNumber = block.index + 1;
     const blockLabel = `Bloque ${blockNumber}/${blocks.length}`;
     const blockStarted = performance.now();
-    const blockDirectory = join(workDirectory, "local", `block-${String(block.index).padStart(4, "0")}`);
-    const checkpointPath = join(blockDirectory, "block.complete.json");
+    const checkpointPath = localBlockCheckpointPath(workDirectory, block.index);
+    const blockDirectory = dirname(checkpointPath);
     // Con la precisión de este trabajo: un bloque terminado en nf4 no puede servir a quien acaba de
     // pedir calidad máxima para entregárselo a un cliente. El checkpoint no se borra —sigue siendo
     // válido para el trabajo que lo escribió, invariante 10—, sencillamente este no se sirve de él.
     const cached = await readCompletedBlock(checkpointPath, block, "local", request.locale, precision);
     if (cached) {
       completed.push({ block, result: cached });
+      // Se cuenta antes de avisar: el aviso de un bloque recuperado es justo el que le dice al
+      // estimador que la fracción saltó sin trabajo detrás.
+      recoveredBlocks += 1;
+      blockState = { index: block.index, count: blocks.length, saved: completed.length };
       report("transcribing", 0.06 + 0.84 * blockNumber / blocks.length, `${blockLabel} recuperado; no se vuelve a transcribir`);
       // Un bloque recuperado es la invariante 10 funcionando: queda registrado porque, ante un
       // fallo reportado, saber cuánto se reaprovechó explica el tiempo que el usuario vio.
@@ -228,6 +281,7 @@ export async function runLocalDesktopJob(
         artifactDirectory: join(blockDirectory, "provider"),
         ...(signal ? { signal } : {}),
         onProgress: (event) => {
+          if (event.memory) memory = event.memory;
           const mapped = mapProviderStage(event.stage);
           const withinBlock = mapped.start + mapped.span * (event.fraction ?? 0);
           report(
@@ -290,6 +344,7 @@ export async function runLocalDesktopJob(
       data: { blockIndex: block.index, words: blockResult.words.length }
     });
     completed.push({ block, result: blockResult });
+    blockState = { index: block.index, count: blocks.length, saved: completed.length };
     log.record({
       stage: "transcribing",
       event: "block_completed",
@@ -304,6 +359,8 @@ export async function runLocalDesktopJob(
     });
   }
 
+  // Todos guardados: lo que se componga o traduzca a partir de aquí ya no pone en riesgo ninguno.
+  blockState = { index: blocks.length - 1, count: blocks.length, saved: completed.length };
   report("composing", 0.92, "Consolidando bloques y componiendo subtítulos");
   const result = mergeTranscriptionBlocks(completed);
   // La cadencia sale de la inspección que ya se hizo arriba, no de un dato guardado: el medio es la
@@ -383,6 +440,7 @@ export async function runLocalDesktopJob(
     workDirectory,
     ...(signal ? { signal } : {}),
     onProgress: (event) => {
+      if (event.memory) memory = event.memory;
       const paso = translationProgressStep(targetLanguages, event);
       report("translating", 0.94 + 0.035 * paso.fraction, paso.detail);
     }

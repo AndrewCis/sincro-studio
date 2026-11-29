@@ -731,6 +731,37 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-100 — Los números del rediseño tenían que existir antes que la pantalla que los enseña
+
+**Fecha:** 29 de noviembre de 2026. **Estado:** hecho y con pruebas; la interfaz que los pinta llega en las pasadas siguientes.
+
+### Lo que estaba pasando
+
+Las propuestas de diseño de agosto —el inicio agrupado por estado, el editor y el panel de Resolve en tres momentos— enseñaban «bloque 4 de 8», «termina en 14:37», «8,4× tiempo real», «5 214 MiB» y «3 bloques guardados». **Ninguno era un dato del programa.** El bloque viajaba como texto dentro de `detail`; el restante y la velocidad no los calculaba nadie; la memoria se muestreaba cuatro veces por segundo y se tiraba en cuanto quedaba superada, porque sólo se guardaba el pico; y lo guardado de un trabajo en pausa no lo sabía la interfaz. Dibujar la pantalla primero habría sido pintar números inventados: lo que D-042 prohíbe.
+
+### Lo que se hizo
+
+1. **`DesktopJobProgress` gana cuatro campos, todos opcionales.** Ausente quiere decir «no se sabe», y quien pinta deja el hueco vacío en vez de rellenarlo.
+   - `block: { index, count, saved }`: el bloque de diez minutos en curso, cuántos hay y **cuántos tienen ya su checkpoint**. `saved` va aparte y no se deduce de `index`, porque al terminar el último bloque y pasar a traducir el bloque en curso deja de avanzar pero los guardados son todos. Lo lleva **cada** aviso de `local-job.ts`, también los de componer y traducir.
+   - `recoveredBlocks`: los recuperados de su checkpoint en esta ejecución (invariante 10).
+   - `estimate: { remainingMs, speedFactor }`: de `ProgressEstimator`.
+   - `memory: { usedMiB, totalMiB }`: la última muestra del muestreo que ya existía, en transcripción y en traducción.
+2. **`ProgressEstimator`** (`packages/job-core/src/estimate.ts`) mide el ritmo **reciente** —unos dos minutos, con el último evento anterior a la ventana como base cuando los avisos se espacian— porque transcribir, alinear y traducir no van al mismo paso. Calla sin veinte segundos y un 1 % de avance observados, y por encima de 48 horas proyectadas. Se calcula **en un solo sitio**, el `observedProgress` de `executeDesktopJob`, por donde pasan las dos rutas y los trabajos del panel de Resolve: la ventana y el panel enseñan el mismo número.
+3. **Un bloque recuperado reinicia la medida.** Al reanudar, la fracción salta del 5 % al 50 % en un segundo sin trabajo detrás. Sin el reinicio, el restante salía **la mitad de optimista** —hay una prueba que lo demuestra—. Quien sabe que hubo un salto es quien recuperó el bloque: cuando `recoveredBlocks` sube, `observe` recibe `restart`.
+4. **`job:recoverable`** dice cuántos bloques guardados tiene un trabajo en pausa **sin arrancarlo**. `countRecoverableLocalBlocks` usa la misma planificación y la misma validación que la reanudación —`readCompletedBlock` con el idioma y la precisión del trabajo—, así que un bloque hecho en otra precisión **no cuenta**: al reanudar tampoco se aprovecharía. Puede quedarse corto, nunca pasarse. La ruta del checkpoint sale de `localBlockCheckpointPath`, que usan los dos: escrita dos veces, la pantalla podría prometer bloques que la reanudación no encuentra.
+
+### Una corrección a la propia maqueta
+
+La tarjeta de memoria de agosto pintaba **el umbral del motor** como una marca sobre la barra de uso. No va. Ese número es un requisito de memoria **libre antes de arrancar**, no un tope de uso, y pintarlo sobre la barra mezcla justo las dos cosas que la invariante 14 dice que no se confundan. Se enseña lo que ocupa el motor y lo que tiene la tarjeta, nada más.
+
+### Cómo se comprobó
+
+`tests/progress-estimate.test.ts` (11) y `tests/progress-data.test.ts` (6). La última de éstas ejecuta `runLocalDesktopJob` **de verdad** sobre 25 minutos de audio con sus tres bloques guardados: inspecciona, recupera, compone y exporta sin cargar ningún modelo, y comprueba que cada aviso lleva los dos contadores. Quitar `recoveredBlocks += 1` la pone en rojo.
+
+### Lo que no hace
+
+Azure no trabaja por bloques: sus avisos no llevan `block` ni `recoveredBlocks`, y `job:recoverable` devuelve `null`. La memoria sólo existe donde la plataforma la mide —CUDA—: en memoria unificada no hay cifra comparable y no se finge una.
+
 ## D-099 — Los workers cargan del disco, sin red y sin credenciales: un token caducado tumbaba los cinco modelos
 
 **Fecha:** 26 de noviembre de 2026. **Estado:** hecho, con pruebas, y **verificado con una transcripción y una traducción reales** sobre la caché que tenía el token caducado, sin tocarlo.
