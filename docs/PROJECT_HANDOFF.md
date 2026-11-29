@@ -277,6 +277,8 @@ Pendiente de producto:
 
 ### 4.10 Estudio de revisión
 
+**Desde el 29 de noviembre de 2026 (D-102)** el estudio tiene dos columnas: a la izquierda, oscura en los dos temas, el monitor, la línea de tiempo y las herramientas; a la derecha, entera y con el tema de la aplicación, la hoja de subtítulos. Cada fila se lee a tamaño normal (texto a 16,5 px), dice sus cps y sus caracteres por línea con las cuentas y el perfil del control de calidad, se tiñe con un incumplimiento y lo explica debajo del texto, y dice «edición manual» si alguien la tocó. La barra lleva «Inicio» con texto y el nombre del archivo como título.
+
 Recorrido implementado:
 
 - abre resultados actuales o completados de la cola;

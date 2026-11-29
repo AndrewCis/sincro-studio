@@ -209,7 +209,7 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 
 | Elemento | Estado | Observación |
 | --- | --- | --- |
-| UI de escritorio completa | ✅ | Importar→configurar→cola→resultado→revisar. Desde el 29 de noviembre de 2026 el Inicio es la cola agrupada por estado y el asistente vive en «Nuevo proyecto» (D-101). |
+| UI de escritorio completa | ✅ | Importar→configurar→cola→resultado→revisar. Desde el 29 de noviembre de 2026 el Inicio es la cola agrupada por estado y el asistente vive en «Nuevo proyecto» (D-101), y el estudio de revisión tiene los instrumentos a la izquierda —oscuros en los dos temas— y la hoja de subtítulos a la derecha, con el tema (D-102). |
 | Temas claro/oscuro | ✅ | Persistidos. |
 | 9 idiomas de interfaz | ✅ | Separados del idioma de audio. Y completos desde el 26 de agosto de 2026: hasta ese día 348 textos del estudio, el registro y el diagnóstico caían al inglés en silencio. `pnpm i18n:gaps` da cero y hay pruebas que lo mantienen. Ver D-089 y D-090. |
 | Etiqueta nativa / Language | ✅ | Pedido específico implementado. |

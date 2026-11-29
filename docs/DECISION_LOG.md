@@ -731,6 +731,50 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-102 — El editor: los instrumentos a la izquierda, oscuros siempre; la hoja a la derecha, con el tema
+
+**Fecha:** 29 de noviembre de 2026. **Estado:** hecho, con pruebas y mirado en un navegador con la aplicación real sobre el puente falso de las pruebas, en los dos temas; falta recorrerlo dentro de Electron con un medio de verdad.
+
+### Lo que se eligió
+
+El usuario quería el lenguaje de la C también en el editor y fue preciso con lo que le gustaba: **«me encanta el panel de la izquierda»** —la columna oscura con el monitor y las herramientas—, y que **lo de la derecha se pudiera ver claro u oscuro**, con un único ajuste de tema en Configuración. No hay un ajuste nuevo: el estudio sigue al tema de la aplicación, pero no entero.
+
+### Cómo quedó
+
+- **Dos columnas, sólo con la rejilla.** A la izquierda, de arriba abajo, el monitor (16:9), la línea de tiempo —más alta: 112 px en vez de 74— y las herramientas. A la derecha, de arriba abajo entera, **la hoja de subtítulos**. Antes la lista vivía abajo, en lo que sobraba del monitor y de una columna de 310 px a la derecha, y es justo lo que más se mira. No se movió ningún nodo del componente: cambió `grid-template`.
+- **La columna izquierda es oscura en los dos temas.** Es la parte de instrumentos —el vídeo se juzga mal sobre fondo claro— y la que el usuario señaló. Lo que sigue el tema es la hoja, la barra de arriba y el pie.
+- **La barra**: «Inicio» con texto a la izquierda —la X sola de la esquina se leía como «descartar», y aquí no se descarta nada: lo hecho queda en el proyecto—, el **nombre del archivo** como título y, debajo, cuántos subtítulos hay y cuántos están revisados. Escape sigue cerrando. Suelto, sin la ventana principal detrás, el botón dice «Cerrar estudio».
+- **Cada fila, a tamaño de lectura**: el texto pasa de 11 a 16,5 px; IN/OUT, de 8 a 12,5; el número, de 9 a 13; las pistas editoriales, de 8 a 12. Y la caja de texto **crece con lo que tiene** (`field-sizing: content`): a ese tamaño un cue de una línea larga ocupa tres, y antes el final quedaba detrás de una barra de desplazamiento.
+- **El ritmo en la fila**: caracteres por segundo y caracteres por línea, con la línea que se pasa marcada. **Con las mismas cuentas que el control de calidad** —`subtitleReadingSpeed` y `line.length` sobre `cue.lines`—: si la fila contara distinto, diría 16 cps al lado de un aviso de 18 y las dos cosas no podrían ser verdad. Y la línea larga con **la regla entera** del QC, no sólo con su número: el límite del **perfil elegido** —37 con el estricto, no los 42 de la composición— y sin marcar una línea que no admite ningún corte, que el QC tampoco acusa. Para eso `isBreakableSubtitleLine` pasa a exportarse desde `subtitle-core`: copiarla en la ventana era la forma segura de que un día discreparan.
+- **Una fila con un incumplimiento se tiñe y dice por qué debajo del texto**, con el título y la medida del mismo aviso —«Línea demasiado larga 79 caracteres · límite: 39 caracteres»—. Antes había que pasar por encima de la insignia para saberlo. Con sólo consejos, nada de eso: lo dice su insignia y basta. El globo sigue teniendo la recomendación. El tinte va antes del atenuado de «fuera del filtro» en la cascada, porque un cue fuera del filtro tiene que seguir diciéndolo aunque tenga aviso.
+- **«Edición manual»** en la fila del cue que tocó una persona. El producto ya lo sabía —recomponer lo respeta desde D-088— y la fila no lo enseñaba.
+- **La ventana estrecha.** Con las horas al lado del texto, la caja se quedaba en 300 px a 1280 y en 150 a 980, que es la ventana mínima. Por debajo de 1360 px las horas suben a una fila encima del texto y las acciones se parten en dos filas: 540 y 360 px. Por debajo de 1080 la columna izquierda pasa de 400 a 320 px. Medido en las tres anchuras, sin desplazamiento horizontal en ninguna.
+- **El globo de avisos** sigue oscuro en los dos temas —flota sobre la hoja, es un globo—, pero pasa de 8–9 px a 11,5–12: explicaba por qué un cue no pasaba con letra que no se leía.
+
+### Cómo se pinta: variables con un truco
+
+Las variables del estudio (`--st-*`) se declaran **una vez con los valores oscuros** —los de siempre, los que midió D-092— en `.studio-shell` **y también en `.studio-monitor`, `.studio-timeline-panel` y `.studio-tools`**. El tema claro sólo las cambia en `.studio-shell`. Como las tres piezas de la izquierda las redeclaran en su propio elemento, la herencia se corta ahí: una misma regla de botón sirve a los dos lados y la columna izquierda **no puede aclararse por accidente**, ni aunque mañana alguien añada un botón nuevo y lo pinte con las variables.
+
+Lo que no se tocó: las docenas de colores de la columna de herramientas siguen escritos a mano, medidos en D-092. Pasarlos a variables no cambiaba nada visible y sí arriesgaba lo medido.
+
+### Tres cosas que salieron al mirarlo
+
+1. **El menú de «Guardar» quedaba a 1,41:1 en el tema claro.** Era oscuro fijo, y sus botones heredaban la letra de los del pie, que ya era oscura. Ahora sigue al pie del que sale.
+2. **«1 edición manual recuperada del proyecto» saludaba en rojo.** Todo mensaje del pie que no fuera un guardado ni el aviso de transcripción cambiada salía con el color de error, y el de «no hay coincidencias» también. Los dos tienen ahora clase propia, en el gris de la barra.
+3. **El número del cue estaba por debajo de AA desde agosto**: `#778279` a 9 px, que su propio comentario medía en 4,32:1. Ahora 13 px y por encima de 4,5 en los dos temas.
+
+Y el anillo de foco: el verde claro con halo oscuro del estudio se perdía sobre papel. Sale de `--st-focus` y `--st-focus-halo`, que en la columna izquierda siguen siendo los de siempre.
+
+### Contraste, medido en la página viva
+
+El mismo medidor de D-101, ahora también sobre el texto de los campos —los `<input>` y `<textarea>` no tienen nodo de texto y antes no se medían—: 207 textos del estudio —con los avisos ya escritos en la fila—, **ninguno por debajo de AA en ninguno de los dos temas**, el peor a 4,57:1.
+
+### Cómo se comprobó
+
+Tres pruebas nuevas en `tests/studio-render-e2e.test.ts`: la fila dice los cps y los caracteres por línea que da la función del control de calidad, marca sólo la línea que se pasa, se tiñe y lo explica sólo con un incumplimiento —con los mismos títulos que el globo— y dice «edición manual» sólo donde alguien editó; la línea larga se mide contra el perfil elegido (40 caracteres se marcan con el estricto y no sin perfil) y no se marca la que no admite corte; y la vuelta nombra el Inicio con la ventana detrás y dice cerrar suelta, en los nueve idiomas, sin la X. Seis mutaciones —quitar `homeLabel`, contar los cps a mano, no marcar la línea, no teñir, medir contra la composición, olvidar la exención— ponen cada una una prueba en rojo.
+
+**No comprobado**: dentro de Electron con un medio de verdad, el arrastre en la línea de tiempo con la columna más estrecha (de `1fr` a 340–400 px), y teclado y lector de pantalla recorriendo la hoja.
+
 ## D-101 — El Inicio es la cola agrupada por estado, y el asistente pasa a «Nuevo proyecto»
 
 **Fecha:** 29 de noviembre de 2026. **Estado:** hecho, con pruebas y mirado en un navegador con la aplicación real sobre el puente falso de las pruebas; falta recorrerlo dentro de Electron con trabajos de verdad.

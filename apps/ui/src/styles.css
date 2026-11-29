@@ -699,30 +699,176 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .result-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .result-actions button { white-space: nowrap; }
 
+/*
+ * El estudio sigue el tema desde el rediseño (D-102), pero no entero: **la columna izquierda —monitor,
+ * línea de tiempo y herramientas— es oscura en los dos temas**. Es la parte de instrumentos, el vídeo
+ * se juzga mal sobre fondo claro, y el usuario lo pidió así («me encanta el panel de la izquierda»,
+ * y que lo de la derecha se pudiera ver claro u oscuro). Lo que sigue el tema es la hoja de
+ * subtítulos, la barra y el pie.
+ *
+ * Cómo: las variables se declaran una vez con los valores oscuros —los de siempre, medidos en D-092—
+ * para el estudio **y** para las tres piezas de la izquierda, y el tema claro sólo las cambia en
+ * `.studio-shell`. Como la izquierda las redeclara en su propio elemento, una misma regla de botón
+ * sirve a los dos lados y la columna no puede aclararse por accidente.
+ */
+.studio-shell,
+.studio-monitor,
+.studio-timeline-panel,
+.studio-tools {
+  --st-ground: #111511;
+  --st-bar: #171c18;
+  --st-bar-line: #303730;
+  --st-eyebrow: #598f77;
+  --st-title: #f2f5f2;
+  --st-subtle: #a2aea6;
+  --st-text: #edf2ed;
+  --st-control: #202621;
+  --st-control-line: #3a433b;
+  --st-control-text: #c7cec8;
+  --st-control-hover: #263129;
+  --st-control-hover-line: #668a72;
+  --st-control-hover-text: #dcece1;
+  --st-field: #111612;
+  --st-field-line: #343d35;
+  --st-field-active-line: #52725d;
+  --st-field-text: #e2e8e3;
+  --st-sheet: #141915;
+  --st-row: #181e19;
+  --st-row-alt: #171c18;
+  --st-row-sunk: #101410;
+  --st-row-sunk-line: #262d27;
+  --st-row-hover: #1d241f;
+  --st-row-active: #223028;
+  --st-row-warn: #1f1c16;
+  --st-row-line: #2a312b;
+  --st-accent: #78b08b;
+  --st-number: #98a29a;
+  --st-label: #8c9890;
+  --st-hint-strong: #c3cfc6;
+  --st-hint: #a2aea6;
+  --st-hint-sample: #a8b4aa;
+  --st-warn-text: #f0c98c;
+  --st-manual-bg: #2a312b;
+  --st-manual-text: #c3cfc6;
+  --st-match: rgba(193, 139, 103, .58);
+  --st-on-text: #ccebd5;
+  --st-on-line: #5c8a6b;
+  --st-on-bg: #294031;
+  --st-on-hover-line: #79a687;
+  --st-on-hover-bg: #325039;
+  --st-chip-warn-text: #e2b16e;
+  --st-chip-warn-line: #5f5136;
+  --st-chip-warn-bg: #2c281d;
+  --st-chip-warn-hover-text: #ffd38c;
+  --st-chip-warn-hover-line: #997849;
+  --st-chip-warn-hover-bg: #3a3020;
+  --st-chip-advice-text: #9eb8a5;
+  --st-chip-advice-line: #405448;
+  --st-chip-advice-bg: #202a23;
+  --st-chip-advice-hover-text: #c5dfcc;
+  --st-chip-advice-hover-line: #65816d;
+  --st-chip-advice-hover-bg: #29372e;
+  --st-footer-error: #d49a90;
+  --st-footer-success: #9bc8aa;
+  --st-footer-warn: #e2b16e;
+  --st-footer-link: #b9c2bb;
+  --st-scroll-thumb: #455047;
+  --st-scroll-track: #181d19;
+  --st-focus: #8fd3aa;
+  --st-focus-halo: rgba(0, 0, 0, .45);
+}
+:root:not([data-theme="dark"]) .studio-shell {
+  --st-ground: #f1efe8;
+  --st-bar: #fffefa;
+  --st-bar-line: #dedbd2;
+  --st-eyebrow: #2e644c;
+  --st-title: #20241f;
+  --st-subtle: #5d645c;
+  --st-text: #20241f;
+  --st-control: #f7f5ef;
+  --st-control-line: #d3d0c7;
+  --st-control-text: #3f463e;
+  --st-control-hover: #eef3ef;
+  --st-control-hover-line: #9db3a4;
+  --st-control-hover-text: #214b39;
+  --st-field: #ffffff;
+  --st-field-line: #dcd8ce;
+  --st-field-active-line: #6f9a80;
+  --st-field-text: #20241f;
+  --st-sheet: #f6f4ee;
+  --st-row: #fffefa;
+  --st-row-alt: #fbfaf6;
+  --st-row-sunk: #ebe8df;
+  --st-row-sunk-line: #d6d2c8;
+  --st-row-hover: #f3f6f1;
+  --st-row-active: #eaf3ec;
+  --st-row-warn: #fdf8ee;
+  --st-row-line: #e6e2d8;
+  --st-accent: #2e644c;
+  --st-number: #5d645c;
+  --st-label: #5d645c;
+  --st-hint-strong: #2f3a32;
+  --st-hint: #4f5a52;
+  --st-hint-sample: #4a554d;
+  --st-warn-text: #8a5c22;
+  --st-manual-bg: #eae7df;
+  --st-manual-text: #4a514a;
+  --st-match: rgba(139, 92, 61, .5);
+  --st-on-text: #214b39;
+  --st-on-line: #8fb9a0;
+  --st-on-bg: #e2ede5;
+  --st-on-hover-line: #6f9a80;
+  --st-on-hover-bg: #d6e7db;
+  --st-chip-warn-text: #7d5214;
+  --st-chip-warn-line: #e0c9b2;
+  --st-chip-warn-bg: #f8eeda;
+  --st-chip-warn-hover-text: #5f3e0f;
+  --st-chip-warn-hover-line: #cfa97b;
+  --st-chip-warn-hover-bg: #f3e3c6;
+  --st-chip-advice-text: #2e644c;
+  --st-chip-advice-line: #bcd6c6;
+  --st-chip-advice-bg: #e2ede5;
+  --st-chip-advice-hover-text: #214b39;
+  --st-chip-advice-hover-line: #8fb9a0;
+  --st-chip-advice-hover-bg: #d6e7db;
+  --st-footer-error: #9a4f44;
+  --st-footer-success: #2e644c;
+  --st-footer-warn: #8a5c22;
+  --st-footer-link: #3f463e;
+  --st-scroll-thumb: #c9c5ba;
+  --st-scroll-track: #f1efe8;
+  --st-focus: #3f7a58;
+  --st-focus-halo: rgba(255, 255, 255, .55);
+}
 .studio-shell {
   position: fixed;
   z-index: 2000;
   inset: 0;
   display: grid;
-  grid-template-rows: 64px minmax(0, 1fr) 48px;
+  grid-template-rows: 60px minmax(0, 1fr) 48px;
   overflow: hidden;
-  color: #edf2ed;
-  background: #111511;
+  color: var(--st-text);
+  background: var(--st-ground);
   font-family: inherit;
 }
 .studio-topbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  padding: 10px 18px 10px 22px;
-  border-bottom: 1px solid #303730;
-  background: #171c18;
+  gap: 16px;
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--st-bar-line);
+  background: var(--st-bar);
 }
-/* El verde de la aplicación está pensado para fondo claro; sobre el del estudio da 2,5:1. */
-.studio-topbar .eyebrow { color: #598f77; }
-.studio-topbar h1 { margin: 2px 0 0; color: #f2f5f2; font-family: Georgia, serif; font-size: 20px; font-weight: 500; }
-.studio-topbar p { margin: 3px 0 0; color: #8f9991; font-size: 9px; }
+/* El verde de la aplicación está pensado para fondo claro; sobre la barra oscura da 2,5:1. Por eso
+   tiene variable propia y no usa la de la aplicación. */
+.studio-topbar .eyebrow { color: var(--st-eyebrow); font-size: 10px; }
+.studio-heading { min-width: 0; flex: 1; }
+.studio-topbar h1 { margin: 1px 0 0; overflow: hidden; color: var(--st-title); font-family: Georgia, serif; font-size: 18px; font-weight: 500; letter-spacing: -.3px; text-overflow: ellipsis; white-space: nowrap; }
+.studio-topbar p { margin: 2px 0 0; color: var(--st-subtle); font-size: 12px; font-variant-numeric: tabular-nums; }
+/* Volver con texto (D-102): una X sola en la esquina se lee como «descartar». */
+.studio-topbar .studio-back { flex: none; min-height: 34px; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border: 1px solid var(--st-control-line); border-radius: 8px; color: var(--st-control-text); background: var(--st-control); font-size: 12px; font-weight: 650; }
+.studio-topbar .studio-back:hover { border-color: var(--st-control-hover-line); color: var(--st-control-hover-text); background: var(--st-control-hover); }
+.studio-topbar .studio-back svg { width: 13px; transform: rotate(180deg); }
 .studio-history { display: flex; align-items: center; gap: 6px; }
 .studio-history button,
 .studio-tools button,
@@ -734,16 +880,18 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
   justify-content: center;
   gap: 6px;
   padding: 0 10px;
-  border: 1px solid #3a433b;
+  border: 1px solid var(--st-control-line);
   border-radius: 7px;
-  color: #c7cec8;
-  background: #202621;
+  color: var(--st-control-text);
+  background: var(--st-control);
   font-size: 9px;
   font-weight: 700;
 }
+.studio-history button,
+.studio-footer button { font-size: 11px; }
 .studio-history button:hover,
 .studio-tools button:hover,
-.studio-cue-actions button:hover { border-color: #668a72; color: #dcece1; background: #263129; }
+.studio-cue-actions button:hover { border-color: var(--st-control-hover-line); color: var(--st-control-hover-text); background: var(--st-control-hover); }
 .studio-history button:disabled,
 .studio-tools button:disabled,
 .studio-cue-actions button:disabled,
@@ -752,25 +900,28 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .studio-tools button svg,
 .studio-cue-actions button svg,
 .studio-footer button svg { width: 14px; }
-.studio-history .studio-close { width: 38px; min-height: 38px; margin-left: 7px; padding: 0; color: #d5dbd6; background: #282e29; }
+/* Dos columnas (D-102): a la izquierda, de arriba abajo, el monitor, la línea de tiempo y las
+   herramientas; a la derecha, entera, la hoja. Antes la lista de subtítulos vivía abajo, en lo que
+   sobraba, y es justo lo que más se mira. Se hace sólo con la rejilla, sin mover nodos. */
 .studio-workspace {
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 310px;
-  grid-template-rows: auto 104px minmax(0, 1fr);
+  grid-template-columns: minmax(340px, 400px) minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   overflow: hidden;
 }
 .studio-monitor {
   grid-column: 1;
   grid-row: 1;
   min-width: 0;
-  padding: 12px 16px 8px;
+  padding: 12px 14px 8px;
   border-right: 1px solid #2f362f;
   background: #0e120f;
 }
 .studio-player {
   position: relative;
-  height: clamp(210px, 33vh, 360px);
+  height: auto;
+  aspect-ratio: 16 / 9;
   min-height: 0;
   display: grid;
   place-items: center;
@@ -927,10 +1078,10 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 
 .studio-tools {
   position: relative;
-  grid-column: 2;
-  grid-row: 1 / 3;
+  grid-column: 1;
+  grid-row: 3;
   min-width: 0;
-  border-bottom: 1px solid #303730;
+  border-right: 1px solid #2f362f;
   background: #181d19;
 }
 /* El contenido va en una capa absoluta porque la primera fila de la rejilla se dimensiona con
@@ -1002,7 +1153,7 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
   min-width: 0;
   border: 0;
   outline-color: transparent;
-  color: #e2e8e3;
+  color: var(--st-field-text);
   background: transparent;
   font: inherit;
 }
@@ -1018,9 +1169,9 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 
    Medido componiendo cada color contra su fondo real: el punteado #66736a sobre el #181d19 de la
    columna da 3,44:1 —WCAG 1.4.11 pide 3:1 a un elemento de interfaz—, el título 12,2:1, el nombre del
-   carril 11,2:1, la explicación 7,4:1 y el verde de «se midió y no hay nada» 9,9:1. El estudio se
-   pinta igual con el tema claro y con el oscuro —no tiene ni una regla bajo `[data-theme]`—, así que
-   estas cifras son las de los dos temas. */
+   carril 11,2:1, la explicación 7,4:1 y el verde de «se midió y no hay nada» 9,9:1. Esta tarjeta
+   vive en la columna de herramientas, que es oscura en los dos temas aunque la hoja ya no lo sea
+   (D-102), así que estas cifras siguen siendo las de los dos. */
 .studio-editorial { display: grid; gap: 9px; margin-top: 12px; padding: 11px 12px 12px; border: 1px dashed #66736a; border-radius: 10px; background: #1a1f1b; }
 .studio-editorial-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .studio-editorial-head strong { color: #d5ded8; font-size: 11px; }
@@ -1202,7 +1353,7 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
   grid-column: 1;
   grid-row: 2;
   min-width: 0;
-  padding: 0 16px 10px;
+  padding: 0 14px 10px;
   border-right: 1px solid #2f362f;
   background: #0e120f;
 }
@@ -1218,7 +1369,7 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .studio-timeline-heading b { color: #afbbb2; font-variant-numeric: tabular-nums; }
 .studio-timeline-scroll {
   width: 100%;
-  height: 74px;
+  height: 112px;
   overflow-x: auto;
   overflow-y: hidden;
   border: 1px solid #303831;
@@ -1311,24 +1462,26 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .studio-timeline-cue > i.end { right: 0; border-left: 1px solid rgba(255,255,255,.28); }
 
 .studio-cues {
-  grid-row: 3;
-  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  grid-column: 2;
   min-height: 0;
   overflow: auto;
-  padding: 8px 14px 26px;
-  background: #141915;
-  scrollbar-color: #455047 #181d19;
+  padding: 14px 20px 28px;
+  background: var(--st-sheet);
+  scrollbar-color: var(--st-scroll-thumb) var(--st-scroll-track);
 }
+/* La fila a tamaño de lectura (D-102): el texto pasa de 11 a 16,5 px y las horas de 8 a 12,5. Caben
+   menos por pantalla, y a cambio cada una se entiende sin acercarse. */
 .studio-cues article {
-  min-height: 74px;
+  min-height: 84px;
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) auto;
-  gap: 10px;
-  align-items: center;
-  padding: 8px 9px;
-  border-bottom: 1px solid #2a312b;
-  border-left: 2px solid transparent;
-  background: #181e19;
+  grid-template-columns: 40px minmax(0, 1fr) 72px auto;
+  gap: 14px;
+  align-items: start;
+  padding: 13px 14px;
+  border-bottom: 1px solid var(--st-row-line);
+  border-left: 3px solid transparent;
+  background: var(--st-row);
   cursor: pointer;
 }
 /* Un cue que no pasa el filtro **se hunde, no se apaga**.
@@ -1345,21 +1498,43 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
    dentro se lee mejor que antes. Va después de la fila par y antes de `:hover` y de `.active`, con la
    misma especificidad que las tres: así el hundido gana a la alternancia de rayas, y el ratón por
    encima y el cue que está sonando le ganan a él. El orden es la regla; no lo muevas sin mirarlo. */
-.studio-cues article:nth-child(even) { background: #171c18; }
-.studio-cues article.studio-cue-outside { background: #101410; }
+.studio-cues article:nth-child(even) { background: var(--st-row-alt); }
+/* Con un aviso que bloquea, la fila se tiñe (D-102). Va antes del hundido: un cue fuera del filtro
+   sigue diciéndolo aunque tenga aviso, que es lo que el filtro existe para enseñar. */
+.studio-cues article.studio-cue-warned { background: var(--st-row-warn); }
+.studio-cues article.studio-cue-outside { background: var(--st-row-sunk); }
 .studio-cues article.studio-cue-outside .studio-cue-times input,
-.studio-cues article.studio-cue-outside .studio-cue-editor textarea { border-color: #262d27; }
-.studio-cues article:hover { background: #1d241f; }
-.studio-cues article.active { border-left-color: #78b08b; background: #223028; }
-.studio-cues article.match { box-shadow: inset 0 0 0 1px rgba(193,139,103,.58); }
-.studio-cue-number { color: #778279; font-size: 9px; font-variant-numeric: tabular-nums; text-align: center; }
-.studio-cue-editor { min-width: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 11px; align-items: center; }
-.studio-cue-times { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 7px; align-items: end; }
-.studio-cue-times label { min-width: 0; display: grid; grid-template-columns: 25px minmax(0, 1fr); align-items: center; color: #8c9890; font-size: 7px; }
-.studio-cue-times input { height: 30px; padding: 0 7px; border: 1px solid #343d35; border-radius: 5px; background: #111612; font-size: 8px; font-variant-numeric: tabular-nums; }
-.studio-cue-times small { grid-column: 1 / -1; color: #8c9890; font-size: 7px; text-align: right; }
-.studio-cue-editor textarea { width: 100%; resize: vertical; padding: 8px 9px; border: 1px solid #343d35; border-radius: 6px; background: #111612; font-size: 11px; line-height: 1.42; }
-.studio-cues article.active textarea { border-color: #52725d; }
+.studio-cues article.studio-cue-outside .studio-cue-editor textarea { border-color: var(--st-row-sunk-line); }
+.studio-cues article:hover { background: var(--st-row-hover); }
+.studio-cues article.active { border-left-color: var(--st-accent); background: var(--st-row-active); }
+.studio-cues article.match { box-shadow: inset 0 0 0 1px var(--st-match); }
+/* Era #778279 a 9 px, y su propio comentario de agosto lo medía en 4,32:1: por debajo de AA. */
+.studio-cue-number { padding-top: 7px; color: var(--st-number); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; }
+.studio-cue-editor { min-width: 0; display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 14px; align-items: start; }
+.studio-cue-times { display: grid; grid-template-columns: 1fr; gap: 5px; align-items: center; }
+.studio-cue-times label { min-width: 0; display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: center; color: var(--st-label); font-size: 11px; font-weight: 650; }
+.studio-cue-times input { height: 32px; padding: 0 8px; border: 1px solid var(--st-field-line); border-radius: 6px; background: var(--st-field); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.studio-cue-times small { color: var(--st-label); font-size: 12px; font-variant-numeric: tabular-nums; }
+/* A 16,5 px un cue de una línea larga ocupa tres en pantalla: la caja crece con el texto en vez de
+   esconder el final detrás de una barra de desplazamiento. Mínimo, dos líneas, como antes. */
+.studio-cue-editor textarea { width: 100%; min-height: calc(3em + 18px); field-sizing: content; resize: none; padding: 8px 11px; border: 1px solid var(--st-field-line); border-radius: 7px; background: var(--st-field); font-size: 16.5px; line-height: 1.5; }
+.studio-cues article.active textarea { border-color: var(--st-field-active-line); }
+/* «Edición manual»: lo que el producto ya sabía y la fila no enseñaba (D-102). */
+.studio-cue-manual { justify-self: start; display: inline-flex; align-items: center; gap: 6px; grid-column: 2; padding: 3px 9px; border-radius: 999px; color: var(--st-manual-text); background: var(--st-manual-bg); font-size: 11px; font-weight: 600; }
+.studio-cue-manual::first-letter { text-transform: uppercase; }
+.studio-cue-manual svg { width: 11px; height: 11px; }
+.studio-cue-issues { grid-column: 2; margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; }
+.studio-cue-issues li { min-width: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 7px; color: var(--st-warn-text); font-size: 12px; font-variant-numeric: tabular-nums; }
+.studio-cue-issues svg { width: 12px; height: 12px; flex: none; align-self: center; }
+.studio-cue-issues b { font-weight: 650; }
+/* El ritmo, con las mismas cuentas que el control de calidad: cps y caracteres por línea. */
+.studio-cue-pace { padding-top: 6px; display: grid; gap: 3px; justify-items: end; color: var(--st-label); font-variant-numeric: tabular-nums; }
+.studio-cue-pace strong { color: var(--st-text); font-size: 12.5px; font-weight: 650; }
+.studio-cues article.studio-cue-warned .studio-cue-pace strong { color: var(--st-warn-text); }
+.studio-cue-pace span { display: flex; gap: 5px; font-size: 12px; }
+.studio-cue-pace i { font-style: normal; }
+.studio-cue-pace i + i::before { content: "· "; }
+.studio-cue-pace i.over { color: var(--st-warn-text); font-weight: 700; }
 /* Las observaciones del cue (P1-03), debajo de su texto y en toda la anchura del editor.
 
    **Aquí no hay insignia, ni pastilla, ni color de severidad, y ésa es la función de esta regla.** El
@@ -1373,40 +1548,42 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
    el nombre no baja de 8,58:1, el recuento de 6,01:1 y la muestra de 6,42:1. */
 .studio-cue-hints { grid-column: 1 / -1; margin: 2px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
 .studio-cue-hints li { min-width: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 7px; }
-.studio-cue-hints svg { width: 11px; height: 11px; align-self: center; color: #a2aea6; }
-.studio-cue-hints b { color: #c3cfc6; font-size: 8px; font-weight: 650; }
-.studio-cue-hints span { color: #a2aea6; font-size: 8px; font-variant-numeric: tabular-nums; }
+.studio-cue-hints svg { width: 12px; height: 12px; align-self: center; color: var(--st-hint); }
+.studio-cue-hints b { color: var(--st-hint-strong); font-size: 12px; font-weight: 650; }
+.studio-cue-hints span { color: var(--st-hint); font-size: 12px; font-variant-numeric: tabular-nums; }
 /* Las palabras señaladas, tal como salieron del motor. En cursiva y no entre comillas de adorno:
    `<q>` ya pone las del idioma del lector. */
-.studio-cue-hints q { min-width: 0; overflow: hidden; color: #a8b4aa; font-size: 8px; font-style: italic; text-overflow: ellipsis; white-space: nowrap; }
-.studio-cue-actions { display: flex; align-items: center; gap: 4px; }
+.studio-cue-hints q { min-width: 0; overflow: hidden; color: var(--st-hint-sample); font-size: 12px; font-style: italic; text-overflow: ellipsis; white-space: nowrap; }
+/* Ancho fijo para cinco botones, tenga la fila aviso o no: si no, la caja de texto de una fila con
+   aviso es más corta que la de al lado y la hoja deja de leerse como columna. */
+.studio-cue-actions { min-width: 176px; padding-top: 2px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
 .studio-cue-actions button { width: 32px; min-height: 32px; padding: 0; }
 /* Dado por bueno. Encendido se pinta como los imanes y como el filtro elegido: en este estudio,
    «esto está activado» es este verde. El botón mide 32×32, por encima de los 24×24 de WCAG 2.5.8, y
    lleva `aria-pressed`, así que el estado se oye además de verse. */
-.studio-cue-actions .studio-cue-reviewed.active { color: #ccebd5; border-color: #5c8a6b; background: #294031; }
+.studio-cue-actions .studio-cue-reviewed.active { color: var(--st-on-text); border-color: var(--st-on-line); background: var(--st-on-bg); }
 /* Con el ratón encima sigue viéndose marcado —sólo se aclara—, porque el `:hover` general de los
    botones del estudio le ganaría la partida al estado y lo apagaría justo cuando lo estás mirando.
    Medido: 7,01:1 sobre este fondo. */
-.studio-cue-actions .studio-cue-reviewed.active:hover { border-color: #79a687; background: #325039; }
+.studio-cue-actions .studio-cue-reviewed.active:hover { border-color: var(--st-on-hover-line); background: var(--st-on-hover-bg); }
 .studio-cue-warning { position: relative; width: 32px; height: 32px; display: grid; place-items: center; }
-.studio-cue-actions .studio-warning-trigger { color: #e2b16e; border-color: #5f5136; background: #2c281d; }
+.studio-cue-actions .studio-warning-trigger { color: var(--st-chip-warn-text); border-color: var(--st-chip-warn-line); background: var(--st-chip-warn-bg); }
 .studio-cue-actions .studio-warning-trigger:hover,
 .studio-cue-actions .studio-warning-trigger:focus-visible,
-.studio-cue-warning.open .studio-warning-trigger { color: #ffd38c; border-color: #997849; background: #3a3020; }
-.studio-cue-warning.advisory .studio-warning-trigger { color: #9eb8a5; border-color: #405448; background: #202a23; }
+.studio-cue-warning.open .studio-warning-trigger { color: var(--st-chip-warn-hover-text); border-color: var(--st-chip-warn-hover-line); background: var(--st-chip-warn-hover-bg); }
+.studio-cue-warning.advisory .studio-warning-trigger { color: var(--st-chip-advice-text); border-color: var(--st-chip-advice-line); background: var(--st-chip-advice-bg); }
 .studio-cue-warning.advisory .studio-warning-trigger:hover,
 .studio-cue-warning.advisory .studio-warning-trigger:focus-visible,
-.studio-cue-warning.advisory.open .studio-warning-trigger { color: #c5dfcc; border-color: #65816d; background: #29372e; }
+.studio-cue-warning.advisory.open .studio-warning-trigger { color: var(--st-chip-advice-hover-text); border-color: var(--st-chip-advice-hover-line); background: var(--st-chip-advice-hover-bg); }
 .studio-cue-warning svg { width: 15px; }
 .studio-warning-popover {
   position: absolute;
   z-index: 20;
   top: 50%;
   right: 39px;
-  width: min(330px, 42vw);
+  width: min(360px, 42vw);
   display: none;
-  padding: 11px 12px;
+  padding: 12px 14px;
   border: 1px solid #735d3b;
   border-radius: 8px;
   color: #e8ddd0;
@@ -1418,14 +1595,14 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
 .studio-cue-warning:hover .studio-warning-popover,
 .studio-cue-warning:focus-within .studio-warning-popover,
 .studio-cue-warning.open .studio-warning-popover { display: block; }
-.studio-warning-popover > strong { display: block; margin-bottom: 8px; color: #f0c987; font-size: 9px; }
+.studio-warning-popover > strong { display: block; margin-bottom: 8px; color: #f0c987; font-size: 12px; }
 .studio-warning-popover > div { display: grid; gap: 3px; padding: 7px 0; border-top: 1px solid rgba(240,201,135,.13); }
-.studio-warning-popover b { color: #f3eee7; font-size: 9px; }
+.studio-warning-popover b { color: #f3eee7; font-size: 12px; }
 /* La insignia de severidad del cue reutiliza la del reporte: misma palabra, mismo color, mismo icono. */
-.studio-warning-popover i { justify-self: start; font-style: normal; font-size: 8px; }
-.studio-warning-popover i svg { width: 9px; }
-.studio-warning-popover span { color: #d5b982; font-size: 8px; font-variant-numeric: tabular-nums; }
-.studio-warning-popover small { color: #bcb5aa; font-size: 8px; line-height: 1.4; }
+.studio-warning-popover i { justify-self: start; font-style: normal; font-size: 11px; }
+.studio-warning-popover i svg { width: 11px; }
+.studio-warning-popover span { color: #d5b982; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.studio-warning-popover small { color: #bcb5aa; font-size: 11.5px; line-height: 1.45; }
 
 .studio-footer {
   display: flex;
@@ -1433,15 +1610,16 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
   justify-content: space-between;
   gap: 14px;
   padding: 9px 18px;
-  border-top: 1px solid #303730;
-  background: #181d19;
+  border-top: 1px solid var(--st-bar-line);
+  background: var(--st-bar);
 }
-.studio-footer > div { min-width: 0; display: flex; align-items: center; gap: 10px; color: #d49a90; font-size: 9px; }
-.studio-footer > div .success { color: #9bc8aa; }
+.studio-footer > div { min-width: 0; display: flex; align-items: center; gap: 10px; color: var(--st-footer-error); font-size: 12px; }
+.studio-footer > div .success { color: var(--st-footer-success); }
 /* El aviso de que el material se volvio a transcribir no es un fallo de nada ni un exito: es una
    advertencia. Sin clase propia salia con el rojo de error y acusaba a la aplicacion de algo. */
-.studio-footer > div .warning { color: #e2b16e; }
-.studio-footer > div button { min-height: 28px; max-width: 330px; overflow: hidden; color: #b9c2bb; text-overflow: ellipsis; white-space: nowrap; background: transparent; }
+.studio-footer > div .warning { color: var(--st-footer-warn); }
+.studio-footer > div .notice { color: var(--st-subtle); }
+.studio-footer > div button { min-height: 28px; max-width: 330px; overflow: hidden; color: var(--st-footer-link); text-overflow: ellipsis; white-space: nowrap; background: transparent; }
 .studio-save-menu { position: relative; flex: 0 0 auto; }
 .studio-save-menu summary {
   min-width: 104px;
@@ -1455,7 +1633,7 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
   border-radius: 7px;
   color: white;
   background: #4f8061;
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 750;
   cursor: pointer;
   list-style: none;
@@ -1473,20 +1651,32 @@ input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); }
   display: grid;
   gap: 4px;
   padding: 6px;
-  border: 1px solid #465149;
+  border: 1px solid var(--st-control-line);
   border-radius: 8px;
-  background: #212722;
-  box-shadow: 0 12px 32px rgba(0,0,0,.4);
+  background: var(--st-bar);
+  box-shadow: 0 12px 32px rgba(0,0,0,.28);
 }
-.studio-save-menu > div button { min-height: 30px; justify-content: flex-start; background: #282f29; }
-.studio-loading { grid-template-rows: auto; place-content: center; justify-items: center; gap: 13px; color: #bdc6bf; font-size: 11px; }
+.studio-save-menu > div { width: 190px; }
+.studio-save-menu > div button { min-height: 32px; justify-content: flex-start; color: var(--st-control-text); background: var(--st-control); }
+.studio-loading { grid-template-rows: auto; place-content: center; justify-items: center; gap: 13px; color: var(--st-subtle); font-size: 13px; }
 .studio-loading .pulse { width: 12px; height: 12px; }
-.studio-load-error svg { width: 28px; color: #d59487; }
-.studio-load-error p { max-width: 560px; margin: 0; color: #b88d85; text-align: center; }
+.studio-load-error svg { width: 28px; color: var(--st-footer-error); }
+.studio-load-error p { max-width: 560px; margin: 0; color: var(--st-footer-error); text-align: center; }
 
+/* Con las horas al lado del texto, la caja se quedaba en 300 px a 1280 y en 150 a 980, la ventana
+   mínima. Por debajo de 1360 las horas suben a una fila encima del texto y las acciones se parten en
+   dos filas: la caja pasa a 540 y 360 px. */
+@media (max-width: 1360px) {
+  .studio-cue-editor { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .studio-cue-times { grid-template-columns: repeat(2, minmax(0, 140px)) auto; gap: 6px 10px; }
+  .studio-cue-manual,
+  .studio-cue-issues { grid-column: 1; }
+  .studio-cue-actions { min-width: 104px; max-width: 104px; flex-wrap: wrap; justify-content: flex-end; }
+}
 @media (max-width: 1080px) {
-  .studio-workspace { grid-template-columns: minmax(0, 1fr) 270px; }
-  .studio-cue-editor { grid-template-columns: 210px minmax(0, 1fr); }
+  .studio-workspace { grid-template-columns: 320px minmax(0, 1fr); }
+  .studio-cues { padding: 10px 12px 24px; }
+  .studio-cues article { grid-template-columns: 32px minmax(0, 1fr) 60px auto; gap: 10px; }
 }
 
 :root[data-theme="dark"] {
@@ -1897,6 +2087,17 @@ textarea:focus-visible,
 .studio-shell textarea:focus-visible {
   outline-color: #8fd3aa;
   box-shadow: 0 0 0 4px rgba(0,0,0,.45);
+}
+/* Desde D-102 el estudio tiene una parte clara: el anillo sale de sus variables, que la columna de
+   instrumentos mantiene oscuras. Va aparte para que el tema oscuro de la aplicación no lo pise. */
+.studio-shell button:focus-visible,
+.studio-shell summary:focus-visible,
+.studio-shell input:focus-visible,
+.studio-shell select:focus-visible,
+.studio-shell textarea:focus-visible,
+.studio-shell [tabindex]:focus-visible {
+  outline-color: var(--st-focus);
+  box-shadow: 0 0 0 4px var(--st-focus-halo);
 }
 
 /* Movimiento reducido: quien lo pide en su sistema lo pide para todo, no para una animación.

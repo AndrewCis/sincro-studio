@@ -9,7 +9,7 @@ import type {
   DesktopStudioDocument,
   SincroDesktopApi
 } from "../apps/desktop/src/contracts.js";
-import { FACTORY_QC_PROFILES, type QcProfile } from "../packages/subtitle-core/src/index.js";
+import { FACTORY_QC_PROFILES, subtitleReadingSpeed, type QcProfile } from "../packages/subtitle-core/src/index.js";
 import { EDITORIAL_UI_COPY } from "../apps/ui/src/editorial-i18n.js";
 import { UI_LANGUAGE_OPTIONS, type UiLanguage } from "../apps/ui/src/i18n.js";
 import { Icon } from "../apps/ui/src/icons.js";
@@ -166,6 +166,8 @@ interface Escenario {
   cadencia?: number | null;
   /** `false` monta la pantalla como si no hubiera proceso principal detrás. */
   puente?: boolean;
+  /** La etiqueta del botón de vuelta que pasa la ventana (D-102); sin ella, el estudio suelto. */
+  inicio?: string;
 }
 
 /**
@@ -202,6 +204,7 @@ function montarSinRed(escenario: Escenario): string {
     filename: "pelicula.mkv",
     language: escenario.idioma ?? "es",
     onClose: () => undefined,
+    ...(escenario.inicio === undefined ? {} : { homeLabel: escenario.inicio }),
     onRecompose: async () => { throw new Error(NO_SE_LLAMA); },
     onPersist: async () => { throw new Error(NO_SE_LLAMA); },
     onRestoreVersion: async () => { throw new Error(NO_SE_LLAMA); },
@@ -476,6 +479,103 @@ test("un cue reescrito a mano se queda sin sus pistas editoriales", () => {
     bloque(editado, LISTA_DE_CARRILES, "</ul>").includes(`1 ${counted("es", 1, STUDIO_UI_COPY.es.cues)}`),
     "el carril no debería recalcularse con las ediciones a mano"
   );
+});
+
+/** El `<article>` de un cue por su número, tal como lo escribe la fila. */
+function filaDelCue(marcado: string, numero: number): string {
+  const marca = `<span class="studio-cue-number">${numero}</span>`;
+  const posicion = marcado.indexOf(marca);
+  assert.ok(posicion >= 0, `no encuentro la fila del cue ${numero}`);
+  const inicio = marcado.lastIndexOf("<article", posicion);
+  return marcado.slice(inicio, marcado.indexOf("</article>", posicion) + "</article>".length);
+}
+
+test("la fila enseña su ritmo con las mismas cuentas que el control de calidad (D-102)", () => {
+  const documento: Partial<DesktopStudioDocument> = {
+    ...DOCUMENTO_LLENO,
+    cues: [
+      CUES[0]!,
+      CUES[1]!,
+      { ...CUES[2]!, manuallyEdited: true },
+      cue(4, 8_100, 9_000, "Dos líneas\ny la segunda.")
+    ],
+    hints: [...PISTAS, []]
+  };
+  const marcado = montar({ documento });
+
+  for (const [numero, actual] of (documento.cues ?? []).entries()) {
+    const fila = filaDelCue(marcado, numero + 1);
+    // El número sale de la función del QC, no de una cuenta propia: si la fila contara distinto,
+    // diría 16 cps al lado de un aviso de 18.
+    const cps = Math.round(subtitleReadingSpeed(actual.text, actual.endMs - actual.startMs));
+    assert.ok(fila.includes(`<strong>${cps}<!-- --> cps</strong>`) || fila.includes(`<strong>${cps} cps</strong>`),
+      `cue ${numero + 1}: debería decir ${cps} cps`);
+    // Una cuenta por línea, en el orden del texto.
+    const cuentas = [...fila.matchAll(/<i class="(over)?">(\d+)<\/i>/gu)].map((m) => Number(m[2]));
+    assert.deepEqual(cuentas, actual.text.split("\n").map((linea) => linea.length), `cue ${numero + 1}: caracteres por línea`);
+  }
+
+  // Sólo la línea que se pasa del límite del trabajo se marca, y su fila se tiñe porque el aviso
+  // bloquea. Las otras no.
+  const larga = filaDelCue(marcado, 2);
+  assert.ok(larga.includes(`<i class="over">${LINEA_LARGA.length}</i>`), "la línea larga se marca");
+  assert.match(larga.slice(0, larga.indexOf(">")), /studio-cue-warned/u, "la fila con incumplimiento se tiñe");
+  // Y dice por qué en la propia fila, con el título del mismo aviso que el globo.
+  const avisos = bloque(larga, '<ul class="studio-cue-issues">', "</ul>");
+  assert.ok(avisos.length > 0, "la fila con incumplimiento lo dice en la fila");
+  const globo = bloque(larga, '<div class="studio-warning-popover"', "</div></div>");
+  const titulos = [...avisos.matchAll(/<b>([^<]+)<\/b>/gu)].map((m) => m[1]);
+  assert.ok(titulos.length > 0 && titulos.every((titulo) => globo.includes(`<b>${titulo}</b>`)), "los títulos de la fila son los del globo");
+  for (const numero of [1, 3, 4]) {
+    const fila = filaDelCue(marcado, numero);
+    assert.ok(!fila.includes('class="over"'), `cue ${numero}: ninguna línea suya pasa de 42`);
+    assert.doesNotMatch(fila.slice(0, fila.indexOf(">")), /studio-cue-warned/u, `cue ${numero}: no se tiñe`);
+    assert.ok(!fila.includes("studio-cue-issues"), `cue ${numero}: no tiene nada que decir`);
+  }
+
+  // «Edición manual» sólo donde una persona tocó el cue.
+  assert.ok(filaDelCue(marcado, 3).includes("studio-cue-manual"), "el cue editado a mano lo dice");
+  for (const numero of [1, 2, 4]) {
+    assert.ok(!filaDelCue(marcado, numero).includes("studio-cue-manual"), `cue ${numero}: nadie lo tocó`);
+  }
+});
+
+test("la línea larga de la fila se mide contra el perfil elegido, como el QC (D-102)", () => {
+  // 40 caracteres con espacios: cumplen la composición (42) y no el perfil estricto (37).
+  const cuarenta = "Cuarenta caracteres justos en una línea.";
+  assert.equal(cuarenta.length, 40);
+  // Sin espacios ni nada que permita partirla: el QC no la acusa, y la fila tampoco debe.
+  const sinCorte = "x".repeat(40);
+  const documento: Partial<DesktopStudioDocument> = {
+    cues: [cue(1, 1_000, 5_000, cuarenta), cue(2, 5_200, 9_000, sinCorte)],
+    hints: [[], []]
+  };
+  const estricto = FACTORY_QC_PROFILES.find((perfil) => perfil.limits.maxCharactersPerLine === 37);
+  assert.ok(estricto, "el perfil de fábrica estricto existe");
+
+  const conEstricto = montar({ documento, perfiles: FACTORY_QC_PROFILES, perfilElegido: estricto.id });
+  assert.ok(filaDelCue(conEstricto, 1).includes('<i class="over">40</i>'), "con el estricto, 40 se pasan");
+  assert.ok(filaDelCue(conEstricto, 1).includes("studio-cue-issues"), "y el QC lo dice en la misma fila");
+  assert.ok(filaDelCue(conEstricto, 2).includes('<i class="">40</i>'), "lo que no admite corte no se marca");
+
+  const sinPerfil = montar({ documento });
+  assert.ok(filaDelCue(sinPerfil, 1).includes('<i class="">40</i>'), "contra la composición (42), 40 cumplen");
+});
+
+test("volver dice adónde se vuelve, y suelto el estudio dice «cerrar» (D-102)", () => {
+  for (const idioma of IDIOMAS) {
+    const conVentanaPrincipal = montar({ idioma, documento: DOCUMENTO_LLENO, inicio: "Inicio" });
+    const vuelta = bloque(conVentanaPrincipal, '<button type="button" class="studio-back"', "</button>");
+    assert.ok(vuelta.includes("Inicio"), `${idioma}: con la ventana detrás, el botón nombra el Inicio`);
+    // El nombre del archivo es el título: es lo que se está revisando.
+    assert.ok(bloque(conVentanaPrincipal, '<h1 id="studio-title">', "</h1>").includes("pelicula.mkv"), `${idioma}: el título es el archivo`);
+
+    const suelto = montar({ idioma, documento: DOCUMENTO_LLENO });
+    const vueltaSuelta = bloque(suelto, '<button type="button" class="studio-back"', "</button>");
+    assert.ok(contiene(vueltaSuelta, STUDIO_UI_COPY[idioma].close), `${idioma}: sin ventana, el botón dice cerrar`);
+    // La X de la esquina ya no existe: se leía como «descartar».
+    assert.ok(!suelto.includes("studio-close"), `${idioma}: no queda la X`);
+  }
 });
 
 test("tras reconformar mandan las pistas y los carriles del corte nuevo, no los del anterior", () => {

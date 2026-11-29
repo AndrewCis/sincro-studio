@@ -27,7 +27,9 @@ import { isDesktopErrorCode } from "../../desktop/src/errors.js";
 import { localizedErrorMessage } from "./errors.js";
 import {
   MIN_GAP_RANGE_MS,
+  isBreakableSubtitleLine,
   isUsableFrameRate,
+  subtitleReadingSpeed,
   type QcProfile,
   type QcReport
 } from "../../../packages/subtitle-core/src/index.js";
@@ -84,6 +86,11 @@ interface SubtitleStudioProps {
   filename: string;
   language: UiLanguage;
   onClose(): void;
+  /**
+   * El texto del botón de vuelta, «Inicio» (D-101). Opcional para que montar el estudio suelto —las
+   * pruebas lo hacen— no obligue a traer el diccionario del Inicio; sin él dice «Cerrar estudio».
+   */
+  homeLabel?: string;
   onRecompose(
     cues: DesktopStudioCue[],
     charactersPerLine: number,
@@ -376,6 +383,7 @@ export function SubtitleStudio({
   filename,
   language,
   onClose,
+  homeLabel,
   onRecompose,
   onPersist,
   onRestoreVersion,
@@ -525,6 +533,8 @@ export function SubtitleStudio({
     () => selectedQcProfile(qcProfiles, qcSelectedProfileId),
     [qcProfiles, qcSelectedProfileId]
   );
+  /** El límite por línea con el que mide el QC: el del perfil, o el de la composición sin perfil. */
+  const lineLimit = qcProfile?.limits.maxCharactersPerLine ?? charactersPerLine;
   const cueWarnings = useMemo(
     // La insignia del cue se mide con el perfil elegido y con la misma función que el reporte: sin
     // esto, la insignia publicaba el límite de la composición —«límite: 42»— junto a un reporte que
@@ -1268,15 +1278,23 @@ export function SubtitleStudio({
     return () => window.clearTimeout(timer);
   }, [charactersPerLine, cues, maxLines, minGapMs, onPersist]);
 
+  /**
+   * Lo que el pie dice sin que nada haya fallado: las ediciones recuperadas del proyecto y que la
+   * búsqueda no encontró nada. Hasta el rediseño (D-102) todo mensaje que no fuera un guardado ni el
+   * aviso de transcripción cambiada salía con el color de error, así que abrir un proyecto con
+   * ediciones propias saludaba en rojo.
+   */
+  const restoredNotice = document.restoredEdits > 0
+    ? `${document.restoredEdits} ${counted(language, document.restoredEdits, copy.projectRestored)}`
+    : "";
+
   useEffect(() => {
     if (document.transcriptChanged) {
       setMessage(copy.projectTranscriptChanged);
       return;
     }
-    if (document.restoredEdits > 0) {
-      setMessage(`${document.restoredEdits} ${counted(language, document.restoredEdits, copy.projectRestored)}`);
-    }
-  }, [copy, document.restoredEdits, document.transcriptChanged]);
+    if (restoredNotice) setMessage(restoredNotice);
+  }, [copy, restoredNotice, document.transcriptChanged]);
 
   /**
    * Volver a una versión guardada también recompone —con la configuración de entonces—, así que
@@ -1450,11 +1468,17 @@ export function SubtitleStudio({
 
   return <div className="studio-shell" role="dialog" aria-modal="true" aria-labelledby="studio-title">
     <header className="studio-topbar">
-      <div><span className="eyebrow">{copy.review}</span><h1 id="studio-title">{copy.title}</h1><p>{filename}</p></div>
+      {/* Volver lleva texto (D-101): una X sola en la esquina se lee como «descartar», y aquí no se
+          descarta nada —lo hecho queda guardado en el proyecto—. Escape sigue cerrando. */}
+      <button type="button" className="studio-back" onClick={onClose} title={copy.close}><Icon name="chevron"/> {homeLabel ?? copy.close}</button>
+      <div className="studio-heading">
+        <span className="eyebrow">{copy.title}</span>
+        <h1 id="studio-title">{filename}</h1>
+        <p>{cues.length} {counted(language, cues.length, copy.cues)} · {reviewedCount} {counted(language, reviewedCount, editorialCopy.reviewedCount)}</p>
+      </div>
       <div className="studio-history">
         <button type="button" onClick={undo} disabled={undoRef.current.length === 0 || busy !== null}><Icon name="undo"/> {copy.undo}</button>
         <button type="button" onClick={redo} disabled={redoRef.current.length === 0 || busy !== null}><Icon name="redo"/> {copy.redo}</button>
-        <button type="button" className="studio-close" onClick={onClose} aria-label={copy.close}><Icon name="x"/></button>
       </div>
     </header>
 
@@ -1863,8 +1887,22 @@ export function SubtitleStudio({
           // puede juzgar el de en medio, que es la mitad del oficio de subtitular.
           const outsideFilter = filteredCueIndexes !== null && !filteredCueIndexes.has(index);
           const reviewedLabel = cue.reviewed ? editorialCopy.unmarkReviewed : editorialCopy.markReviewed;
+          /**
+           * El ritmo de la fila (D-101): caracteres por segundo y por línea, con las **mismas** cuentas
+           * que el control de calidad —`subtitleReadingSpeed` y `line.length`—. Si la fila contara
+           * de otra manera, diría 16 cps junto a un aviso de 18 y las dos cosas no podrían ser verdad.
+           */
+          const cps = subtitleReadingSpeed(cue.text, cue.endMs - cue.startMs);
+          // Y la línea larga con la regla entera del QC: el límite del perfil elegido —no el de la
+          // composición: con el estricto son 37, no 42— y sin marcar lo que no admite ningún corte.
+          const lineLengths = cue.lines.map((line) => ({
+            length: line.length,
+            over: line.length > lineLimit && isBreakableSubtitleLine(line)
+          }));
+          // Un aviso que bloquea tiñe la fila; un consejo, no: lo dice su insignia y basta.
+          const warned = warnings.length > 0 && !advisoryOnly;
           return <article
-          className={`${index === activeCueIndex ? "active" : ""} ${matchingCue(cue, search) ? "match" : ""} ${outsideFilter ? "studio-cue-outside" : ""}`}
+          className={`${index === activeCueIndex ? "active" : ""} ${matchingCue(cue, search) ? "match" : ""} ${outsideFilter ? "studio-cue-outside" : ""} ${warned ? "studio-cue-warned" : ""}`}
           key={`${cue.id}-${index}`}
           ref={(element) => {
             if (element) cueElementsRef.current.set(index, element);
@@ -1885,6 +1923,17 @@ export function SubtitleStudio({
               <small>{formatStudioTime(cue.endMs - cue.startMs)}</small>
             </div>
             <textarea value={cue.text} onChange={(event) => updateText(index, event.target.value)} rows={Math.max(2, Math.min(4, cue.lines.length))}/>
+            {/* Lo que el producto ya sabía y la fila no enseñaba: que este cue lo tocó una persona y
+                que, por eso, recomponer lo respeta (D-088). */}
+            {cue.manuallyEdited && <span className="studio-cue-manual"><Icon name="edit"/> {counted(language, 1, copy.manualEdits)}</span>}
+            {/* Lo que incumple, dicho en la fila (D-102): antes había que pasar por encima de la
+                insignia para saber por qué la fila estaba marcada. Sólo lo que bloquea —los consejos
+                se quedan en su insignia— y con el título y la medida del mismo aviso, no un texto
+                aparte que pudiera contar otra cosa. El globo sigue teniendo la recomendación. */}
+            {warned && <ul className="studio-cue-issues">
+              {warnings.filter((warning) => warning.severity !== "advisory").map((warning, position) =>
+                <li key={`${warning.code}-${position}`}><Icon name="warning"/><b>{warning.title}</b> <span>{warning.measurement}</span></li>)}
+            </ul>}
             {/* Las pistas del cue, debajo del texto y **sin insignia**.
                 El incumplimiento se enseña a la derecha, en un botón con su severidad y su color,
                 porque es un hecho medido contra el perfil que el usuario eligió. Esto es una
@@ -1899,6 +1948,10 @@ export function SubtitleStudio({
                 {hint.sample.length > 0 ? <q>{hint.sample.join(" ")}</q> : null}
               </li>)}
             </ul> : null}
+          </div>
+          <div className="studio-cue-pace" aria-label={`${Number.isFinite(cps) ? Math.round(cps) : "—"} cps`}>
+            <strong>{Number.isFinite(cps) ? Math.round(cps) : "—"} cps</strong>
+            <span>{lineLengths.map((line, position) => <i key={position} className={line.over ? "over" : ""}>{line.length}</i>)}</span>
           </div>
           <div className="studio-cue-actions">
             {warnings.length > 0 && <div className={`studio-cue-warning ${warningOpen ? "open" : ""} ${advisoryOnly ? "advisory" : ""}`}>
@@ -1950,7 +2003,7 @@ export function SubtitleStudio({
     </div>
 
     <footer className="studio-footer">
-      <div>{message && <span className={message === copy.projectTranscriptChanged ? "warning" : savedResult ? "success" : "error"}>{message}</span>}{savedResult && <button type="button" onClick={onOpenFolder}><Icon name="folder"/> {(savedResult.srtPath ?? savedResult.textPath ?? savedResult.vttPath ?? savedResult.jsonPath ?? savedResult.qaPath).split(/[\\/]/u).at(-1)}</button>}</div>
+      <div>{message && <span className={message === copy.projectTranscriptChanged ? "warning" : savedResult ? "success" : message === restoredNotice || message === copy.noMatches ? "notice" : "error"}>{message}</span>}{savedResult && <button type="button" onClick={onOpenFolder}><Icon name="folder"/> {(savedResult.srtPath ?? savedResult.textPath ?? savedResult.vttPath ?? savedResult.jsonPath ?? savedResult.qaPath).split(/[\\/]/u).at(-1)}</button>}</div>
       <details className="studio-save-menu" ref={saveMenuRef}>
         <summary className={busy !== null || cues.length === 0 ? "disabled" : ""}><Icon name="save"/> {busy === "save" ? copy.saving : copy.save}</summary>
         <div>

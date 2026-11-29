@@ -30,10 +30,13 @@ frase. El estado completo, con su leyenda de implementado / por validar / pendie
 - **Tiempo restante, velocidad y memoria del motor mientras un trabajo corre.** Se miden con el ritmo de los últimos minutos y no aparecen hasta que hay medida suficiente: al empezar, la pantalla no da un número inventado. Tras reanudar, los bloques recuperados no cuentan como trabajo hecho en ese ritmo.
 - **Cuántos bloques hay guardados**: en lo que corre («3 bloques guardados · puedes cerrar el programa») y junto a cada trabajo en pausa o fallido. Sólo cuentan los que la reanudación aprovecharía de verdad.
 - **Un aviso antes de empezar** cuando faltan el motor local o los modelos, con un botón que abre Configuración › Modelos.
+- **El editor de subtítulos, rehecho**: los subtítulos ocupan toda la columna derecha y siguen el tema claro u oscuro; el vídeo, la línea de tiempo y las herramientas quedan a la izquierda, oscuros siempre. El texto se lee a tamaño normal y cada subtítulo dice sus caracteres por segundo y por línea —las mismas cuentas que el control de calidad—, se tiñe y dice debajo del texto qué incumple, y avisa si lo editaste a mano. «Inicio» reemplaza a la X para volver.
 
 ### Corregido
 
 - **Cinco textos por debajo del contraste AA**, medidos en la aplicación viva: el gris secundario de toda la aplicación (4,22:1), el paso activo del carril (3,57:1, que desaparece con el carril), el error de una fila fallida en tema oscuro (3,11:1) y dos textos de la pantalla de inicio. Ahora pasan todos en los dos temas.
+- **El número de cada subtítulo en el editor** estaba a 4,32:1, por debajo de AA, desde agosto.
+- **Abrir un proyecto con ediciones propias saludaba en rojo**: «1 edición manual recuperada» salía con el color de error, y «no hay coincidencias» al buscar, también.
 
 ## [0.1.0] — 2026-11-29
 

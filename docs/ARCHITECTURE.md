@@ -106,7 +106,7 @@ Responsabilidades:
 - selección de ajustes;
 - visualización de cola/progreso/resultado: desde D-101 en **dos pantallas** —el Inicio, que es la cola agrupada por estado (`exportQueueGroups`) con «Ahora mismo» (`RunningCard`) arriba, y «Nuevo proyecto», el asistente— bajo una barra común. `screen` decide cuál se ve; la máquina de estados del trabajo (`view`) no cambió. Lo que se pinta con datos del avance sale de los campos opcionales de D-100 y calla cuando faltan;
 - captura de audio del micrófono con permiso limitado;
-- interacción del estudio.
+- interacción del estudio. Desde D-102 sus colores son variables `--st-*` declaradas con los valores oscuros en `.studio-shell` **y** en las tres piezas de la columna izquierda; el tema claro sólo las cambia en `.studio-shell`, así que la izquierda no puede aclararse por accidente. Los cps y caracteres por línea de cada fila salen de `subtitleReadingSpeed` y `line.length`, las mismas cuentas que el control de calidad.
 
 No recibe secretos Azure. Las rutas que recibe son datos de inspección o resultados aprobados; abrir/servir/guardar se vuelve a validar en main.
 

@@ -12,6 +12,15 @@ El estudio se abre con **Revisar** desde un resultado recién terminado o desde 
 
 Nunca se sobrescribe una exportación anterior. Si ya existe una copia editada se crea `Nombre - editado (2).*`, y así sucesivamente. El JSON conserva cues editados, palabras originales, timestamps, confianza disponible y configuración de composición.
 
+## Pantalla
+
+Desde el 29 de noviembre de 2026 (D-102):
+
+- **Izquierda, oscura en los dos temas**: el monitor, la línea de tiempo con la forma de onda y, debajo, las herramientas —buscar, desplazar, composición, control de calidad, pistas editoriales, cortes de plano, versiones y reconformado—.
+- **Derecha, con el tema de la aplicación**: la hoja de subtítulos, de arriba abajo. Cada fila tiene su número, IN, OUT y duración, el texto, el ritmo —caracteres por segundo y caracteres de cada línea, con la que se pasa del límite marcada— y sus acciones. La línea larga se marca con el límite del perfil de control de calidad elegido. Una fila con un incumplimiento se tiñe y lo dice debajo del texto; una editada a mano también lo dice.
+- **Arriba**: «Inicio» para volver —o Escape—, el nombre del archivo y cuántos subtítulos hay revisados, y deshacer/rehacer.
+- **Abajo**: los mensajes del estudio y **Guardar**.
+
 ## Herramientas disponibles
 
 - Texto e IN/OUT editables por cue.

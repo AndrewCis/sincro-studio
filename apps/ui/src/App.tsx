@@ -2737,6 +2737,7 @@ export function App() {
       filename={studioConform ? conformedFilename : studioTarget.inspection.filename}
       language={uiLanguage}
       onClose={closeSubtitleStudio}
+      homeLabel={homeCopy.home}
       onRecompose={recomposeStudio}
       onPersist={persistStudioProject}
       onRestoreVersion={restoreStudioVersion}

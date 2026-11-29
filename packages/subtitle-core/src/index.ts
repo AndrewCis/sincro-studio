@@ -946,7 +946,7 @@ const LINE_BREAK_OPPORTUNITIES = /[   -​ 　]/u;
  * Ver `INTRA_LINE_BREAKING_SCRIPTS` para el otro camino: una escritura que parte entre caracteres no
  * necesita ningún separador.
  */
-function isBreakableSubtitleLine(line: string): boolean {
+export function isBreakableSubtitleLine(line: string): boolean {
   return LINE_BREAK_OPPORTUNITIES.test(line) || INTRA_LINE_BREAKING_SCRIPTS.test(line);
 }
 
