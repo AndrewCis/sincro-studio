@@ -512,6 +512,12 @@ interface PanelRun {
   /** Cada alto que el panel le pidió a la ventana, en orden. */
   tamanosPedidos: number[];
   cambiarAltoDelContenido(alto: number): void;
+  /** Un elemento del panel por id, para mirar lo que pintó (D-103). */
+  elemento(id: string): FakeElement;
+  /** En qué momento está el panel: listo, corriendo o terminado. */
+  estado(): string;
+  /** Simula un aviso de avance del motor, como los que reenvía el proceso del plugin. */
+  avisar(progress: Record<string, unknown>): void;
 }
 
 /**
@@ -537,12 +543,24 @@ async function runResolvePanel(options: {
   opciones?: Record<string, string>;
   /** Alto del contenido al arrancar, para el ajuste de la ventana. */
   altoInicial?: number;
+  /** Lo que contesta el estado del puente. Ausente: sólo `azureReady`, como una aplicación vieja. */
+  puente?: Record<string, unknown>;
+  /** Idiomas que el usuario añade en «Traducir también a» antes de pulsar. */
+  traducirA?: string[];
 }): Promise<PanelRun> {
   const ids = [
     "message", "tracks", "timeline-name", "project-name", "engine-status", "provider", "locale",
     "precision", "precision-fallback", "transcribe", "refresh", "open-output", "progress-card",
     "progress-detail", "progress-value", "progress-bar", "ask", "ask-text", "ask-buttons",
-    "chars-per-line", "max-lines", "min-gap"
+    "chars-per-line", "max-lines", "min-gap",
+    // Los del panel en tres estados (D-103).
+    "progress-stage", "progress-remaining", "progress-remaining-value", "instruments",
+    "inst-block", "inst-block-value", "inst-speed", "inst-speed-value", "inst-memory", "inst-memory-value",
+    "inst-memory-track", "inst-memory-bar", "stop", "again", "result-title", "result-count", "result-count-label",
+    "result-elapsed", "copy-card", "copy-title", "copy-body", "copy-note", "translations-card", "translations-list",
+    "qc-card", "qc-title", "file-card", "file-name", "file-folder", "translate", "translate-add", "translate-chips",
+    "translate-chosen", "g-placement", "g-tracks", "g-tracks-note", "g-range", "g-range-note", "privacy-text",
+    "ficha-eyebrow", "config-summary-list", "norma-summary", "placement-mode"
   ];
   const elements = new Map(ids.map((id) => [id, fakeElement(id)]));
   /** El <main> del panel, con el alto que la prueba decida. */
@@ -586,6 +604,7 @@ async function runResolvePanel(options: {
     querySelectorAll: () => []
   };
   const escuchasDeVentana = new Map<string, Listener>();
+  let escuchaDeAvance: ((progress: Record<string, unknown>) => void) | null = null;
   const window = {
     addEventListener: (name: string, fn: Listener) => { escuchasDeVentana.set(name, fn); },
     // El panel monta un ResizeObserver sobre el contenido; aquí se guarda su callback para poder
@@ -606,7 +625,7 @@ async function runResolvePanel(options: {
         tracks: [{ index: 1, name: "Diálogo", role: "dialogue", enabled: true, itemCount: 3, subtype: "stereo" }],
         recommendedTrackIndexes: [1]
       }),
-      refreshBridge: () => Promise.resolve({ azureReady: false }),
+      refreshBridge: () => Promise.resolve(options.puente ?? { azureReady: false }),
       ...(options.preflight ? { preflight: () => Promise.resolve(options.preflight) } : {}),
       transcribe: (request: Record<string, unknown>) => {
         sent.push(request);
@@ -624,7 +643,7 @@ async function runResolvePanel(options: {
       },
       openOutput: () => Promise.resolve(),
       resizeToContent: (height: number) => { tamanosPedidos.push(height); },
-      onProgress: () => {}
+      onProgress: (listener: (progress: Record<string, unknown>) => void) => { escuchaDeAvance = listener; }
     }
   };
 
@@ -635,6 +654,11 @@ async function runResolvePanel(options: {
   documentListeners.get("DOMContentLoaded")!({});
   // Un turno del bucle basta: `loadContext` sólo espera dos promesas ya resueltas.
   await new Promise((done) => { setTimeout(done, 0); });
+  // Los idiomas se eligen como lo haría alguien: escogiéndolos en el desplegable de añadir.
+  for (const idioma of options.traducirA ?? []) {
+    elements.get("translate-add")!.value = idioma;
+    elements.get("translate-add")!.fire("change");
+  }
   const enMarcha = Promise.all(elements.get("transcribe")!.fire("click"));
   // La pregunta bloquea a `transcribe` hasta que alguien pulse: hay que dejarla salir y responder
   // desde fuera. Esperar la promesa antes de contestar colgaría el banco para siempre.
@@ -669,7 +693,10 @@ async function runResolvePanel(options: {
     cambiarAltoDelContenido: (alto: number) => {
       contenido.alto = alto;
       avisarDeCambioDeTamano?.();
-    }
+    },
+    elemento: (id: string) => elements.get(id) ?? fakeElement(id),
+    estado: () => contenido.dataset.estado ?? "",
+    avisar: (progress: Record<string, unknown>) => { escuchaDeAvance?.(progress); }
   };
 }
 
@@ -1069,4 +1096,125 @@ test("el instalador pone el plugin de Resolve, y no se atreve a tumbar la instal
   // Y las dos rutas, que son las que hacen que el engine.json apunte a algo que existe.
   assert.match(nsh, /-RepositoryRoot "\$INSTDIR\\resources"/u, "los recursos no están donde la app los busca");
   assert.match(nsh, /-Launcher "\$INSTDIR\\\$\{APP_EXECUTABLE_FILENAME\}"/u, "el lanzador no es el ejecutable instalado");
+});
+
+
+/* ------------------------------------------------------------------------------------------------
+ * El panel en tres momentos (D-103). La regla de D-042 manda más que nunca: con más tarjetas hay
+ * más sitios donde esconder un dato inventado, así que cada prueba mira primero lo que NO se pinta.
+ * ---------------------------------------------------------------------------------------------- */
+
+test("mientras corre, la cinta y los instrumentos sólo enseñan lo que mide la aplicación", async () => {
+  const panel = await runResolvePanel({ precision: "float16", enCurso: true });
+  assert.equal(panel.estado(), "corriendo");
+
+  // Lo que manda el propio plugin mientras Resolve renderiza no trae medidas: nada que pintar.
+  panel.avisar({ stage: "rendering", fraction: 0.1, detail: "Preparando el audio en Resolve" });
+  assert.equal(panel.elemento("progress-stage").textContent, "Preparando el audio");
+  assert.equal(panel.elemento("progress-remaining").hidden, true, "sin estimación no hay tiempo restante");
+  assert.equal(panel.elemento("instruments").hidden, true, "sin medidas no hay instrumentos");
+  assert.equal(panel.elemento("stop").disabled, true, "el render es de Resolve: ahí no hay qué detener");
+
+  // El motor ya trabaja y aún no hay bastante para estimar: bloque sí, tiempo restante no.
+  panel.avisar({ stage: "transcribing", fraction: 0.4, detail: "Bloque 1/8", block: { index: 0, count: 8, saved: 0 } });
+  assert.equal(panel.elemento("progress-stage").textContent, "Transcribiendo");
+  assert.equal(panel.elemento("instruments").hidden, false);
+  assert.equal(panel.elemento("inst-block-value").textContent, "1 / 8");
+  assert.equal(panel.elemento("inst-speed").hidden, true, "la velocidad sale de la estimación, que no llegó");
+  assert.equal(panel.elemento("inst-memory").hidden, true);
+  assert.equal(panel.elemento("progress-remaining").hidden, true);
+  assert.equal(panel.elemento("stop").disabled, false, "con el motor trabajando se puede detener");
+
+  // Con todo medido, todo se pinta, y con los números que llegaron.
+  panel.avisar({
+    stage: "aligning", fraction: 0.62, detail: "Bloque 4/8",
+    block: { index: 3, count: 8, saved: 3 },
+    estimate: { remainingMs: 877_000, speedFactor: 8.4 },
+    memory: { usedMiB: 5_214, totalMiB: 8_192 }
+  });
+  assert.equal(panel.elemento("progress-remaining-value").textContent, "14:37");
+  assert.equal(panel.elemento("inst-block-value").textContent, "4 / 8");
+  assert.equal(panel.elemento("inst-speed-value").textContent, "8,4×");
+  assert.equal(panel.elemento("inst-memory-value").textContent, "5,1 GiB");
+  assert.equal(panel.elemento("inst-memory-track").hidden, false);
+
+  // Sin el total de la tarjeta, la memoria se dice pero no se dibuja una proporción inventada.
+  panel.avisar({ stage: "aligning", fraction: 0.63, memory: { usedMiB: 5_214, totalMiB: null } });
+  assert.equal(panel.elemento("inst-memory-track").hidden, true);
+});
+
+test("terminado, cada tarjeta sale de un campo del resultado y calla cuando no lo hay", async () => {
+  const clon = await runResolvePanel({
+    precision: "float16",
+    result: {
+      placed: false, landedInClone: true, cloneName: "Entrevista v3", backupName: "Entrevista v3 (respaldo)",
+      cueCount: 428, elapsedMs: 522_000, warningCount: 3, srtPath: "C:/Users/alguien/Documents/Sincro Studio/Subtítulos/Entrevista v3 - subtitulos.srt",
+      translations: [
+        { targetLanguage: "en", srtPath: "C:/x/Entrevista v3 - subtitulos.en.srt", failure: null },
+        { targetLanguage: "pt", srtPath: null, failure: "translation_failed" }
+      ]
+    }
+  });
+  assert.equal(clon.estado(), "terminado");
+  assert.equal(clon.elemento("result-title").textContent, "Colocado");
+  assert.equal(clon.elemento("result-count").textContent, "428");
+  assert.equal(clon.elemento("result-elapsed").textContent, "en 8 min 42 s");
+  assert.equal(clon.elemento("copy-card").hidden, false, "hubo copia: se dice sí o sí");
+  assert.match(clon.elemento("copy-body").textContent, /Entrevista v3/u);
+  assert.match(clon.elemento("copy-note").textContent, /Entrevista v3 \(respaldo\)/u);
+  assert.equal(clon.elemento("translations-card").hidden, false);
+  const filas = clon.elemento("translations-list").children;
+  assert.deepEqual(filas.map((fila) => fila.className), ["bien", "mal"], "la que falló no se pinta como hecha");
+  assert.equal(clon.elemento("qc-title").textContent, "3 puntos para revisar");
+  assert.equal(clon.elemento("file-name").textContent, "Entrevista v3 - subtitulos.srt");
+  // Sólo las dos últimas carpetas: la ruta entera lleva el nombre del usuario (invariante 8).
+  assert.equal(clon.elemento("file-folder").textContent, "Sincro Studio › Subtítulos");
+  assert.doesNotMatch(clon.elemento("file-folder").textContent, /alguien/u);
+
+  // Sin copia, sin traducciones y sin recuento de avisos: esas tarjetas no aparecen.
+  const sencillo = await runResolvePanel({ precision: "float16", result: { placed: true, trackIndex: 1, targetFrame: 10, cueCount: 12 } });
+  assert.equal(sencillo.elemento("copy-card").hidden, true, "sin copia no se anuncia una copia");
+  assert.equal(sencillo.elemento("translations-card").hidden, true, "sin traducciones pedidas no hay lista");
+  assert.equal(sencillo.elemento("qc-card").hidden, true, "sin el dato, ni «sin avisos» ni «0 avisos»");
+  assert.equal(sencillo.elemento("result-elapsed").textContent, "", "sin tiempo medido no se inventa uno");
+});
+
+test("detener desde el panel vuelve a antes de pulsar, sin anunciar éxito ni fallo", async () => {
+  const detenido = await runResolvePanel({ precision: "float16", result: { cancelled: true } });
+  assert.equal(detenido.estado(), "listo");
+  assert.match(detenido.message, /Detenido/u);
+  assert.match(detenido.message, /empieza de cero/u, "no promete que siga donde quedó");
+  assert.doesNotMatch(detenido.message, /completada/iu);
+  assert.notEqual(detenido.state, "success");
+  assert.equal(detenido.botonDesactivado(), false, "se puede repetir con la misma configuración");
+});
+
+test("traducir desde el panel: los idiomas salen del puente y viajan en la petición", async () => {
+  // Una aplicación sin la lista (contrato 4) no ofrece traducir: no hay nada honesto que ofrecer.
+  const sinLista = await runResolvePanel({ precision: "float16" });
+  assert.equal(sinLista.elemento("translate").hidden, true);
+  assert.equal(sinLista.sent.translationTargets, undefined, "sin elegir nada no se pide traducir");
+
+  const conLista = await runResolvePanel({
+    precision: "float16",
+    puente: { azureReady: false, contract: 5, translationLanguages: ["en", "es", "pt", "fr"], maxTranslationTargets: 2 },
+    // «es» es el idioma del audio (es-EC): no se ofrece y no se cuela. «fr» pasa del tope de 2.
+    traducirA: ["pt", "es", "en", "fr"]
+  });
+  assert.equal(conLista.elemento("translate").hidden, false);
+  // Se copia al reino de la prueba: el arreglo nace dentro de `vm` y su prototipo es otro.
+  assert.deepEqual([...(conLista.sent.translationTargets as string[])], ["pt", "en"], "en el orden elegido, sin el del audio y con el tope");
+  assert.equal(conLista.elemento("translate-chosen").textContent, "PT, EN");
+});
+
+test("las garantías dicen lo que se va a hacer con esta timeline, no una frase fija", async () => {
+  const panel = await runResolvePanel({ precision: "float16", enCurso: true });
+  assert.equal(panel.elemento("g-placement").textContent, "Copia con subtítulos");
+  assert.equal(panel.elemento("g-tracks").textContent, "Sólo A1");
+  assert.equal(panel.elemento("g-range").textContent, "Desde el cabezal", "el contexto del doble no trae marcas");
+  assert.equal(panel.elemento("ficha-eyebrow").textContent, "ESTÁ TRABAJANDO SOBRE");
+  assert.equal(panel.elemento("privacy-text").textContent, "Nada sale de este equipo");
+
+  const azure = await runResolvePanel({ precision: "float16", provider: "azure" });
+  assert.match(azure.elemento("privacy-text").textContent, /Azure/u, "con Azure el audio sale, y se dice");
 });

@@ -10,6 +10,9 @@ contextBridge.exposeInMainWorld("sincroResolve", {
   // serviría para encadenar redimensionados.
   resizeToContent: (height) => ipcRenderer.send("sincro:resize", height),
   transcribe: (request) => ipcRenderer.invoke("sincro:transcribe", request),
+  // Detener el trabajo que corre en el motor (contrato 5). Mientras Resolve renderiza no hay nada
+  // que detener por aquí, y la respuesta lo dice.
+  cancel: () => ipcRenderer.invoke("sincro:cancel"),
   openOutput: (path) => ipcRenderer.invoke("sincro:open-output", path),
   onProgress: (listener) => {
     const handler = (_event, progress) => listener(progress);

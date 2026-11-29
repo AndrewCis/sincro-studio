@@ -53,9 +53,26 @@ const DISCOVERY_PATH = path.join(app.getPath("appData"), "Sincro Studio", "nle-b
 let resolveObject = null;
 let mainWindow = null;
 
-function emitProgress(stage, fraction, detail) {
-  mainWindow?.webContents.send("sincro:progress", { stage, fraction, detail });
+/**
+ * El avance que ve el panel. `extra` lleva lo que mide la aplicación (D-100) —bloque, tiempo
+ * restante y velocidad, memoria del motor— **sólo cuando lo trae**: un campo ausente no se rellena
+ * aquí con un cero, porque el panel lo leería como un dato.
+ */
+function emitProgress(stage, fraction, detail, extra = {}) {
+  mainWindow?.webContents.send("sincro:progress", { stage, fraction, detail, ...extra });
 }
+
+/** Lo que el panel puede enseñar de un avance del motor, copiado tal cual y sólo si viene. */
+function medidasDelMotor(progress) {
+  const extra = {};
+  if (progress?.block && Number.isInteger(progress.block.count) && progress.block.count > 0) extra.block = progress.block;
+  if (progress?.estimate && Number.isFinite(progress.estimate.remainingMs)) extra.estimate = progress.estimate;
+  if (progress?.memory && Number.isFinite(progress.memory.usedMiB)) extra.memory = progress.memory;
+  return extra;
+}
+
+/** El trabajo del puente que está corriendo ahora, para poder detenerlo desde el panel. */
+let trabajoEnCurso = null;
 
 async function getResolve() {
   if (resolveObject) return resolveObject;
@@ -349,7 +366,7 @@ async function ensureEngine() {
  * en un sitio que no es. Un desajuste que produce un resultado incorrecto tiene que detenerse aquí,
  * antes de gastarle al usuario el render y la transcripción, y no degradar en silencio.
  */
-const CONTRATO_NECESARIO = 4;
+const CONTRATO_NECESARIO = 5;
 
 function comprobarContrato(status) {
   const contrato = Number(status?.contract) || 0;
@@ -1206,6 +1223,11 @@ async function transcribe(_event, request) {
       ...(Number.isInteger(request.charactersPerLine) ? { charactersPerLine: request.charactersPerLine } : {}),
       ...(Number.isInteger(request.maxLines) ? { maxLines: request.maxLines } : {}),
       ...(Number.isInteger(request.minGapMs) ? { minGapMs: request.minGapMs } : {}),
+      // Traducción (contrato 5): la lista que eligió el panel, y sólo si eligió alguna. El puente la
+      // valida con las reglas de la aplicación; aquí no se filtra nada.
+      ...(Array.isArray(request.translationTargets) && request.translationTargets.length > 0
+        ? { translationTargets: request.translationTargets }
+        : {}),
       placementOffsetMs: rendered.placementOffsetMs,
       // Con marcas In/Out, Resolve entrega el audio ya recortado desde la marca de entrada, así que
       // el motor **no** debe volver a saltar ese offset dentro del archivo: se comería el principio
@@ -1213,8 +1235,31 @@ async function transcribe(_event, request) {
       audioStartsAtPlacement: rendered.rangeSource === "in-out"
     })
   });
+  trabajoEnCurso = started.id;
+  try {
+    return await esperarYColocar(request, rendered, started);
+  } finally {
+    trabajoEnCurso = null;
+  }
+}
+
+/**
+ * Detiene el trabajo del puente que está corriendo (contrato 5).
+ *
+ * Antes de que el puente lo acepte —mientras Resolve todavía renderiza el audio— no hay nada que
+ * detener por este camino, y se dice: el render es de Resolve y se para desde Resolve.
+ */
+async function detenerTrabajo() {
+  if (!trabajoEnCurso) return { cancelled: false };
+  await bridgeRequest(`/v1/jobs/${trabajoEnCurso}/cancel`, { method: "POST" });
+  return { cancelled: true };
+}
+
+async function esperarYColocar(request, rendered, started) {
   while (true) {
     const snapshot = await bridgeRequest(`/v1/jobs/${started.id}`);
+    // Detenido desde el panel no es un fallo: vuelve como un desenlace propio, sin colocar nada.
+    if (snapshot.state === "error" && snapshot.cancelled) return { cancelled: true };
     if (snapshot.state === "error") throw new Error(snapshot.error || "La transcripción falló.");
     if (snapshot.state === "complete") {
       const colocacion = await importSrt({
@@ -1267,7 +1312,8 @@ async function transcribe(_event, request) {
     emitProgress(
       progress?.stage || "transcribing",
       0.32 + 0.66 * Number(progress?.fraction || 0),
-      progress?.detail || "Transcribiendo"
+      progress?.detail || "Transcribiendo",
+      medidasDelMotor(progress)
     );
     await new Promise((resolvePromise) => setTimeout(resolvePromise, 700));
   }
@@ -1303,6 +1349,7 @@ function registerIpc() {
   ipcMain.handle("sincro:preflight", log.guard("preflight", (_event, precision) =>
     bridgeRequest(`/v1/preflight?precision=${encodeURIComponent(String(precision))}`)));
   ipcMain.handle("sincro:transcribe", log.guard("transcribe", transcribe));
+  ipcMain.handle("sincro:cancel", log.guard("cancel", detenerTrabajo));
   ipcMain.handle("sincro:open-output", log.guard("open-output", async (_event, outputPath) => {
     shell.showItemInFolder(outputPath);
   }));

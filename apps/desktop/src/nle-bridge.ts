@@ -9,8 +9,14 @@ import {
   type TranscriptionPrecision
 } from "../../../packages/provider-contracts/src/index.js";
 import type { LocalEngineMemoryReport } from "../../../packages/providers/src/index.js";
+import {
+  isTranslationLanguage,
+  TRANSLATION_LANGUAGES,
+  type TranslationLanguage
+} from "../../../packages/translation-core/src/index.js";
 import type { DesktopJobProgress, DesktopJobResult, StartLocalJobRequest } from "./contracts.js";
 import { readErrorCode } from "./errors.js";
+import { MAXIMUM_TRANSLATION_TARGETS, translationOutcomesOf } from "./translation-targets.js";
 import { SUPPORTED_LOCALES } from "./validation.js";
 
 export type NleHost = "davinci-resolve" | "adobe-premiere-pro";
@@ -34,8 +40,11 @@ export type NleHost = "davinci-resolve" | "adobe-premiere-pro";
  * 3 · `GET /v1/preflight?precision=` para poder PREGUNTAR antes de bajar la precisión.
  * 4 · `charactersPerLine`, `maxLines` y `minGapMs` en el trabajo: la composición se elige desde el
  *     panel del NLE, sin salir a la aplicación.
+ * 5 · Lo que pide el panel en tres estados (D-103): `translationTargets` en el trabajo y
+ *     `translationLanguages` en el estado, `translations` en el resultado —un SRT por idioma, ya
+ *     alineado, o el motivo de que no saliera— y `POST /v1/jobs/:id/cancel` para detenerlo.
  */
-export const NLE_BRIDGE_CONTRACT = 4;
+export const NLE_BRIDGE_CONTRACT = 5;
 
 export interface NleBridgeJobRequest {
   host: NleHost;
@@ -76,6 +85,23 @@ export interface NleBridgeJobRequest {
   charactersPerLine?: number;
   maxLines?: number;
   minGapMs?: number;
+  /**
+   * A qué idiomas traducir, en el orden en que los eligió el usuario (contrato 5).
+   *
+   * Ausente o vacía es «no traducir», que es lo que hacía el panel antes de este contrato. Es la
+   * misma traducción que la de la aplicación —el mismo trabajo, el mismo modelo, el mismo tope de
+   * ocho idiomas—: el panel elige, no implementa nada.
+   */
+  translationTargets?: TranslationLanguage[];
+}
+
+/** Lo que salió de traducir a un idioma, tal como lo necesita el panel del NLE. */
+export interface NleBridgeTranslation {
+  targetLanguage: TranslationLanguage;
+  /** El SRT de ese idioma ya alineado a la timeline y con nombre propio, o `null` si no salió. */
+  srtPath: string | null;
+  /** El código de error de `errors.ts` si ese idioma falló; `null` si salió bien. */
+  failure: string | null;
 }
 
 export interface NleBridgeJobSnapshot {
@@ -134,15 +160,29 @@ export interface NleBridgeJobSnapshot {
      */
     transcriptionPrecision: TranscriptionPrecision | null;
     transcriptionPrecisionsUsed: TranscriptionPrecision[];
+    /**
+     * Una entrada por idioma pedido, en el orden en que se pidieron (contrato 5). Vacía si no se
+     * pidió traducir. Fallar un idioma no tumba el trabajo ni los demás idiomas, igual que en la
+     * aplicación, así que el panel tiene que poder decir cuál salió y cuál no.
+     */
+    translations: NleBridgeTranslation[];
   } | null;
   error: string;
+  /** Verdadero si lo detuvo el usuario desde el panel: no es un fallo y no se cuenta como tal. */
+  cancelled?: boolean;
 }
 
 export interface NleBridgeOptions {
   discoveryPath: string;
+  /**
+   * Arranca el trabajo. La señal se aborta cuando el panel pide detenerlo (contrato 5), y quien la
+   * recibe la ata al controlador del trabajo de la aplicación: detener desde el panel es exactamente
+   * lo mismo que cancelar desde la aplicación, con los bloques guardados intactos (invariante 10).
+   */
   startJob: (
     request: NleBridgeJobRequest,
-    onProgress: (progress: DesktopJobProgress) => void
+    onProgress: (progress: DesktopJobProgress) => void,
+    signal: AbortSignal
   ) => Promise<DesktopJobResult>;
   status: () => Promise<{ azureReady: boolean; busy: boolean }> | { azureReady: boolean; busy: boolean };
   /**
@@ -334,14 +374,39 @@ async function validateJobRequest(value: unknown): Promise<NleBridgeJobRequest> 
      */
     ...enteroEnRango(request, "charactersPerLine", 1, 80),
     ...enteroEnRango(request, "maxLines", 1, 4),
-    ...enteroEnRango(request, "minGapMs", 0, 5_000)
+    ...enteroEnRango(request, "minGapMs", 0, 5_000),
+    ...idiomasDeTraduccion(request)
   };
+}
+
+/**
+ * Los idiomas de traducción de la petición, validados con las reglas de la aplicación.
+ *
+ * Se **rechaza** lo que no vale en vez de quitarlo en silencio, por lo mismo que la composición: un
+ * idioma desconocido que se cayera de la lista daría un trabajo que traduce menos de lo que se
+ * pidió sin decirlo. Los repetidos sí se quitan —son el mismo idioma— conservando el orden.
+ */
+function idiomasDeTraduccion(request: Record<string, unknown>): { translationTargets?: TranslationLanguage[] } {
+  const valor = request.translationTargets;
+  if (valor === undefined || valor === null) return {};
+  if (!Array.isArray(valor)) throw new Error("Los idiomas de traducción no son válidos.");
+  if (valor.length > MAXIMUM_TRANSLATION_TARGETS) {
+    throw new Error(`Se puede traducir a ${MAXIMUM_TRANSLATION_TARGETS} idiomas como máximo.`);
+  }
+  const idiomas: TranslationLanguage[] = [];
+  for (const idioma of valor) {
+    if (!isTranslationLanguage(idioma)) throw new Error("El idioma de traducción no es válido.");
+    if (!idiomas.includes(idioma)) idiomas.push(idioma);
+  }
+  return idiomas.length > 0 ? { translationTargets: idiomas } : {};
 }
 
 export class NleBridge {
   readonly #options: NleBridgeOptions;
   readonly #token = randomBytes(32).toString("base64url");
   readonly #jobs = new Map<string, NleBridgeJobSnapshot>();
+  /** El controlador de cada trabajo del panel, para poder detenerlo (contrato 5). */
+  readonly #controllers = new Map<string, AbortController>();
   #server: Server | null = null;
 
   constructor(options: NleBridgeOptions) {
@@ -396,6 +461,10 @@ export class NleBridge {
         name: "Sincro Studio",
         version: 1,
         contract: NLE_BRIDGE_CONTRACT,
+        // Los idiomas a los que se puede traducir y el tope, para que el panel no tenga una lista
+        // propia que se quede atrás cuando la aplicación cambie la suya.
+        translationLanguages: TRANSLATION_LANGUAGES.map((language) => language.code),
+        maxTranslationTargets: MAXIMUM_TRANSLATION_TARGETS,
         ...(await this.#options.status())
       });
       return;
@@ -422,6 +491,29 @@ export class NleBridge {
         return;
       }
       json(response, 200, await this.#options.memoryReport(pedida));
+      return;
+    }
+    /**
+     * Detener el trabajo desde el panel (contrato 5).
+     *
+     * Es «detener» y no «pausar», y el panel lo dice así: los bloques guardados se conservan, pero
+     * una pasada nueva desde Resolve renderiza otro archivo de audio y no los aprovecharía. Prometer
+     * que sigue donde quedó sería falso.
+     */
+    const cancelMatch = /^\/v1\/jobs\/([0-9a-f-]+)\/cancel$/iu.exec(url.pathname);
+    if (request.method === "POST" && cancelMatch) {
+      const snapshot = this.#jobs.get(cancelMatch[1]!);
+      const controller = this.#controllers.get(cancelMatch[1]!);
+      if (!snapshot) {
+        json(response, 404, { error: "Trabajo de plugin no encontrado." });
+        return;
+      }
+      if (!controller || snapshot.state === "complete" || snapshot.state === "error") {
+        json(response, 409, { error: "El trabajo ya terminó: no queda nada que detener." });
+        return;
+      }
+      controller.abort(new Error("Detenido desde el panel."));
+      json(response, 202, { cancelled: true });
       return;
     }
     const match = /^\/v1\/jobs\/([0-9a-f-]+)$/iu.exec(url.pathname);
@@ -458,10 +550,12 @@ export class NleBridge {
 
   async #runJob(snapshot: NleBridgeJobSnapshot, request: NleBridgeJobRequest): Promise<void> {
     snapshot.state = "running";
+    const controller = new AbortController();
+    this.#controllers.set(snapshot.id, controller);
     try {
       const result = await this.#options.startJob(request, (progress) => {
         snapshot.progress = progress;
-      });
+      }, controller.signal);
       if (!result.srtPath) throw new Error("Sincro Studio no produjo un SRT para el NLE.");
       const alignedSrtPath = await createAlignedSrt(result.srtPath, request.placementOffsetMs);
       // **Todo lo que espere va ANTES de tocar el estado.** El plugin sondea este objeto en bucle, y
@@ -480,6 +574,7 @@ export class NleBridge {
       const relativoFinal = alignedSrtPath === result.srtPath
         ? srtFinal
         : await renameForNle(result.srtPath, `${nombreDeSalida} (sin alinear)`);
+      const translations = await traduccionesParaElNle(result, request.placementOffsetMs, nombreDeSalida);
 
       snapshot.result = {
         srtPath: srtFinal,
@@ -495,14 +590,46 @@ export class NleBridge {
         elapsedMs: result.elapsedMs,
         placementOffsetMs: request.placementOffsetMs,
         transcriptionPrecision: result.transcriptionPrecision ?? null,
-        transcriptionPrecisionsUsed: result.transcriptionPrecisionsUsed ?? []
+        transcriptionPrecisionsUsed: result.transcriptionPrecisionsUsed ?? [],
+        translations
       };
       snapshot.state = "complete";
     } catch (error) {
       snapshot.state = "error";
-      snapshot.error = errorMessage(error);
+      snapshot.cancelled = controller.signal.aborted;
+      snapshot.error = controller.signal.aborted ? "Detenido desde el panel." : errorMessage(error);
+    } finally {
+      this.#controllers.delete(snapshot.id);
     }
   }
+}
+
+/**
+ * Cada traducción, alineada a la timeline y con un nombre que diga su idioma.
+ *
+ * Se tratan igual que el SRT principal —mismo desplazamiento, mismo renombrado que nunca pisa nada
+ * (invariante 7)— porque fuera del NLE son entregables igual de válidos. Un idioma que falló viaja
+ * con su código y sin ruta: fallar uno no borra los demás.
+ */
+async function traduccionesParaElNle(
+  result: DesktopJobResult,
+  offsetMs: number,
+  nombreDeSalida: string
+): Promise<NleBridgeTranslation[]> {
+  const traducciones: NleBridgeTranslation[] = [];
+  for (const outcome of translationOutcomesOf(result)) {
+    if (!outcome.srtPath || outcome.failure) {
+      traducciones.push({ targetLanguage: outcome.targetLanguage, srtPath: null, failure: outcome.failure ?? "translation_failed" });
+      continue;
+    }
+    const alineado = await createAlignedSrt(outcome.srtPath, offsetMs);
+    traducciones.push({
+      targetLanguage: outcome.targetLanguage,
+      srtPath: await renameForNle(alineado, `${nombreDeSalida}.${outcome.targetLanguage}`),
+      failure: null
+    });
+  }
+  return traducciones;
 }
 
 /**

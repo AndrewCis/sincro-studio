@@ -27,6 +27,53 @@ const selectedTracks = new Set();
 const $ = (selector) => document.querySelector(selector);
 
 /**
+ * Los tres momentos del panel (D-103): `listo` antes de pulsar, `corriendo` mientras trabaja y
+ * `terminado`. Vive en `<main data-estado>` y el CSS decide qué tarjetas se ven en cada uno; el
+ * renderer sólo cambia la palabra. Lo que depende de que llegue un dato —el tiempo restante, la
+ * memoria, la copia de la timeline— se esconde aparte, con `hidden`, cuando el dato no está.
+ */
+function ponerEstado(estado) {
+  const main = document.querySelector("main");
+  if (main) main.dataset.estado = estado;
+  $("#ficha-eyebrow").textContent = estado === "corriendo" ? "ESTÁ TRABAJANDO SOBRE" : "VA A TRABAJAR SOBRE";
+  pintarPrivacidad(estado);
+}
+
+function estadoActual() {
+  return document.querySelector("main")?.dataset?.estado || "listo";
+}
+
+/**
+ * Lo que sale del equipo, dicho según el motor elegido. Con Azure el audio SÍ sale: el pie no puede
+ * decir lo mismo para los dos.
+ */
+function pintarPrivacidad(estado = estadoActual()) {
+  const azure = $("#provider").value === "azure";
+  const terminado = estado === "terminado";
+  $("#privacy-text").textContent = azure
+    ? (terminado ? "El audio pasó por Azure Speech" : "El audio se envía a Azure Speech")
+    : (terminado ? "Nada salió de este equipo" : "Nada sale de este equipo");
+}
+
+/** El texto de la opción elegida en un desplegable, o su valor si no se puede leer. */
+function textoElegido(selector) {
+  const select = $(selector);
+  const opcion = select?.options?.[select.selectedIndex];
+  return opcion?.textContent || select?.value || "";
+}
+
+const nombresDeIdioma = typeof Intl?.DisplayNames === "function"
+  ? new Intl.DisplayNames(["es"], { type: "language" })
+  : null;
+
+/** El nombre de un idioma en español, con la inicial en mayúscula; el código si no se sabe. */
+function nombreDeIdioma(codigo) {
+  let nombre = codigo;
+  try { nombre = nombresDeIdioma?.of(codigo) || codigo; } catch { nombre = codigo; }
+  return nombre.charAt(0).toUpperCase() + nombre.slice(1);
+}
+
+/**
  * El texto de un error tal y como debe leerlo una persona.
  *
  * Electron envuelve lo que lanza un manejador IPC: lo que llega al panel es
@@ -149,6 +196,137 @@ function renderTracks() {
     });
     root.appendChild(row);
   }
+  pintarGarantias();
+}
+
+/**
+ * Las tres garantías del panel, sacadas de lo que se va a hacer de verdad.
+ *
+ * La maqueta tenía una tercera que, mientras corre, decía «N bloques guardados · puedes cerrar».
+ * Desde Resolve eso no es cierto: una pasada nueva renderiza otro archivo de audio y no aprovecha
+ * esos bloques, así que la promesa sería falsa. La tercera dice el tramo, antes y durante.
+ */
+function pintarGarantias() {
+  const rotulos = modoDeColocacion() === "titles";
+  $("#g-placement").textContent = rotulos ? "Pista de vídeo nueva" : "Copia con subtítulos";
+  $("#g-placement-note").textContent = rotulos ? "tu timeline no se copia" : "la tuya queda de respaldo";
+
+  const pistas = context?.tracks ?? [];
+  const elegidas = pistas.filter((track) => selectedTracks.has(track.index)).map((track) => `A${track.index}`);
+  $("#g-tracks").textContent = elegidas.length === 0
+    ? "Ninguna pista"
+    : elegidas.length <= 2 ? `Sólo ${elegidas.join(" + ")}` : `${elegidas.length} pistas`;
+  const sinMusica = pistas.some((track) => track.role === "music" && !selectedTracks.has(track.index));
+  $("#g-tracks-note").textContent = pistas.length === 0 ? "" : sinMusica ? "sin la música" : `de ${pistas.length} de audio`;
+
+  if (!context) {
+    $("#g-range").textContent = "—";
+    $("#g-range-note").textContent = "";
+  } else if (context.rangeSource === "in-out") {
+    $("#g-range").textContent = "Tramo In→Out";
+    $("#g-range-note").textContent = formatDuration(context.rangeDurationMs);
+  } else {
+    $("#g-range").textContent = "Desde el cabezal";
+    $("#g-range-note").textContent = "hasta el final";
+  }
+}
+
+/** La norma de composición, resumida en la cabecera plegada de sus opciones. */
+function pintarNorma() {
+  const cpl = $("#chars-per-line").value || "—";
+  const lineas = $("#max-lines").value || "—";
+  const separacion = $("#min-gap").value || "—";
+  const texto = `${cpl} cpl · ${lineas} ${lineas === "1" ? "línea" : "líneas"} · ${separacion} ms`;
+  $("#norma-summary").textContent = texto;
+  return texto;
+}
+
+/**
+ * Lo que se pidió, de sólo lectura, mientras el trabajo corre. Cambiar un desplegable a mitad del
+ * trabajo no cambia nada de lo que ya está en marcha, así que no se ofrece.
+ */
+function pintarResumenDeConfiguracion() {
+  const lista = $("#config-summary-list");
+  lista.innerHTML = "";
+  const filas = [
+    ["Idioma", textoElegido("#locale")],
+    ["Motor", textoElegido("#provider")],
+    ["Colocación", textoElegido("#placement-mode")],
+    ["Norma", pintarNorma()]
+  ];
+  if (traduccion.elegidos.length > 0) filas.push(["Traduciendo a", traduccion.elegidos.map((codigo) => codigo.toUpperCase()).join(", ")]);
+  for (const [nombre, valor] of filas) {
+    const fila = document.createElement("div");
+    const dt = document.createElement("dt");
+    dt.textContent = nombre;
+    const dd = document.createElement("dd");
+    dd.textContent = valor;
+    fila.append(dt, dd);
+    lista.appendChild(fila);
+  }
+}
+
+/**
+ * Traducir desde el panel (contrato 5). Los idiomas salen del puente —la lista de la aplicación—
+ * y no de una copia aquí. Sin esa lista la tarjeta no aparece: no hay nada honesto que ofrecer.
+ */
+const traduccion = { disponibles: [], tope: 8, elegidos: [] };
+
+function idiomaDelAudio() {
+  return String($("#locale").value || "").split("-")[0];
+}
+
+function pintarTraduccion() {
+  const tarjeta = $("#translate");
+  tarjeta.hidden = traduccion.disponibles.length === 0;
+  // El idioma del audio no se traduce a sí mismo: si se cambió el idioma, se cae de la lista.
+  traduccion.elegidos = traduccion.elegidos.filter((codigo) => codigo !== idiomaDelAudio());
+  $("#translate-chosen").textContent = traduccion.elegidos.length === 0
+    ? "ninguno"
+    : traduccion.elegidos.map((codigo) => codigo.toUpperCase()).join(", ");
+
+  const fichas = $("#translate-chips");
+  fichas.innerHTML = "";
+  for (const codigo of traduccion.elegidos) {
+    const ficha = document.createElement("button");
+    ficha.type = "button";
+    ficha.textContent = nombreDeIdioma(codigo);
+    ficha.title = `Quitar ${nombreDeIdioma(codigo)}`;
+    ficha.addEventListener("click", () => {
+      traduccion.elegidos = traduccion.elegidos.filter((otro) => otro !== codigo);
+      pintarTraduccion();
+    });
+    fichas.appendChild(ficha);
+  }
+
+  const anadir = $("#translate-add");
+  anadir.innerHTML = "";
+  const primera = document.createElement("option");
+  primera.value = "";
+  primera.textContent = traduccion.elegidos.length >= traduccion.tope
+    ? `Ya son ${traduccion.tope}, el máximo por trabajo`
+    : "Añadir un idioma…";
+  anadir.appendChild(primera);
+  anadir.disabled = traduccion.elegidos.length >= traduccion.tope;
+  const ofrecibles = traduccion.disponibles
+    .filter((codigo) => codigo !== idiomaDelAudio() && !traduccion.elegidos.includes(codigo))
+    .map((codigo) => [codigo, nombreDeIdioma(codigo)])
+    .sort((a, b) => a[1].localeCompare(b[1], "es"));
+  for (const [codigo, nombre] of ofrecibles) {
+    const opcion = document.createElement("option");
+    opcion.value = codigo;
+    opcion.textContent = nombre;
+    anadir.appendChild(opcion);
+  }
+  anadir.value = "";
+}
+
+function anadirIdioma() {
+  const codigo = $("#translate-add").value;
+  if (!codigo || !traduccion.disponibles.includes(codigo) || traduccion.elegidos.includes(codigo)) return;
+  if (traduccion.elegidos.length >= traduccion.tope) return;
+  traduccion.elegidos.push(codigo);
+  pintarTraduccion();
 }
 
 /**
@@ -183,7 +361,11 @@ async function loadContext() {
     selectedTracks.clear();
     for (const index of context.recommendedTrackIndexes) selectedTracks.add(index);
     $("#timeline-name").textContent = context.timelineName;
-    $("#project-name").textContent = `${context.projectName} · ${rangeLabel(context)}`;
+    // La ficha dice de qué proyecto y a qué cadencia; el tramo lo dice su garantía, al lado.
+    const cadencia = Number(context.frameRate);
+    $("#project-name").textContent = Number.isFinite(cadencia) && cadencia > 0
+      ? `${context.projectName} · ${cadencia.toLocaleString("es-EC", { maximumFractionDigits: 3 })} fps`
+      : context.projectName;
     // **El botón dice lo que va a hacer, no una frase fija.**
     //
     // Decía «Transcribir desde cabezal» escrito a mano en el HTML, siempre, hubiera marcas o no. Con
@@ -198,6 +380,7 @@ async function loadContext() {
     $("#tracks").innerHTML = "";
     $("#timeline-name").textContent = "Sin conexión con Resolve";
     $("#project-name").textContent = "DaVinci Resolve";
+    pintarGarantias();
   }
 
   try {
@@ -206,14 +389,25 @@ async function loadContext() {
     // por haber leído la timeline decía «listo» con Sincro Studio cerrado.
     const bridge = await window.sincroResolve.refreshBridge();
     $("#engine-status").classList.add("ready");
+    $("#engine-status").textContent = "Motor listo";
     $("#provider").querySelector('option[value="azure"]').disabled = !bridge.azureReady;
+    // Los idiomas a los que se puede traducir los dice el puente (contrato 5).
+    if (Array.isArray(bridge.translationLanguages)) {
+      traduccion.disponibles = bridge.translationLanguages.filter((codigo) => typeof codigo === "string");
+      if (Number.isInteger(bridge.maxTranslationTargets) && bridge.maxTranslationTargets > 0) traduccion.tope = bridge.maxTranslationTargets;
+    }
+    pintarTraduccion();
     // Transcribir es lo único que necesita las dos mitades.
     $("#transcribe").disabled = !resolveOk;
-    setMessage(resolveOk
-      ? `${rangeLabel(context)}, con las pistas marcadas.`
-      : "El motor está listo, pero falta abrir un proyecto y una timeline en Resolve.", resolveOk ? "" : "error");
+    // Terminado, el mensaje es el resultado: volver al panel para mirarlo no puede borrarlo.
+    if (estadoActual() !== "terminado") {
+      setMessage(resolveOk
+        ? `${rangeLabel(context)}, con las pistas marcadas.`
+        : "El motor está listo, pero falta abrir un proyecto y una timeline en Resolve.", resolveOk ? "" : "error");
+    }
   } catch (error) {
     $("#engine-status").classList.remove("ready");
+    $("#engine-status").textContent = "Sin motor";
     // Un botón que se puede pulsar promete que algo va a pasar.
     $("#transcribe").disabled = true;
     setMessage(readableError(error), "error");
@@ -392,12 +586,164 @@ function placementSummary(result) {
   return `${result.cueCount} subtítulos alineados y listos.${marcas}${rotulos}`;
 }
 
+/** Cómo se llama cada etapa en la cinta. Una etapa nueva sale como «Trabajando», no en inglés. */
+const ETAPAS = {
+  "starting-engine": "Arrancando el motor",
+  rendering: "Preparando el audio",
+  analyzing: "Analizando",
+  preparing: "Preparando",
+  vad: "Buscando la voz",
+  transcribing: "Transcribiendo",
+  aligning: "Alineando",
+  composing: "Componiendo",
+  translating: "Traduciendo",
+  verifying: "Comprobando",
+  exporting: "Exportando",
+  complete: "Terminando"
+};
+
+/** Las etapas que corren en Resolve y no en el motor: ahí todavía no hay trabajo que detener. */
+const ETAPAS_DE_RESOLVE = new Set(["starting-engine", "rendering"]);
+
+function formatoReloj(milisegundos) {
+  const total = Math.max(0, Math.round(milisegundos / 1_000));
+  const horas = Math.floor(total / 3_600);
+  const minutos = Math.floor(total % 3_600 / 60);
+  const segundos = String(total % 60).padStart(2, "0");
+  return horas > 0 ? `${horas}:${String(minutos).padStart(2, "0")}:${segundos}` : `${minutos}:${segundos}`;
+}
+
+/**
+ * La cinta y los instrumentos, **sólo con lo que llega**.
+ *
+ * Bloque, velocidad, memoria y tiempo restante los mide la aplicación (D-100) y viajan por el
+ * puente únicamente cuando existen. Sin ellos su tarjeta no se pinta: un «0 GiB» o un «quedan 0:00»
+ * inventados para rellenar serían el mismo defecto que el panel tuvo con su barra simulada (D-042).
+ */
 function updateProgress(progress) {
   const fraction = Math.max(0, Math.min(1, Number(progress.fraction || 0)));
   $("#progress-card").hidden = false;
+  if (progress.stage) $("#progress-stage").textContent = ETAPAS[progress.stage] || "Trabajando";
   $("#progress-detail").textContent = progress.detail || "Procesando";
   $("#progress-value").textContent = `${Math.round(fraction * 100)}%`;
   $("#progress-bar").style.width = `${fraction * 100}%`;
+
+  const estimacion = progress.estimate && Number.isFinite(progress.estimate.remainingMs) ? progress.estimate : null;
+  $("#progress-remaining").hidden = !estimacion;
+  if (estimacion) $("#progress-remaining-value").textContent = formatoReloj(estimacion.remainingMs);
+
+  const bloque = progress.block && Number.isInteger(progress.block.count) && progress.block.count > 0 ? progress.block : null;
+  $("#inst-block").hidden = !bloque;
+  if (bloque) $("#inst-block-value").textContent = `${bloque.index + 1} / ${bloque.count}`;
+
+  const velocidad = estimacion && Number.isFinite(estimacion.speedFactor) && estimacion.speedFactor > 0 ? estimacion.speedFactor : null;
+  $("#inst-speed").hidden = velocidad === null;
+  if (velocidad !== null) $("#inst-speed-value").textContent = `${velocidad.toLocaleString("es-EC", { maximumFractionDigits: 1 })}×`;
+
+  const memoria = progress.memory && Number.isFinite(progress.memory.usedMiB) ? progress.memory : null;
+  $("#inst-memory").hidden = !memoria;
+  if (memoria) {
+    $("#inst-memory-value").textContent = `${(memoria.usedMiB / 1_024).toLocaleString("es-EC", { maximumFractionDigits: 1 })} GiB`;
+    const total = Number(memoria.totalMiB);
+    // La barra sólo con el total medido: sin él no hay proporción que dibujar.
+    $("#inst-memory-track").hidden = !(Number.isFinite(total) && total > 0);
+    if (Number.isFinite(total) && total > 0) $("#inst-memory-bar").style.width = `${Math.min(100, memoria.usedMiB / total * 100)}%`;
+  }
+  $("#instruments").hidden = !bloque && velocidad === null && !memoria;
+
+  // Detener sólo cuando el motor ya tiene el trabajo: el render de antes es de Resolve.
+  $("#stop").disabled = !trabajando || !progress.stage || ETAPAS_DE_RESOLVE.has(progress.stage) || progress.stage === "complete";
+}
+
+/** Pide detener el trabajo en el motor (contrato 5). */
+async function detener() {
+  $("#stop").disabled = true;
+  try {
+    const respuesta = await window.sincroResolve?.cancel?.();
+    if (respuesta?.cancelled) {
+      setMessage("Deteniendo…");
+    } else {
+      setMessage("Resolve todavía está preparando el audio: se podrá detener en cuanto empiece a transcribir.");
+      $("#stop").disabled = false;
+    }
+  } catch (error) {
+    setMessage(readableError(error), "error");
+    $("#stop").disabled = false;
+  }
+}
+
+/**
+ * El estado «terminado», troceado en tarjetas. Cada una sale de un campo del resultado y se esconde
+ * cuando ese campo no está: la copia de la timeline sólo si hubo copia, las traducciones sólo si
+ * se pidieron. El mensaje de debajo sigue diciendo el desenlace entero, palabra por palabra.
+ */
+function pintarResultado(result, problema) {
+  const rotulos = result.requestedMode === "titles" && result.placed;
+  const colocado = Boolean(result.placed || result.landedInClone);
+  $("#result-title").textContent = result.titlesPending
+    ? "Sin colocar"
+    : problema ? "Terminado con avisos" : colocado ? "Colocado" : result.imported ? "En el Media Pool" : "Listo";
+  const tardo = Number(result.elapsedMs);
+  $("#result-elapsed").textContent = Number.isFinite(tardo) && tardo > 0 ? `en ${formatDuration(tardo)}` : "";
+  const cuantos = rotulos ? Number(result.titlesPlaced || 0) : Number(result.cueCount || 0);
+  $("#result-count").textContent = String(cuantos);
+  $("#result-count-label").textContent = rotulos
+    ? "rótulos en la timeline"
+    : colocado ? "subtítulos en la pista" : "subtítulos listos";
+
+  // Dónde quedaron: lo que el producto tiene que decir en voz alta.
+  const copia = $("#copy-card");
+  if (result.landedInClone && result.cloneName) {
+    copia.hidden = false;
+    $("#copy-title").textContent = result.backupName ? "Es tu timeline, con los subtítulos" : "Están en una copia";
+    $("#copy-body").textContent = `«${result.cloneName}»`;
+    $("#copy-note").textContent = result.backupName
+      ? `La de antes sigue intacta como «${result.backupName}», en Respaldos de timelines.`
+      : "Tu timeline original no se tocó.";
+  } else if (rotulos && result.titlesTrackName) {
+    copia.hidden = false;
+    $("#copy-title").textContent = "En una pista de vídeo nueva";
+    $("#copy-body").textContent = `«${result.titlesTrackName}»`;
+    $("#copy-note").textContent = "Tu montaje no se copió ni se movió.";
+  } else {
+    copia.hidden = true;
+  }
+
+  const traducciones = Array.isArray(result.translations) ? result.translations : [];
+  $("#translations-card").hidden = traducciones.length === 0;
+  const lista = $("#translations-list");
+  lista.innerHTML = "";
+  for (const traducida of traducciones) {
+    const bien = Boolean(traducida?.srtPath) && !traducida?.failure;
+    const fila = document.createElement("li");
+    fila.className = bien ? "bien" : "mal";
+    const marca = document.createElement("span");
+    marca.className = "marca";
+    marca.textContent = bien ? "✓" : "✕";
+    const nombre = document.createElement("span");
+    nombre.textContent = nombreDeIdioma(String(traducida?.targetLanguage || "?"));
+    const estado = document.createElement("small");
+    estado.textContent = bien ? "SRT listo" : "no salió";
+    fila.append(marca, nombre, estado);
+    lista.appendChild(fila);
+  }
+
+  const avisos = Number(result.warningCount);
+  $("#qc-card").hidden = !Number.isInteger(avisos);
+  if (Number.isInteger(avisos)) {
+    $("#qc-card").classList.toggle("con-avisos", avisos > 0);
+    $("#qc-title").textContent = avisos === 0 ? "Sin puntos para revisar" : `${avisos} ${avisos === 1 ? "punto" : "puntos"} para revisar`;
+    $("#qc-body").textContent = avisos === 0 ? "El control de calidad no encontró nada." : "Avisos de legibilidad del SRT.";
+  }
+
+  const ruta = typeof result.srtPath === "string" ? result.srtPath : "";
+  $("#file-card").hidden = ruta.length === 0;
+  if (ruta) {
+    const partes = ruta.split(/[\\/]/u).filter(Boolean);
+    $("#file-name").textContent = partes.at(-1) || ruta;
+    // Sólo las dos últimas carpetas: la ruta entera lleva el nombre del usuario (invariante 8).
+    $("#file-folder").textContent = partes.slice(-3, -1).join(" › ");
+  }
 }
 
 /**
@@ -621,6 +967,7 @@ async function transcribe() {
   trabajando = true;
   $("#transcribe").disabled = true;
   $("#open-output").hidden = true;
+  $("#stop").disabled = true;
   setMessage("Resolve aislará las pistas y alineará el SRT con la posición actual del cabezal.");
   const provider = $("#provider").value;
   const precision = $("#precision").value;
@@ -631,6 +978,11 @@ async function transcribe() {
     $("#transcribe").disabled = !context;
     return;
   }
+  // La cinta arranca vacía: lo que enseñe a partir de aquí sale de avisos reales del motor.
+  $("#progress-remaining").hidden = true;
+  $("#instruments").hidden = true;
+  pintarResumenDeConfiguracion();
+  ponerEstado("corriendo");
   try {
     if (!window.sincroResolve) throw bridgeMissingError();
     const result = await window.sincroResolve.transcribe({
@@ -646,8 +998,20 @@ async function transcribe() {
       // viene marcada, como en la aplicación. Lo que salga se dice al terminar, en este panel.
       precision: decidida.precision,
       precisionFallback: decidida.fallback,
-      ...opcionesDeSubtitulos()
+      ...opcionesDeSubtitulos(),
+      // Traducir (contrato 5): sólo si se eligió algún idioma. Ausente es «no traducir».
+      ...(traduccion.elegidos.length > 0 ? { translationTargets: [...traduccion.elegidos] } : {})
     });
+    /**
+     * Detenido desde el panel: no es un fallo ni un éxito, y no se colocó nada. Se vuelve al
+     * estado de antes de pulsar, con la configuración intacta para repetir.
+     */
+    if (result?.cancelled) {
+      $("#progress-card").hidden = true;
+      ponerEstado("listo");
+      setMessage("Detenido. No se colocó nada en la timeline; una pasada nueva empieza de cero.");
+      return;
+    }
     resultPath = result.srtPath;
     updateProgress({ fraction: 1, detail: result.imported ? "SRT en el Media Pool" : "SRT listo" });
     // Se dice el paso que queda, y se dice por qué queda: la API de Resolve no permite meter cues en
@@ -674,6 +1038,8 @@ async function transcribe() {
       ? `Transcripción terminada con avisos · ${result.cueCount} subtítulos.`
       : `Transcripción completada · ${result.cueCount} subtítulos.`;
     setMessage(`${titular} ${placementSummary(result)}${aviso}${precisionSalida}`, problema ? "error" : "success");
+    pintarResultado(result, problema);
+    ponerEstado("terminado");
     $("#open-output").hidden = false;
     // Y el botón deja de pedir lo que ya se hizo: si se vuelve a pulsar, es una repetición.
     yaTranscribio = true;
@@ -687,11 +1053,13 @@ async function transcribe() {
      * 100 % y peor que desaparecer, porque invita a esperar algo que ya no va a pasar.
      */
     $("#progress-card").hidden = true;
+    ponerEstado("listo");
     setMessage(readableError(error), "error");
   } finally {
     // El botón vuelve a la vida aquí y **sólo** aquí: es el único punto en el que el trabajo ha
     // terminado de verdad, colocación incluida.
     trabajando = false;
+    $("#stop").disabled = true;
     // Se reactiva sólo si sigue habiendo con qué: reactivarlo siempre volvía a ofrecer transcribir
     // después de un fallo que dejó el panel sin timeline.
     $("#transcribe").disabled = !context;
@@ -710,8 +1078,25 @@ document.addEventListener("DOMContentLoaded", () => {
   syncPrecisionFallback();
   conectarOpcionesDeSubtitulos();
   $("#placement-mode").addEventListener("change", sincronizarAvisoDeColocacion);
+  $("#placement-mode").addEventListener("change", pintarGarantias);
   sincronizarAvisoDeColocacion();
   $("#open-output").addEventListener("click", () => window.sincroResolve?.openOutput(resultPath));
+  $("#stop").addEventListener("click", () => { void detener(); });
+  // Otra pasada: de vuelta a la configuración, con todo lo que había elegido.
+  $("#again").addEventListener("click", () => {
+    ponerEstado("listo");
+    if (context) setMessage(`${rangeLabel(context)}, con las pistas marcadas.`);
+  });
+  $("#translate-add").addEventListener("change", anadirIdioma);
+  $("#locale").addEventListener("change", pintarTraduccion);
+  $("#provider").addEventListener("change", () => pintarPrivacidad());
+  for (const id of ["#chars-per-line", "#max-lines", "#min-gap"]) {
+    $(id).addEventListener("input", pintarNorma);
+    $(id).addEventListener("change", pintarNorma);
+  }
+  pintarNorma();
+  ponerEstado("listo");
+  pintarGarantias();
   window.sincroResolve?.onProgress(updateProgress);
   void loadContext();
   /**

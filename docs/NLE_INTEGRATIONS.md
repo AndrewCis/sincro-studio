@@ -119,6 +119,8 @@ El panel consulta pistas con la API de Resolve, renderiza WAV sin vídeo, envía
 
 Lo que se decide sin salir de Resolve, sin dejar de ser un panel compacto (invariante 11): idioma, motor, **precisión** —preguntando **antes** si no hay memoria para la pedida, en vez de contarlo cuando el SRT ya está entregado— y, plegadas en un desplegable, las **opciones de subtítulos**: caracteres por línea, líneas por cue y separación mínima, que viajan por el contrato 4 del puente al mismo compositor que usa la aplicación. La ventana se ajusta al contenido en las dos direcciones y la lista de pistas es la única zona con desplazamiento propio.
 
+**El panel tiene tres momentos** (D-103). Antes de pulsar: sobre qué timeline va a trabajar, tres garantías —cómo se coloca, qué pistas, qué tramo—, las pistas, la configuración y «Traducir también a». Mientras corre: etapa, porcentaje y **tiempo restante**, bloque, velocidad y memoria del motor —sólo cuando la aplicación los ha medido—, la configuración de sólo lectura y **Detener**. Terminado: cuántos subtítulos y dónde quedaron —la copia de la timeline y el nombre del respaldo—, las traducciones una a una, los puntos para revisar y el archivo. **Detener no es pausar**: una pasada nueva desde Resolve renderiza otro audio y empieza de cero, y el panel lo dice. La traducción va por el contrato 5 del puente: un SRT por idioma, alineado a la timeline, junto al principal.
+
 La ventana del plugin se registra como ventana propiedad de Resolve: permanece por encima de la timeline mientras Resolve está activo, se minimiza con Resolve y no queda por encima de otras aplicaciones.
 
 ## Adobe Premiere Pro

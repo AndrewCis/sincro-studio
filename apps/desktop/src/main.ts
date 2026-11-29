@@ -633,7 +633,13 @@ async function resumableWorkDirectory(request: ReturnType<typeof validateStartLo
 
 async function executeDesktopJob(
   value: unknown,
-  onProgress: (progress: DesktopJobProgress) => void
+  onProgress: (progress: DesktopJobProgress) => void,
+  /**
+   * Una señal de fuera que también lo detiene: la del panel del NLE (contrato 5). Se ata al
+   * controlador del propio trabajo, así que detener desde el panel sigue exactamente el camino de
+   * cancelar desde la aplicación, bloques guardados incluidos (invariante 10).
+   */
+  externalSignal?: AbortSignal
 ) {
   if (controllers.size > 0) throw sincroError("job_already_running", "Ya hay un trabajo en curso.");
   const request = validateStartLocalJobRequest(value);
@@ -644,6 +650,10 @@ async function executeDesktopJob(
   const jobId = randomUUID();
   const controller = new AbortController();
   controllers.set(jobId, controller);
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort(externalSignal.reason);
+    else externalSignal.addEventListener("abort", () => controller.abort(externalSignal.reason), { once: true });
+  }
   // El permiso se abre antes de saber las rutas y a propósito: resolver la carpeta reanudable pide
   // un `stat` del medio, y en ese hueco el checkpoint que este trabajo va a reanudar ya está en
   // disco. Un permiso sin rutas declara la duda, y con la duda la retención no ofrece nada.
@@ -754,7 +764,8 @@ async function executeDesktopJob(
 
 async function executeNleJob(
   request: NleBridgeJobRequest,
-  onProgress: (progress: DesktopJobProgress) => void
+  onProgress: (progress: DesktopJobProgress) => void,
+  signal: AbortSignal
 ) {
   const inspection = await inspectForDesktop(request.audioPath);
   /**
@@ -791,7 +802,12 @@ async function executeNleJob(
     maxLines: request.maxLines ?? 2,
     ...(request.minGapMs === undefined ? {} : { minGapMs: request.minGapMs }),
     outputFormat: "srt",
-    translationTarget: null,
+    // La traducción del panel (contrato 5): la lista entera y, por compatibilidad, el primero en el
+    // singular, que es lo que leen las piezas anteriores a P1-05 (ver `translationTargetsOf`).
+    translationTarget: request.translationTargets?.[0] ?? null,
+    ...(request.translationTargets && request.translationTargets.length > 0
+      ? { translationTargets: request.translationTargets }
+      : {}),
     // La precisión la elige el panel del NLE, que es donde está la persona. Ausente significa la de
     // fábrica, igual que en la aplicación.
     ...(request.precision ? { precision: request.precision } : {}),
@@ -803,7 +819,7 @@ async function executeNleJob(
       destination: "sincro-folder",
       embedSubtitles: false
     }
-  }, onProgress);
+  }, onProgress, signal);
 }
 
 /**

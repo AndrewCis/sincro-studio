@@ -8,117 +8,187 @@
     <script defer src="renderer.js"></script>
   </head>
   <body>
-    <main>
+    <!--
+      El panel en tres momentos (D-103): antes de pulsar, mientras corre y terminado. `data-estado`
+      decide qué tarjetas se ven —clases `vis-*` en styles.css— y el atributo `hidden` decide las que
+      dependen de que llegue un dato: una tarjeta sin dato real no se pinta con uno inventado (D-042).
+    -->
+    <main data-estado="listo">
       <header>
         <span class="brand-mark"><i></i><i></i><i></i><i></i></span>
         <div><strong>Sincro Studio</strong><small>DaVinci Resolve</small></div>
-        <span id="engine-status" class="status-dot" title="Motor"></span>
+        <span id="engine-status" class="status-chip" title="Motor">Sin motor</span>
+        <button id="refresh" type="button" aria-label="Actualizar">↻</button>
       </header>
 
-      <section class="timeline-card">
-        <span class="eyebrow">TIMELINE ACTUAL</span>
-        <div class="timeline-title"><strong id="timeline-name">Conectando…</strong><button id="refresh" type="button" aria-label="Actualizar">↻</button></div>
-        <small id="project-name">DaVinci Resolve</small>
+      <!-- ══ Mientras corre: la cinta y los instrumentos ══ -->
+      <section id="progress-card" class="card cinta vis-c" hidden>
+        <div class="cinta-head"><span class="pulso"></span><strong id="progress-stage">Preparando</strong><span id="progress-value">0%</span></div>
+        <!-- El tiempo restante sólo existe cuando la aplicación lo ha medido (D-100). -->
+        <div id="progress-remaining" class="cinta-grande" hidden><b id="progress-remaining-value"></b><small>para que termine</small></div>
+        <div class="progress-track"><i id="progress-bar"></i></div>
+        <small id="progress-detail" class="cinta-detalle">Preparando…</small>
+      </section>
+      <div id="instruments" class="fila-de-tres vis-c" hidden>
+        <div id="inst-block" class="tile instrumento" hidden><span>Bloque</span><b id="inst-block-value"></b></div>
+        <div id="inst-speed" class="tile instrumento" hidden><span>Velocidad</span><b id="inst-speed-value"></b></div>
+        <div id="inst-memory" class="tile instrumento" hidden><span>Memoria</span><b id="inst-memory-value"></b><i id="inst-memory-track" class="mini-pista" hidden><i id="inst-memory-bar"></i></i></div>
+      </div>
+
+      <!-- ══ Terminado: el resultado, troceado ══ -->
+      <section id="result" class="card cinta resultado vis-t">
+        <div class="cinta-head"><span class="marca-hecho"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l6 6L20 6"/></svg></span><strong id="result-title">Listo</strong><span id="result-elapsed"></span></div>
+        <div class="cinta-grande"><b id="result-count">0</b><small id="result-count-label">subtítulos</small></div>
+      </section>
+      <!-- Lo que hay que decir sí o sí: dónde quedaron. Sólo cuando hubo copia o pista nueva. -->
+      <section id="copy-card" class="card calida vis-t" hidden>
+        <div class="fila-icono"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h10a2 2 0 012 2v10"/><rect x="4" y="8" width="12" height="12" rx="2"/></svg>
+          <div><strong id="copy-title"></strong><p id="copy-body"></p><p id="copy-note"></p></div></div>
+      </section>
+      <section id="translations-card" class="card lista vis-t" hidden>
+        <div class="card-head"><span>Traducciones</span></div>
+        <ul id="translations-list"></ul>
+      </section>
+      <section id="qc-card" class="card fila-icono vis-t" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 17H3z"/><path d="M12 9v5"/><path d="M12 17h.01"/></svg>
+        <div><strong id="qc-title"></strong><small id="qc-body"></small></div>
+      </section>
+      <section id="file-card" class="card fila-icono vis-t" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>
+        <div><strong id="file-name"></strong><small id="file-folder"></small></div>
       </section>
 
-      <section class="tracks-section">
+      <!-- ══ Antes y mientras: sobre qué trabaja y lo que garantiza ══ -->
+      <section class="card ficha vis-lc">
+        <span id="ficha-eyebrow" class="eyebrow">VA A TRABAJAR SOBRE</span>
+        <div class="timeline-title"><strong id="timeline-name">Conectando…</strong></div>
+        <small id="project-name">DaVinci Resolve</small>
+      </section>
+      <div id="guarantees" class="fila-de-tres vis-lc">
+        <div class="tile garantia"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l6 6L20 6"/></svg><b id="g-placement">—</b><small id="g-placement-note"></small></div>
+        <div class="tile garantia"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l6 6L20 6"/></svg><b id="g-tracks">—</b><small id="g-tracks-note"></small></div>
+        <div class="tile garantia tramo"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><b id="g-range">—</b><small id="g-range-note"></small></div>
+      </div>
+
+      <!-- ══ Antes de pulsar: qué pistas y con qué configuración ══ -->
+      <section class="tracks-section vis-l">
         <div class="section-head"><span>Pistas de voz</span><small>Excluye música y efectos</small></div>
         <div id="tracks" class="track-list"></div>
       </section>
 
-      <section class="compact-settings">
-        <label><span>Idioma</span><select id="locale">
-          <option value="es-EC">Español · Ecuador</option>
-          <option value="es-MX">Español · México</option>
-          <option value="es-ES">Español · España</option>
-          <option value="en-US">English</option>
-          <option value="fr-FR">Français</option>
-          <option value="de-DE">Deutsch</option>
-          <option value="it-IT">Italiano</option>
-          <option value="pt-BR">Português</option>
-          <option value="ja-JP">日本語</option>
-          <option value="ko-KR">한국어</option>
-          <option value="zh-CN">中文</option>
-        </select></label>
-        <label><span>Motor</span><select id="provider"><option value="local">Este equipo</option><option value="azure">Azure Speech</option></select></label>
-        <!--
-          La precisión está aquí y no sólo en la aplicación porque éste es el caso que la necesita:
-          con Resolve abierto quedan unos 3 GiB de la tarjeta ocupados sólo por estar abierto, y
-          «cierra el programa que retiene la VRAM» no es una instrucción que se le pueda dar a
-          alguien que acaba de pulsar Transcribir dentro de ese programa. El panel sigue compacto
-          (invariante 11): es un desplegable más, junto a Idioma y Motor.
-        -->
-        <label><span>Precisión</span><select id="precision"><option value="float16">Calidad máxima</option><option value="nf4">Que quepa</option></select></label>
-        <!--
-          Bajar la precisión es una decisión APARTE de la precisión elegida, y hasta ahora se
-          deducía de ella al revés: elegir «Calidad máxima» encendía sola la bajada automática a
-          nf4, que es exactamente lo contrario de lo que pide quien elige esa opción. Ahora hay
-          casilla, y dice dónde queda constancia —el panel al terminar— y dónde no: el SRT no lo
-          dice. Con «Que quepa» se apaga sola porque ya se empieza en la reducida.
-        -->
-        <label class="fallback-row" for="precision-fallback">
-          <input id="precision-fallback" type="checkbox" checked />
-          <span>Bajar la precisión si falta memoria<small id="precision-fallback-hint">Si no, el trabajo se detiene. Al terminar, el panel dice con qué precisión salió; el SRT entregado no lo dice.</small></span>
-        </label>
-      </section>
-
-      <section id="progress-card" class="progress-card" hidden>
-        <div><span id="progress-detail">Preparando…</span><strong id="progress-value">0%</strong></div>
-        <div class="progress-track"><i id="progress-bar"></i></div>
-      </section>
-
-      <!--
-        Plegada por defecto: el invariante 11 pide que los plugins NLE sigan compactos, y estas tres
-        opciones son de las que se tocan una vez y no se vuelven a mirar. Un <details> nativo evita
-        JavaScript de apertura y conserva el teclado y el lector de pantalla gratis.
-      -->
+      <section id="config" class="card config vis-l">
+        <div class="card-head"><span>Con esta configuración</span></div>
+        <div class="compact-settings">
+          <label><span>Idioma</span><select id="locale">
+            <option value="es-EC">Español · Ecuador</option>
+            <option value="es-MX">Español · México</option>
+            <option value="es-ES">Español · España</option>
+            <option value="en-US">English</option>
+            <option value="fr-FR">Français</option>
+            <option value="de-DE">Deutsch</option>
+            <option value="it-IT">Italiano</option>
+            <option value="pt-BR">Português</option>
+            <option value="ja-JP">日本語</option>
+            <option value="ko-KR">한국어</option>
+            <option value="zh-CN">中文</option>
+          </select></label>
+          <label><span>Motor</span><select id="provider"><option value="local">Este equipo</option><option value="azure">Azure Speech</option></select></label>
+          <!--
+            La precisión está aquí y no sólo en la aplicación porque éste es el caso que la necesita:
+            con Resolve abierto quedan unos 3 GiB de la tarjeta ocupados sólo por estar abierto, y
+            «cierra el programa que retiene la VRAM» no es una instrucción que se le pueda dar a
+            alguien que acaba de pulsar Transcribir dentro de ese programa. El panel sigue compacto
+            (invariante 11): es un desplegable más, junto a Idioma y Motor.
+          -->
+          <label><span>Precisión</span><select id="precision"><option value="float16">Calidad máxima</option><option value="nf4">Que quepa</option></select></label>
+          <!--
+            Bajar la precisión es una decisión APARTE de la precisión elegida, y hasta ahora se
+            deducía de ella al revés: elegir «Calidad máxima» encendía sola la bajada automática a
+            nf4, que es exactamente lo contrario de lo que pide quien elige esa opción. Ahora hay
+            casilla, y dice dónde queda constancia —el panel al terminar— y dónde no: el SRT no lo
+            dice. Con «Que quepa» se apaga sola porque ya se empieza en la reducida.
+          -->
+          <label class="fallback-row" for="precision-fallback">
+            <input id="precision-fallback" type="checkbox" checked />
+            <span>Bajar la precisión si falta memoria<small id="precision-fallback-hint">Si no, el trabajo se detiene. Al terminar, el panel dice con qué precisión salió; el SRT entregado no lo dice.</small></span>
+          </label>
+        </div>
         <!--
           Cómo se colocan es la primera decisión, no una preferencia escondida: cambia lo que le pasa
           a la timeline del usuario. Y el aviso va DEBAJO y cambia con la elección, porque «se creará
           una copia de tu timeline» es exactamente lo que nadie espera y nadie lee si está de antemano.
         -->
-      <section class="compact-settings placement-mode">
-        <label><span>Cómo colocar</span><select id="placement-mode">
-          <option value="subtitles">Pista de subtítulos</option>
-          <option value="titles">Rótulos Text+ (en pruebas)</option>
-        </select></label>
-        <p id="placement-mode-note" class="options-note"></p>
+        <div class="compact-settings placement-mode">
+          <label><span>Cómo colocar</span><select id="placement-mode">
+            <option value="subtitles">Pista de subtítulos</option>
+            <option value="titles">Rótulos Text+ (en pruebas)</option>
+          </select></label>
+          <p id="placement-mode-note" class="options-note"></p>
+        </div>
+        <!--
+          Plegada por defecto: el invariante 11 pide que los plugins NLE sigan compactos, y estas tres
+          opciones son de las que se tocan una vez y no se vuelven a mirar. El resumen dice la norma
+          puesta, así que plegada sigue informando. Un <details> nativo conserva teclado y lector.
+        -->
+        <details id="subtitle-options" class="options">
+          <summary><span>Norma</span><b id="norma-summary">42 cpl · 2 líneas · 80 ms</b></summary>
+          <!--
+            Cada fila lleva su deslizador en el hueco que antes estaba vacío, y la rueda del ratón
+            cambia el valor por encima de cualquiera de los dos controles.
+
+            El deslizable de «Separación mínima» llega sólo a 500 ms aunque la casilla acepte 5000: el
+            estándar son 80 ms y por encima de medio segundo ya es un caso raro. Con el recorrido
+            entero, la zona que de verdad se toca cabría en seis píxeles y el deslizador no serviría
+            para nada. Quien necesite más lo escribe en la casilla, que sigue aceptándolo.
+          -->
+          <div class="options-grid">
+            <label>
+              <span>Caracteres por línea</span>
+              <input class="deslizador" type="range" min="1" max="80" step="1" value="42"
+                     data-para="chars-per-line" aria-label="Caracteres por línea">
+              <input id="chars-per-line" type="number" min="1" max="80" step="1" value="42">
+            </label>
+            <label>
+              <span>Líneas por subtítulo</span>
+              <input class="deslizador" type="range" min="1" max="4" step="1" value="2"
+                     data-para="max-lines" aria-label="Líneas por subtítulo">
+              <input id="max-lines" type="number" min="1" max="4" step="1" value="2">
+            </label>
+            <label>
+              <span>Separación mínima (ms)</span>
+              <input class="deslizador" type="range" min="0" max="500" step="5" value="80"
+                     data-para="min-gap" aria-label="Separación mínima en milisegundos">
+              <input id="min-gap" type="number" min="0" max="5000" step="10" value="80">
+            </label>
+          </div>
+          <p class="options-note">Se aplican al componer el SRT, con el mismo motor que la aplicación.</p>
+        </details>
       </section>
 
-      <details id="subtitle-options" class="options">
-        <summary>Opciones de subtítulos</summary>
-        <!--
-          Cada fila lleva su deslizador en el hueco que antes estaba vacío, y la rueda del ratón
-          cambia el valor por encima de cualquiera de los dos controles.
-
-          El deslizable de «Separación mínima» llega sólo a 500 ms aunque la casilla acepte 5000: el
-          estándar son 80 ms y por encima de medio segundo ya es un caso raro. Con el recorrido
-          entero, la zona que de verdad se toca cabría en seis píxeles y el deslizador no serviría
-          para nada. Quien necesite más lo escribe en la casilla, que sigue aceptándolo.
-        -->
-        <div class="options-grid">
-          <label>
-            <span>Caracteres por línea</span>
-            <input class="deslizador" type="range" min="1" max="80" step="1" value="42"
-                   data-para="chars-per-line" aria-label="Caracteres por línea">
-            <input id="chars-per-line" type="number" min="1" max="80" step="1" value="42">
-          </label>
-          <label>
-            <span>Líneas por subtítulo</span>
-            <input class="deslizador" type="range" min="1" max="4" step="1" value="2"
-                   data-para="max-lines" aria-label="Líneas por subtítulo">
-            <input id="max-lines" type="number" min="1" max="4" step="1" value="2">
-          </label>
-          <label>
-            <span>Separación mínima (ms)</span>
-            <input class="deslizador" type="range" min="0" max="500" step="5" value="80"
-                   data-para="min-gap" aria-label="Separación mínima en milisegundos">
-            <input id="min-gap" type="number" min="0" max="5000" step="10" value="80">
-          </label>
-        </div>
-        <p class="options-note">Se aplican al componer el SRT, con el mismo motor que la aplicación.</p>
+      <!--
+        Traducir desde el panel (contrato 5). Plegada y escondida hasta que el puente diga a qué
+        idiomas se puede traducir: sin esa lista no hay nada honesto que ofrecer.
+      -->
+      <details id="translate" class="card traducir vis-l" hidden>
+        <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M9 3v3M11 6c0 5-3 9-7 11M7 12c2 3 5 5 7 5"/><path d="M14 21l4-9 4 9M15.5 18h5"/></svg><span>Traducir también a</span><b id="translate-chosen">ninguno</b></summary>
+        <div id="translate-chips" class="chips"></div>
+        <select id="translate-add" aria-label="Añadir un idioma de traducción"><option value="">Añadir un idioma…</option></select>
+        <p id="translate-note" class="options-note">Cada idioma es una pasada más del modelo, después de transcribir. Cada uno sale en su propio SRT, ya alineado a la timeline.</p>
       </details>
-      <button id="transcribe" class="primary" type="button">Transcribir</button>
+
+      <!-- ══ Mientras corre: la misma configuración, ya sin poder cambiarla ══ -->
+      <section id="config-summary" class="card lista vis-c">
+        <div class="card-head"><span>Con esta configuración</span><small>no se puede cambiar en marcha</small></div>
+        <dl id="config-summary-list"></dl>
+      </section>
+
+      <div class="acciones">
+        <button id="transcribe" class="primary vis-l" type="button">Transcribir</button>
+        <!-- «Detener» y no «Pausar»: una pasada nueva desde Resolve renderiza otro audio y empieza de cero. -->
+        <button id="stop" class="secundario vis-c" type="button" disabled>Detener</button>
+        <button id="open-output" class="primary vis-t" type="button" hidden>Abrir el SRT</button>
+        <button id="again" class="secundario vis-t" type="button">Otra pasada</button>
+      </div>
       <!--
         La pregunta vive dentro del panel y no en un `confirm()`: hacen falta tres respuestas, no
         dos, y un diálogo nativo dentro de un plugin de Resolve se abre detrás de la ventana
@@ -129,7 +199,7 @@
         <div id="ask-buttons" class="ask-buttons"></div>
       </div>
       <p id="message" class="message">Se usarán sólo las pistas marcadas desde la posición actual.</p>
-      <button id="open-output" class="output-button" type="button" hidden>Abrir SRT</button>
+      <p class="privacidad"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z"/></svg><span id="privacy-text">Nada sale de este equipo</span></p>
     </main>
   </body>
 </html>

@@ -394,3 +394,164 @@ test("el panel recibe el texto del error, nunca la etiqueta del código", async 
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+/* ------------------------------------------------------------------------------------------------
+ * Contrato 5 (D-103): lo que necesita el panel de Resolve en tres estados.
+ * ---------------------------------------------------------------------------------------------- */
+
+/** Arranca un puente con un `startJob` a medida y devuelve cómo hablarle. */
+async function puenteDePrueba(
+  directory: string,
+  startJob: ConstructorParameters<typeof NleBridge>[0]["startJob"]
+): Promise<{ bridge: NleBridge; endpoint: string; headers: Record<string, string>; audioPath: string }> {
+  const audioPath = join(directory, "timeline.wav");
+  await writeFile(audioPath, Buffer.alloc(64, 1));
+  const bridge = new NleBridge({
+    discoveryPath: join(directory, "nle-bridge.json"),
+    status: () => ({ azureReady: false, busy: false }),
+    memoryReport: async () => INFORME_DE_MEMORIA,
+    startJob
+  });
+  const discovery = await bridge.start();
+  return {
+    bridge,
+    endpoint: discovery.endpoint,
+    headers: { Authorization: `Bearer ${discovery.token}`, "Content-Type": "application/json" },
+    audioPath
+  };
+}
+
+function peticion(audioPath: string, extra: Record<string, unknown> = {}): string {
+  return JSON.stringify({
+    host: "davinci-resolve",
+    audioPath,
+    timelineName: "Entrevista",
+    provider: "local",
+    locale: "es-EC",
+    placementOffsetMs: 2_000,
+    ...extra
+  });
+}
+
+test("contrato 5: el estado declara los idiomas de traducción y el tope, sacados de la aplicación", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "sincro-nle-c5-estado-"));
+  const puente = await puenteDePrueba(directory, async () => { throw new Error("no se llama"); });
+  try {
+    const estado = await (await fetch(`${puente.endpoint}/v1/status`, { headers: puente.headers })).json() as {
+      contract: number; translationLanguages: string[]; maxTranslationTargets: number;
+    };
+    assert.equal(estado.contract, 5);
+    assert.ok(estado.translationLanguages.includes("en") && estado.translationLanguages.includes("pt"));
+    assert.equal(estado.maxTranslationTargets, 8);
+  } finally {
+    puente.bridge.disposeSync();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("contrato 5: los idiomas viajan al trabajo validados, y uno desconocido se rechaza", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "sincro-nle-c5-idiomas-"));
+  const pedidos: unknown[] = [];
+  const srtPath = join(directory, "timeline.srt");
+  await writeFile(srtPath, "1\r\n00:00:00,000 --> 00:00:01,000\r\nHola.\r\n", "utf8");
+  const puente = await puenteDePrueba(directory, async (request) => {
+    pedidos.push(request.translationTargets);
+    return resultadoMinimo(directory, srtPath);
+  });
+  try {
+    // Repetidos fuera, orden del usuario intacto.
+    const bien = await fetch(`${puente.endpoint}/v1/jobs`, {
+      method: "POST", headers: puente.headers, body: peticion(puente.audioPath, { translationTargets: ["pt", "en", "pt"] })
+    });
+    assert.equal(bien.status, 202);
+    await esperarTrabajo({ endpoint: puente.endpoint }, puente.headers, (await bien.json() as { id: string }).id);
+    assert.deepEqual(pedidos[0], ["pt", "en"]);
+
+    // Un idioma que no existe no se quita en silencio: el trabajo traduciría menos de lo pedido.
+    const mal = await fetch(`${puente.endpoint}/v1/jobs`, {
+      method: "POST", headers: puente.headers, body: peticion(puente.audioPath, { translationTargets: ["en", "klingon"] })
+    });
+    assert.notEqual(mal.status, 202);
+    // Y nueve son más de los que admite un trabajo de la aplicación.
+    const demasiados = await fetch(`${puente.endpoint}/v1/jobs`, {
+      method: "POST", headers: puente.headers,
+      body: peticion(puente.audioPath, { translationTargets: ["en", "pt", "fr", "de", "it", "ja", "ko", "zh", "ru"] })
+    });
+    assert.notEqual(demasiados.status, 202);
+    assert.equal(pedidos.length, 1, "ninguna de las dos peticiones malas llegó a arrancar un trabajo");
+  } finally {
+    puente.bridge.disposeSync();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("contrato 5: cada traducción vuelve alineada y con su idioma en el nombre, y la que falló dice que falló", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "sincro-nle-c5-traducciones-"));
+  const srtPath = join(directory, "timeline.srt");
+  const inglesPath = join(directory, "timeline.en.srt");
+  await Promise.all([
+    writeFile(srtPath, "1\r\n00:00:00,000 --> 00:00:01,000\r\nHola.\r\n", "utf8"),
+    writeFile(inglesPath, "1\r\n00:00:00,000 --> 00:00:01,000\r\nHello.\r\n", "utf8")
+  ]);
+  const puente = await puenteDePrueba(directory, async () => ({
+    ...resultadoMinimo(directory, srtPath),
+    translations: [
+      { targetLanguage: "en", srtPath: inglesPath, textPath: null, elapsedMs: 5, model: null, profile: null, fallbackReason: null, failure: null },
+      { targetLanguage: "pt", srtPath: null, textPath: null, elapsedMs: 0, model: null, profile: null, fallbackReason: null, failure: "translation_failed" }
+    ]
+  }));
+  try {
+    const arrancado = await fetch(`${puente.endpoint}/v1/jobs`, {
+      method: "POST", headers: puente.headers, body: peticion(puente.audioPath, { translationTargets: ["en", "pt"] })
+    });
+    const final = await esperarTrabajo({ endpoint: puente.endpoint }, puente.headers, (await arrancado.json() as { id: string }).id);
+    const traducciones = (final.result as unknown as { translations: Array<{ targetLanguage: string; srtPath: string | null; failure: string | null }> }).translations;
+    assert.equal(traducciones.length, 2);
+    assert.equal(traducciones[0]!.targetLanguage, "en");
+    assert.match(traducciones[0]!.srtPath ?? "", /Entrevista - subtitulos\.en\.srt$/u, "el idioma va en el nombre");
+    // Alineada a la timeline igual que la principal: con el cabezal a 2 s, el cue cae a los 2 s.
+    assert.match(await readFile(traducciones[0]!.srtPath!, "utf8"), /00:00:02,000 --> 00:00:03,000\r\nHello\./u);
+    assert.deepEqual(traducciones[1], { targetLanguage: "pt", srtPath: null, failure: "translation_failed" });
+  } finally {
+    puente.bridge.disposeSync();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("contrato 5: detener desde el panel aborta el trabajo de verdad y no se cuenta como fallo", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "sincro-nle-c5-detener-"));
+  let senal: AbortSignal | null = null;
+  const puente = await puenteDePrueba(directory, (_request, onProgress, signal) => {
+    senal = signal;
+    onProgress({ jobId: "desktop-job", stage: "transcribing", fraction: 0.2, detail: "Prueba", elapsedMs: 10 });
+    // El trabajo sólo termina si alguien lo detiene: es lo que se prueba.
+    return new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+  });
+  try {
+    const desconocido = await fetch(`${puente.endpoint}/v1/jobs/00000000-0000-0000-0000-000000000000/cancel`, {
+      method: "POST", headers: puente.headers
+    });
+    assert.equal(desconocido.status, 404);
+
+    const arrancado = await fetch(`${puente.endpoint}/v1/jobs`, { method: "POST", headers: puente.headers, body: peticion(puente.audioPath) });
+    const { id } = await arrancado.json() as { id: string };
+    await new Promise((done) => setTimeout(done, 20));
+    const detenido = await fetch(`${puente.endpoint}/v1/jobs/${id}/cancel`, { method: "POST", headers: puente.headers });
+    assert.equal(detenido.status, 202);
+    assert.equal((senal as AbortSignal | null)?.aborted, true, "la señal que recibe la aplicación se aborta");
+
+    const final = await esperarTrabajo({ endpoint: puente.endpoint }, puente.headers, id) as BridgeSnapshot & { cancelled?: boolean };
+    assert.equal(final.state, "error");
+    assert.equal(final.cancelled, true, "el panel tiene que poder distinguirlo de un fallo");
+    assert.equal(final.error, "Detenido desde el panel.");
+
+    // Detener lo que ya terminó no promete nada.
+    const otraVez = await fetch(`${puente.endpoint}/v1/jobs/${id}/cancel`, { method: "POST", headers: puente.headers });
+    assert.equal(otraVez.status, 409);
+  } finally {
+    puente.bridge.disposeSync();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

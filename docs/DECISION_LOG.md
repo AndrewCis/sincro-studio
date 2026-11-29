@@ -731,6 +731,53 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-103 — El panel de Resolve en tres momentos, y el contrato 5 del puente
+
+**Fecha:** 29 de noviembre de 2026. **Estado:** hecho, con pruebas, mirado en un navegador con el panel real sobre un puente de mentira y arrancado en Electron por el banco del plugin; **falta abrirlo dentro de Resolve Studio**, que sólo puede hacer el usuario.
+
+### Lo que se eligió
+
+«B como base, con la cinta de A encima», en tres estados —antes de pulsar, mientras corre y terminado— y con más tarjetas pequeñas («que haya más panelcitos»). El diseño está en el artefacto «El panel en tres momentos». El panel sigue oscuro: vive dentro de Resolve.
+
+### Cómo quedó
+
+- **Un atributo, tres estados.** `<main data-estado>` vale `listo`, `corriendo` o `terminado`, y el CSS decide qué tarjetas se ven en cada uno (clases `vis-*`). Aparte, lo que depende de que llegue un dato se esconde con `hidden` desde el renderer. Son dos mecanismos a propósito: «no toca en este momento» y «no hay dato» no pueden confundirse.
+- **Antes de pulsar**: la ficha («va a trabajar sobre», el nombre de la timeline, el proyecto y su cadencia), **tres garantías en fila** —cómo se coloca, qué pistas y qué tramo—, las pistas, la configuración y «Traducir también a».
+- **Mientras corre**: la cinta —etapa, porcentaje, **tiempo restante en grande** y la barra—, **tres instrumentos** —bloque, velocidad, memoria del motor—, la misma ficha y garantías, la configuración **de sólo lectura** («no se puede cambiar en marcha») y **Detener**.
+- **Terminado**: «Colocado» con el número de subtítulos y lo que tardó; **dónde quedaron** —«Es tu timeline, con los subtítulos» y el nombre del respaldo, o la pista de rótulos nueva—; las traducciones una por una; los puntos para revisar; el archivo, y **Abrir el SRT** / **Otra pasada**. El mensaje de siempre sigue debajo, palabra por palabra: las pruebas de D-041 y siguientes lo vigilan y es lo que cuenta el desenlace entero.
+
+### Lo que la maqueta tenía y no se construyó, porque desde Resolve sería falso
+
+1. **«3 bloques guardados · puedes cerrar»** en la tercera garantía mientras corre. Los bloques se guardan, pero una pasada nueva desde Resolve **renderiza otro archivo de audio** y su huella de reanudación es otra: no los aprovecharía. La tercera garantía dice el tramo, antes y durante.
+- Por lo mismo, **«Pausar» es «Detener»** y lo dice: «una pasada nueva empieza de cero».
+2. **«Abrir la app»** mientras corre: los trabajos del panel no pasan por la cola de la aplicación, así que abrirla no enseñaría este trabajo.
+3. **«Revisar en Sincro Studio»** al terminar: abrir el estudio sobre un trabajo del panel exige que la aplicación lo tenga inspeccionado y aprobado como suyo, y hoy no lo tiene. Es trabajo aparte, no un botón.
+4. **La marca del umbral en la barra de memoria**: el umbral es un requisito del motor, no un pico medido (invariante 14), y pintarlo como una raya sobre lo medido invita a leerlo como un límite que se va a cruzar.
+
+### El contrato 5 del puente
+
+- `translationTargets` en el trabajo, validados con las reglas de la aplicación —idiomas que existen, ocho como máximo— y **rechazados** si no valen, en vez de quitados en silencio.
+- `translationLanguages` y `maxTranslationTargets` en `/v1/status`: el panel no lleva una lista propia que se quede atrás.
+- `translations` en el resultado: cada idioma con su SRT **alineado a la timeline y renombrado** (`… - subtitulos.en.srt`, sin pisar nada) o con el código del fallo. Fallar uno no borra los demás.
+- `POST /v1/jobs/:id/cancel`: aborta una señal que `executeDesktopJob` ata a su propio controlador, así que detener desde el panel es **el mismo camino** que cancelar desde la aplicación (invariante 10). Lo detenido vuelve con `cancelled: true` y no se cuenta como fallo.
+- Bloque, tiempo restante, velocidad y memoria **ya viajaban** en el avance desde D-100; el proceso del plugin ahora los reenvía al panel, y sólo cuando vienen.
+
+El plugin exige el contrato 5: con una aplicación anterior dice que hay que actualizarla y no empieza, como con el 4.
+
+### Y en Apariencia
+
+El tema se sigue eligiendo en Configuración › Apariencia, con un único ajuste —lo que pidió el usuario—, pero ahora **dice lo que no cambia**: «el vídeo, la forma de onda y las herramientas se quedan siempre oscuros» (D-102), en los nueve idiomas. Sin la nota, el claro parecería no aplicarse al estudio entero. De paso, los textos del selector pasan de 7–10 px a 10–12 px; medidos, el peor queda en 4,53:1.
+
+### Medido
+
+En un navegador, el panel real con un puente de mentira: los tres estados como en la maqueta; **105 textos, ninguno por debajo de AA, el peor 5,92:1**. El estado más alto, antes de pulsar con tres pistas y la traducción abierta, mide 1043 px; plegada, unos 910. La ventana se ajusta al contenido como desde D-052 C.
+
+### Cómo se comprobó
+
+`tests/nle-bridge.test.ts`, cuatro nuevas: el estado declara idiomas y tope; los idiomas viajan validados y uno desconocido o un noveno se rechazan sin arrancar nada; cada traducción vuelve alineada y con su idioma en el nombre, y la que falló dice que falló; detener aborta la señal de verdad, el trabajo queda `cancelled` y detener otra vez da 409. `tests/nle-plugins.test.ts`, cinco nuevas sobre el panel real en `node:vm`: la cinta y los instrumentos **sólo con lo que llega** —sin estimación no hay tiempo restante, sin total no hay barra—; terminado, cada tarjeta sale de un campo y calla sin él; detener vuelve a antes de pulsar sin éxito ni fallo; traducir saca los idiomas del puente, quita el del audio y respeta el tope; las garantías dicen lo de esta timeline y el pie dice que con Azure el audio sale. Cinco mutaciones las ponen en rojo. El banco de Electron (`resolve-plugin-harness`) arranca el panel nuevo con el contrato 5.
+
+**No comprobado**: dentro de Resolve Studio; detener un trabajo de verdad del motor —la señal está probada en el puente y el camino de cancelación es el de la aplicación, pero nadie lo ha pulsado con la GPU trabajando—; traducir desde el panel con el modelo de verdad.
+
 ## D-102 — El editor: los instrumentos a la izquierda, oscuros siempre; la hoja a la derecha, con el tema
 
 **Fecha:** 29 de noviembre de 2026. **Estado:** hecho, con pruebas y mirado en un navegador con la aplicación real sobre el puente falso de las pruebas, en los dos temas; falta recorrerlo dentro de Electron con un medio de verdad.

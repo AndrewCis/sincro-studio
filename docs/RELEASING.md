@@ -24,7 +24,7 @@ lo sujeta.
 **Hay otros números en el repositorio y no son éste.** No los sincronices con la versión: cada uno
 se mueve por su propia razón y atarlos obligaría a subir uno cuando cambia el otro sin motivo.
 
-- `NLE_BRIDGE_CONTRACT` (hoy 4) — lo que el puente sabe hacer. Sube cuando el plugin necesita algo
+- `NLE_BRIDGE_CONTRACT` (hoy 5) — lo que el puente sabe hacer. Sube cuando el plugin necesita algo
   que una aplicación anterior no ofrece; el plugin lo comprueba y lo dice en una frase (D-042).
 - `JOB_STORE_SCHEMA_VERSION` (hoy 2) — el esquema de la cola en SQLite. Sube cuando hay migración.
 - `PROJECT_SCHEMA_VERSION` (hoy 2) — el archivo `<medio>.sincro-proyecto.json` del usuario.

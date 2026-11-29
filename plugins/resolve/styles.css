@@ -1,28 +1,107 @@
-:root { color-scheme: dark; --ink:#edf2ed; --muted:#98a29a; --line:#343c35; --panel:#1e241f; --panel2:#171c18; --green:#78b08b; --green2:#b8d8c2; --cocoa:#c18b67; font-family: Inter, "Segoe UI", sans-serif; }
+:root { color-scheme: dark; --ink:#edf2ed; --muted:#a2aea6; --faint:#8f9a91; --line:#343c35; --hair:#2b332c; --panel:#1e241f; --panel2:#171c18; --green:#78b08b; --green2:#b8d8c2; --green-line:#33523f; --cocoa:#c18b67; --warm:#e0c9a8; --warm-muted:#c7ab84; --warm-line:#4a3f2c; --warm-bg:#1f1c16; --error:#e1a99d; font-family: Inter, "Segoe UI", sans-serif; }
 * { box-sizing: border-box; }
+/* Lo que depende de un dato se esconde con `hidden`, y nada de este archivo puede volver a enseñarlo. */
+[hidden] { display: none !important; }
 body { margin:0; min-width:320px; color:var(--ink); background:radial-gradient(circle at 80% 0,rgba(88,126,99,.16),transparent 38%),#111411; font-size:12px; }
 button,select { font:inherit; }
-main { display:grid; gap:13px; padding:16px; }
-header { height:46px; display:grid; grid-template-columns:32px 1fr auto; gap:10px; align-items:center; }
-header strong,header small { display:block; } header strong { font-family:Georgia,serif;font-size:18px;font-weight:500; } header small { margin-top:2px;color:var(--muted);font-size:9px; }
-.brand-mark { height:28px;display:flex;gap:3px;align-items:center;justify-content:center; }
-.brand-mark i { width:3px;border-radius:3px;background:var(--green); } .brand-mark i:nth-child(1){height:12px}.brand-mark i:nth-child(2){height:22px;background:var(--cocoa)}.brand-mark i:nth-child(3){height:28px}.brand-mark i:nth-child(4){height:16px;background:var(--cocoa)}
-.status-dot { width:9px;height:9px;border-radius:50%;background:#795248;box-shadow:0 0 0 4px rgba(121,82,72,.13)} .status-dot.ready{background:#5ead7a;box-shadow:0 0 0 4px rgba(94,173,122,.13)}
-.timeline-card,.progress-card { padding:13px;border:1px solid var(--line);border-radius:10px;background:rgba(30,36,31,.94); }
-.eyebrow { color:#91b89d;font-size:8px;font-weight:800;letter-spacing:1.2px; }
-.timeline-title { margin-top:6px;display:flex;align-items:center;gap:8px; } .timeline-title strong { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px; } .timeline-title button { margin-left:auto;width:26px;height:26px;border:1px solid var(--line);border-radius:7px;color:var(--muted);background:#252c26; }
-.timeline-card>small { display:block;margin-top:4px;color:var(--muted);font-size:9px; }
-.section-head { display:flex;justify-content:space-between;align-items:end;margin-bottom:8px; } .section-head>span{font-weight:700}.section-head small{color:var(--muted);font-size:8px}
-.track-list { display:grid;gap:6px; }
-.track-row { min-height:52px;display:grid;grid-template-columns:16px 30px 1fr auto;gap:7px;align-items:center;padding:8px;border:1px solid var(--line);border-radius:9px;background:var(--panel2);cursor:pointer; }
+main { display:grid; gap:10px; padding:14px; }
+
+/*
+ * Los tres momentos del panel (D-103). Cada tarjeta dice en qué estados se ve: `vis-l` antes de
+ * pulsar, `vis-c` mientras corre, `vis-t` terminado, y las combinaciones. Esconder por estado se
+ * hace aquí y en un solo sitio; esconder porque falta un dato lo hace `hidden`, desde el renderer.
+ */
+main[data-estado="listo"] :is(.vis-c, .vis-t),
+main[data-estado="corriendo"] :is(.vis-l, .vis-t),
+main[data-estado="terminado"] :is(.vis-l, .vis-c, .vis-lc) { display:none !important; }
+
+header { height:40px; display:grid; grid-template-columns:28px 1fr auto auto; gap:9px; align-items:center; }
+header strong,header small { display:block; } header strong { font-family:Georgia,serif;font-size:15px;font-weight:500; } header small { margin-top:1px;color:var(--muted);font-size:9.5px; }
+.brand-mark { height:24px;display:flex;gap:3px;align-items:center;justify-content:center; }
+.brand-mark i { width:3px;border-radius:3px;background:var(--green); } .brand-mark i:nth-child(1){height:10px}.brand-mark i:nth-child(2){height:18px;background:var(--cocoa)}.brand-mark i:nth-child(3){height:24px}.brand-mark i:nth-child(4){height:13px;background:var(--cocoa)}
+.status-chip { display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border:1px solid var(--hair);border-radius:6px;color:var(--error);font-size:9px;font-weight:800;letter-spacing:.5px;text-transform:uppercase; }
+.status-chip::before { content:"";width:6px;height:6px;border-radius:50%;background:#b9796b; }
+.status-chip.ready { color:#8fd3aa; } .status-chip.ready::before { background:#6fb98c; }
+#refresh { width:26px;height:26px;border:1px solid var(--hair);border-radius:7px;color:var(--muted);background:#1c221d;cursor:pointer; }
+
+/* Tarjetas */
+.card { padding:11px 12px;border:1px solid var(--hair);border-radius:11px;background:var(--panel2); }
+.card-head { display:flex;align-items:baseline;gap:8px;margin:-2px 0 8px;color:var(--muted);font-size:9px;font-weight:800;letter-spacing:1px;text-transform:uppercase; }
+.card-head small { margin-left:auto;color:var(--faint);font-size:9px;font-weight:600;letter-spacing:0;text-transform:none; }
+.eyebrow { color:#91b89d;font-size:9px;font-weight:800;letter-spacing:1.1px; }
+.ficha { border-color:var(--line);background:rgba(30,36,31,.94); }
+.timeline-title { margin-top:4px;display:flex;align-items:center;gap:8px; }
+.timeline-title strong { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:Georgia,serif;font-size:16px;font-weight:500;letter-spacing:-.3px; }
+.ficha>small { display:block;margin-top:3px;color:var(--muted);font-size:10px;font-variant-numeric:tabular-nums; }
+
+/* Filas de tres: las garantías y los instrumentos. */
+.fila-de-tres { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px; }
+.tile { min-width:0;padding:9px 8px;border:1px solid var(--hair);border-radius:9px;background:var(--panel2); }
+.garantia { text-align:center; }
+.garantia svg { width:14px;height:14px;fill:none;stroke:var(--green);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round; }
+.garantia b { display:block;margin-top:4px;font-size:10.5px;font-weight:700;line-height:1.3;overflow-wrap:anywhere; }
+.garantia small { display:block;margin-top:2px;color:var(--muted);font-size:9.5px;line-height:1.3; }
+.garantia.tramo { border-color:#3d3324;background:var(--warm-bg); }
+.garantia.tramo svg { stroke:#d8a878;stroke-width:2.2; } .garantia.tramo b { color:var(--warm); } .garantia.tramo small { color:var(--warm-muted); }
+.instrumento span { display:block;color:var(--muted);font-size:9px;font-weight:800;letter-spacing:.7px;text-transform:uppercase; }
+.instrumento b { display:block;margin-top:4px;font-size:17px;font-weight:400;letter-spacing:-.4px;font-variant-numeric:tabular-nums;white-space:nowrap; }
+.mini-pista { display:block;margin-top:6px;height:3px;border-radius:2px;background:#26301f;overflow:hidden; }
+.mini-pista i { display:block;height:100%;width:0;background:var(--green); }
+
+/* La cinta: el estado manda mientras corre, y el resultado manda al terminar. */
+.cinta { padding:12px 13px;border-color:var(--green-line);background:linear-gradient(180deg,#1e2a21,#1a231c); }
+.cinta-head { display:flex;align-items:center;gap:7px;font-size:10.5px; }
+.cinta-head strong { letter-spacing:.5px;text-transform:uppercase; }
+.cinta-head > span:last-child { margin-left:auto;color:var(--green2);font-variant-numeric:tabular-nums; }
+.pulso { width:7px;height:7px;flex:none;border-radius:50%;background:#6fb98c;box-shadow:0 0 0 4px rgba(111,185,140,.15); }
+.cinta-grande { margin-top:8px; }
+.cinta-grande b { display:block;font-size:34px;font-weight:300;letter-spacing:-1.6px;line-height:1;font-variant-numeric:tabular-nums; }
+.cinta-grande small { display:block;margin-top:3px;color:var(--muted);font-size:10px; }
+.progress-track { height:4px;margin-top:10px;overflow:hidden;border-radius:4px;background:#26301f; }
+.progress-track i { display:block;width:0;height:100%;border-radius:4px;background:linear-gradient(90deg,var(--green),#9bc9a9);transition:width .2s ease; }
+.cinta-detalle { display:block;margin-top:7px;color:var(--muted);font-size:10px;line-height:1.4;font-variant-numeric:tabular-nums; }
+.marca-hecho { width:18px;height:18px;flex:none;display:grid;place-items:center;border-radius:50%;background:#2e644c; }
+.marca-hecho svg { width:10px;height:10px;fill:none;stroke:#fff;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round; }
+.resultado .cinta-head > span:last-child { color:var(--muted); }
+
+/* Lo que hay que decir sí o sí: dónde quedaron los subtítulos. */
+.calida { border-color:#3d3324;background:var(--warm-bg); }
+.fila-icono { display:flex;align-items:flex-start;gap:9px; }
+.fila-icono > svg { width:14px;height:14px;flex:none;margin-top:1px;fill:none;stroke:var(--green);stroke-width:2;stroke-linecap:round;stroke-linejoin:round; }
+.calida .fila-icono > svg, #qc-card.con-avisos > svg { stroke:#d8a878; }
+.fila-icono > div { min-width:0; }
+.fila-icono strong { display:block;font-size:11px;font-weight:700; }
+.fila-icono small { display:block;margin-top:2px;color:var(--muted);font-size:10px;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.calida strong { color:var(--warm); }
+.calida p { margin:3px 0 0;color:var(--warm-muted);font-size:10px;line-height:1.45; }
+.calida p:first-of-type b { color:var(--warm);font-weight:650; }
+#qc-card.con-avisos strong { color:var(--warm); }
+
+/* Listas de dos columnas: traducciones y la configuración de sólo lectura. */
+.lista ul, .lista dl { margin:0;padding:0;list-style:none; }
+.lista li, .lista dl > div { display:flex;align-items:center;gap:7px;padding:7px 0;border-top:1px solid #202721;font-size:11px; }
+.lista li:first-child, .lista dl > div:first-child { border-top:0;padding-top:0; }
+.lista li svg { width:12px;height:12px;flex:none;fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round; }
+.lista li.bien svg { stroke:var(--green); } .lista li.mal svg { stroke:var(--error); }
+.lista li small, .lista dd { margin-left:auto;color:var(--muted);font-size:10px;text-align:right;overflow-wrap:anywhere; }
+.lista li.mal small { color:var(--error); }
+.lista dt { color:var(--muted);font-size:10.5px; }
+.lista dd { color:#c3cfc6;font-weight:650; }
+
+/* Las pistas */
+.section-head { display:flex;justify-content:space-between;align-items:end;margin-bottom:7px; } .section-head>span{font-weight:700;font-size:11px}.section-head small{color:var(--muted);font-size:9px}
+.track-list { display:grid;gap:5px; }
+.track-row { min-height:44px;display:grid;grid-template-columns:16px 28px 1fr auto;gap:7px;align-items:center;padding:7px 8px;border:1px solid var(--hair);border-radius:9px;background:var(--panel2);cursor:pointer; }
 .track-row.selected { border-color:#668f74;background:#202e25;box-shadow:inset 0 0 0 1px rgba(120,176,139,.16)} .track-row.muted:not(.selected){opacity:.62}
-.track-row input { accent-color:var(--green); } .track-index{color:#8fb79b;font-size:9px;font-weight:800}.track-copy{min-width:0}.track-copy strong,.track-copy small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.track-copy strong{font-size:10px}.track-copy small{margin-top:3px;color:var(--muted);font-size:8px}
-.role { padding:4px 5px;border-radius:5px;color:#b9c0ba;background:#2b312c;font-size:7px;font-weight:800;letter-spacing:.4px}.role.dialogue{color:#b8d8c2;background:#294032}.role.music{color:#d2b79f;background:#3a3028}.role.effects{color:#c3b7d4;background:#332d3a}
-.compact-settings { --alto-etiqueta:15px;display:grid;grid-template-columns:1fr 1fr;gap:8px; }.compact-settings label>span{display:block;margin:0 0 5px;color:var(--muted);font-size:8px;font-weight:700;line-height:10px}.compact-settings select{width:100%;height:34px;padding:0 9px;border:1px solid var(--line);border-radius:8px;color:var(--ink);background:#1b201c;outline-color:transparent;font-size:9px}
-/* Mismo criterio que el deslizador de arriba y que D-092: al contorno se le reserva el sitio, no se
+.track-row input { accent-color:var(--green); } .track-index{color:#8fb79b;font-size:10px;font-weight:800}.track-copy{min-width:0}.track-copy strong,.track-copy small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.track-copy strong{font-size:11px}.track-copy small{margin-top:2px;color:var(--muted);font-size:9.5px}
+.role { padding:4px 5px;border-radius:5px;color:#b9c0ba;background:#2b312c;font-size:8px;font-weight:800;letter-spacing:.4px}.role.dialogue{color:#b8d8c2;background:#294032}.role.music{color:#d2b79f;background:#3a3028}.role.effects{color:#c3b7d4;background:#332d3a}
+
+/* La configuración */
+.compact-settings { --alto-etiqueta:15px;display:grid;grid-template-columns:1fr 1fr;gap:8px; }.compact-settings label>span{display:block;margin:0 0 5px;color:var(--muted);font-size:9px;font-weight:700;line-height:10px}.compact-settings select{width:100%;height:32px;padding:0 9px;border:1px solid var(--line);border-radius:8px;color:var(--ink);background:#1b201c;outline-color:transparent;font-size:10.5px}
+/* Mismo criterio que el deslizador de abajo y que D-092: al contorno se le reserva el sitio, no se
    apaga, y el anillo lo pinta :focus-visible. Estos paneles viajan dentro del instalador y nadie los
    había auditado, porque la prueba de accesibilidad sólo lee el CSS de la ventana. */
-.compact-settings select:focus-visible { outline:1px solid var(--green); outline-offset:2px; }
+.compact-settings select:focus-visible, #translate-add:focus-visible { outline:1px solid var(--green); outline-offset:2px; }
 /* La casilla va en la segunda columna, junto a Precisión, porque es la decisión que la acompaña:
    cruzando las dos columnas dejaba media fila vacía debajo del desplegable. El `padding-top`
    la baja hasta el borde de arriba del desplegable —los 10px de la etiqueta más sus 5 de margen,
@@ -30,21 +109,64 @@ header strong,header small { display:block; } header strong { font-family:Georgi
    altura en vez de con la etiqueta. Apagada se atenúa entera, no sólo el cuadradito. */
 .fallback-row { grid-column:2;align-self:start;padding-top:var(--alto-etiqueta);display:grid;grid-template-columns:16px 1fr;gap:7px;align-items:start;cursor:pointer }
 .fallback-row input { margin:1px 0 0;accent-color:var(--green) }
-.compact-settings .fallback-row>span { margin:0;color:var(--ink);font-size:8px;font-weight:700 }
-.fallback-row small { display:block;margin-top:3px;color:var(--muted);font-size:8px;font-weight:400;line-height:1.45 }
+.compact-settings .fallback-row>span { margin:0;color:var(--ink);font-size:9.5px;font-weight:700 }
+.fallback-row small { display:block;margin-top:3px;color:var(--muted);font-size:9px;font-weight:400;line-height:1.45 }
 .fallback-row.disabled { opacity:.45;cursor:default }
 /* El modo de colocación y su aviso. Una sola columna: la frase es larga a propósito, porque dice lo
    que le va a pasar a la timeline del usuario. */
-.placement-mode { grid-template-columns:1fr; gap:6px }
-.placement-mode .options-note { margin:0;padding:0;color:var(--muted);font-size:8px;line-height:1.5 }
-.progress-card>div:first-child{display:flex;justify-content:space-between;font-size:9px}.progress-track{height:5px;margin-top:9px;overflow:hidden;border-radius:5px;background:#303731}.progress-track i{display:block;width:0;height:100%;border-radius:5px;background:linear-gradient(90deg,var(--green),#9bc9a9);transition:width .2s ease}
-.primary { height:42px;border:0;border-radius:9px;color:white;background:#4d8561;font-weight:800;box-shadow:0 8px 22px rgba(40,90,59,.2)}.primary:hover{background:#58956d}.primary:disabled{opacity:.45}
-.message { min-height:28px;margin:0;color:var(--muted);font-size:8px;line-height:1.5;text-align:center}.message[data-state="error"]{color:#e1a99d}.message[data-state="success"]{color:#a9d2b6}
-.output-button { justify-self:center;padding:0;border:0;color:#9ac5a8;background:transparent;font-size:9px;font-weight:700 }
+.placement-mode { grid-template-columns:1fr; gap:6px; margin-top:10px; }
+.placement-mode .options-note { margin:0;padding:0;color:var(--muted);font-size:9.5px;line-height:1.5 }
+
+/* Opciones de subtítulos: compactas y plegadas, para no engordar el panel (invariante 11). */
+.options { margin-top:10px; border:1px solid var(--line); border-radius:8px; background:#1b201c; }
+.options > summary { display:flex;align-items:center;gap:8px;padding:8px 10px; cursor:pointer; font-size:10.5px; color:var(--muted); list-style:none; }
+.options > summary b { margin-left:auto;color:var(--ink);font-weight:650;font-variant-numeric:tabular-nums; }
+.options > summary::-webkit-details-marker { display:none; }
+.options > summary::after { content:'▸';color:var(--faint); }
+.options[open] > summary::after { content:'▾'; }
+.options-grid { display:grid; gap:8px; padding:0 10px 4px; }
+/* Tres columnas: etiqueta, deslizador que se come el hueco, y casilla. El hueco era espacio muerto. */
+.options-grid label { display:grid; grid-template-columns:auto minmax(36px,1fr) 74px; align-items:center; gap:8px; font-size:10px; }
+.options-grid input[type="number"] { width:74px; padding:5px 7px; border:1px solid var(--line); border-radius:6px;
+  color:var(--ink); background:#252c26; font-size:11px; text-align:right; }
+/* El deslizador, dibujado a mano: el de fábrica de Chromium desentona con el resto del panel. */
+.deslizador { -webkit-appearance:none; appearance:none; width:100%; height:14px; padding:0; border:0;
+  background:transparent; cursor:ew-resize; }
+.deslizador::-webkit-slider-runnable-track { height:3px; border-radius:3px; background:var(--line); }
+.deslizador::-webkit-slider-thumb { -webkit-appearance:none; appearance:none; margin-top:-4px;
+  width:11px; height:11px; border-radius:50%; background:var(--green); }
+.deslizador:hover::-webkit-slider-thumb { background:var(--green2); }
+.deslizador:focus-visible { outline:1px solid var(--green); outline-offset:3px; border-radius:3px; }
+.options-note { margin:0; padding:0 10px 10px; color:var(--muted); font-size:9.5px; line-height:1.45; }
+
+/* Traducir también a */
+.traducir > summary { display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none;font-size:11px;color:#c3cfc6; }
+.traducir > summary::-webkit-details-marker { display:none; }
+.traducir > summary svg { width:13px;height:13px;flex:none;fill:none;stroke:var(--green);stroke-width:2;stroke-linecap:round;stroke-linejoin:round; }
+.traducir > summary b { margin-left:auto;color:var(--ink);font-weight:650;text-transform:uppercase; }
+.traducir[open] > summary { margin-bottom:9px; }
+.chips { display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px; }
+.chips:empty { display:none; }
+.chips button { display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border:1px solid var(--green-line);border-radius:999px;color:#cfe6d6;background:#1d2a21;font-size:10.5px;cursor:pointer; }
+.chips button::after { content:"×";color:var(--muted); }
+#translate-add { width:100%;height:30px;padding:0 9px;border:1px solid var(--line);border-radius:8px;color:var(--ink);background:#1b201c;font-size:10.5px; }
+.traducir .options-note { padding:8px 0 0; }
+
+/* Acciones */
+.acciones { display:flex;gap:7px; }
+.acciones > button { flex:1; }
+.primary { height:40px;border:0;border-radius:9px;color:white;background:#2e644c;font-weight:800;cursor:pointer;box-shadow:0 8px 22px rgba(40,90,59,.2)}.primary:hover{background:#38765a}.primary:disabled{opacity:.45;cursor:default}
+.secundario { height:40px;border:1px solid #3a463c;border-radius:9px;color:#cbd4cc;background:#212a23;font-weight:700;cursor:pointer; }
+.secundario:hover:not(:disabled) { border-color:#5a7a63;background:#263129; }
+.secundario:disabled { opacity:.45;cursor:default; }
+.acciones button:focus-visible, #refresh:focus-visible, .chips button:focus-visible, summary:focus-visible { outline:1px solid var(--green);outline-offset:2px; }
+
+.message { min-height:18px;margin:0;color:var(--muted);font-size:10px;line-height:1.5;text-align:center}.message[data-state="error"]{color:var(--error)}.message[data-state="success"]{color:#a9d2b6}
+.privacidad { display:flex;align-items:center;justify-content:center;gap:6px;margin:0;color:var(--muted);font-size:9.5px; }
+.privacidad svg { width:11px;height:11px;fill:none;stroke:#7d8b80;stroke-width:1.6; }
 
 /* La pregunta antes de bajar la precisión. Compacta, como todo el panel (invariante 11). */
 .ask {
-  margin-top: 8px;
   padding: 10px;
   border: 1px solid #6b5a2a;
   border-radius: 6px;
@@ -68,28 +190,9 @@ header strong,header small { display:block; } header strong { font-family:Georgi
  * nada que no se parezca a lo de al lado.
  */
 html, body { overflow: hidden; }
-#tracks { max-height: 208px; overflow-y: auto; overscroll-behavior: contain; }
+#tracks { max-height: 196px; overflow-y: auto; overscroll-behavior: contain; }
 #tracks::-webkit-scrollbar { width: 8px; }
 #tracks::-webkit-scrollbar-thumb { border-radius: 8px; background: #3a443c; }
 #tracks::-webkit-scrollbar-track { background: transparent; }
 
-/* Opciones de subtítulos: compactas y plegadas, para no engordar el panel (invariante 11). */
-.options { margin-top:10px; border:1px solid var(--line); border-radius:8px; background:#1b201c; }
-.options > summary { padding:8px 10px; cursor:pointer; font-size:11px; color:var(--muted); list-style:none; }
-.options > summary::-webkit-details-marker { display:none; }
-.options > summary::before { content:'▸ '; }
-.options[open] > summary::before { content:'▾ '; }
-.options-grid { display:grid; gap:8px; padding:0 10px 4px; }
-/* Tres columnas: etiqueta, deslizador que se come el hueco, y casilla. El hueco era espacio muerto. */
-.options-grid label { display:grid; grid-template-columns:auto minmax(36px,1fr) 74px; align-items:center; gap:8px; font-size:10px; }
-.options-grid input[type="number"] { width:74px; padding:5px 7px; border:1px solid var(--line); border-radius:6px;
-  color:var(--ink); background:#252c26; font-size:11px; text-align:right; }
-/* El deslizador, dibujado a mano: el de fábrica de Chromium desentona con el resto del panel. */
-.deslizador { -webkit-appearance:none; appearance:none; width:100%; height:14px; padding:0; border:0;
-  background:transparent; cursor:ew-resize; }
-.deslizador::-webkit-slider-runnable-track { height:3px; border-radius:3px; background:var(--line); }
-.deslizador::-webkit-slider-thumb { -webkit-appearance:none; appearance:none; margin-top:-4px;
-  width:11px; height:11px; border-radius:50%; background:var(--green); }
-.deslizador:hover::-webkit-slider-thumb { background:var(--green2); }
-.deslizador:focus-visible { outline:1px solid var(--green); outline-offset:3px; border-radius:3px; }
-.options-note { margin:0; padding:0 10px 10px; color:var(--muted); font-size:9px; line-height:1.4; }
+@media (prefers-reduced-motion: reduce) { .progress-track i { transition: none; } }
