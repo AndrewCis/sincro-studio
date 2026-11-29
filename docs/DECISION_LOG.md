@@ -731,6 +731,31 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-104 — Probado con el motor de verdad: la memoria que se enseña es la de la tarjeta, y traducir reinicia la estimación
+
+**Fecha:** 29 de noviembre de 2026. **Estado:** hecho y comprobado en la aplicación real, en Electron, con trabajos de verdad sobre esta máquina (RTX 3070, Windows).
+
+### Cómo se probó
+
+La aplicación compilada, arrancada con el puerto de depuración y manejada por CDP: **el archivo se soltó sobre la tarjeta con `Input.dispatchDragEvent`**, como lo haría el ratón, y se pulsó «Crear subtítulos». Diez minutos de voz real (`artifacts/kakao-10m`, copiado para no reanudar el checkpoint): 139 subtítulos en 25–51 s. El Inicio enseñó «Ahora mismo» con etapa, bloque, velocidad y lo que queda; «Acaba de terminar» con el resultado; y el estudio se abrió sobre el resultado real —139 filas, su forma de onda, los 9 puntos para revisar como consejos— en los dos temas. Por el puente, con el motor real: un trabajo con traducción al inglés y otro **detenido al 34 % de la transcripción**. Y el plugin de Resolve de verdad en Electron, contra esta aplicación, con sólo el módulo nativo de Resolve simulado.
+
+### Lo que salió, y está arreglado
+
+1. **«Memoria del motor 0 MiB» con Cohere cargado en la tarjeta.** En Windows, con el controlador WDDM, `nvidia-smi --query-compute-apps=used_memory` devuelve `[N/A]` por proceso, y `parseNvidiaComputeAppsMiB` convertía «no hay cifra» en **0**. Su propio comentario decía que `null` es «no se sabe», nunca cero. Ahora devuelve `null` cuando hay procesos sin cifra, y lo que se enseña en vivo es la **memoria de la tarjeta entera** (`memory.used` de `--query-gpu`), que Windows sí da y que es la que decide si un trabajo cabe —la maqueta de la opción 4 ya decía «Memoria de la tarjeta»—. Se lee una vez por segundo y se rotula así: «Memoria de la tarjeta 5.993 / 8.192 MiB». El pico de cada trabajo sigue siendo el del proceso y el del propio motor: no cambia.
+2. **Traduciendo, la pantalla decía «quedan 0:02».** Y luego 0:05, 0:30… durante los diez minutos que tardó Hy-MT2-7B en 139 cues. La traducción ocupa un tramo fijo del final de la fracción y va a otro ritmo; el estimador seguía con el de la transcripción. `EstimateRestartPolicy` reinicia la medida al **entrar** en la traducción —una vez, no a cada idioma— además de con los bloques recuperados de D-100. Los primeros veinte segundos calla; después da el ritmo de traducir. Prueba con los números medidos.
+
+### Lo que salió y NO es del rediseño
+
+**La traducción local con Hy-MT2-7B entregó un SRT inglés roto**: 542 cues para 139 originales y 1034 avisos, con líneas como «9: Carry out the transformation process. 10: Of those…». La causa probable está en `workers/translator/hy_mt2.py`: cuando el lote JSON falla se recurre al pedido «plano», que lleva el contexto con números de línea, y el modelo los traduce también. Es un fallo del motor de traducción, anterior a este trabajo y con sus propias pruebas; queda anotado en el estado como pendiente. El contrato 5 sí hizo lo suyo: el archivo volvió renombrado (`… - subtitulos.en.srt`) y alineado a la timeline.
+
+### Comprobado, sin cambios
+
+Detener desde el panel: el trabajo se abortó al 34 %, volvió como `cancelled` y no como fallo, la aplicación quedó libre y la tarjeta bajó a 1.207 MiB. El plugin real contra el puente real: «Motor listo», 99 idiomas para traducir —los 100 de la aplicación menos el del audio—, las tres garantías de esta timeline y ninguna excepción.
+
+### Lo que sigue sin comprobar
+
+**El panel dentro de DaVinci Resolve Studio.** Instalar el plugin del repositorio en `ProgramData` es instalar un plugin global, y eso sólo se hace cuando el usuario lo pide; además el instalador 0.1.0 trae una aplicación con el contrato 4, así que el panel nuevo pediría actualizarla.
+
 ## D-103 — El panel de Resolve en tres momentos, y el contrato 5 del puente
 
 **Fecha:** 29 de noviembre de 2026. **Estado:** hecho, con pruebas, mirado en un navegador con el panel real sobre un puente de mentira y arrancado en Electron por el banco del plugin; **falta abrirlo dentro de Resolve Studio**, que sólo puede hacer el usuario.

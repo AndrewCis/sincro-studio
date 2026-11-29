@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import {
   detectComputeCapabilities,
+  sampleAcceleratorDeviceMemory,
   sampleAcceleratorMemoryMiB,
   type ComputeBackend,
   type ComputeCapabilities
@@ -433,17 +434,25 @@ export class LocalTranslationProvider {
     // ya no sabe que se tocó. Con un array no hay que mentirle con una aserción.
     const runErrors: TranslationWorkerError[] = [];
     let peakObserved = 0;
-    // La última muestra, además del pico: es la que se enseña en vivo.
-    let lastSampleMiB: number | null = null;
+    // En vivo se enseña la tarjeta entera, como en la transcripción (D-104); el pico, por proceso.
+    let deviceMemory: { usedMiB: number; totalMiB: number } | null = null;
     let sampling = false;
+    let samplingDevice = false;
+    let ticks = 0;
     const timer = setInterval(() => {
+      ticks += 1;
+      if (ticks % 4 === 1 && !samplingDevice) {
+        samplingDevice = true;
+        void sampleAcceleratorDeviceMemory(backend)
+          .then((value) => { if (value) deviceMemory = value; })
+          .finally(() => { samplingDevice = false; });
+      }
       if (sampling) return;
       sampling = true;
       void sampleAcceleratorMemoryMiB(backend)
         .then((value) => {
           if (value === null) return;
           peakObserved = Math.max(peakObserved, value);
-          lastSampleMiB = value;
         })
         .finally(() => { sampling = false; });
     }, 250);
@@ -473,7 +482,7 @@ export class LocalTranslationProvider {
             const language = taggedLanguage(message, languages)
               ?? (rawLanguage(message) === undefined && languages.length === 1 ? primary : null);
             if (language) event.targetLanguage = language;
-            if (lastSampleMiB !== null) event.memory = { usedMiB: lastSampleMiB, totalMiB };
+            if (deviceMemory) event.memory = { ...deviceMemory };
             request.onProgress?.(event);
           } else if (message.type === "result") {
             // Donde de verdad viaja la lista es dentro de `result`; la raíz se mira después por si

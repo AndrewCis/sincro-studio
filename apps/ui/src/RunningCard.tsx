@@ -86,7 +86,12 @@ export function runningMetrics(progress: DesktopJobProgress | null, language: Ui
     metrics.push(fillHomeText(copy.speed, { speed }));
   }
   if (progress.memory) {
-    metrics.push(`${copy.engineMemory} ${Math.round(progress.memory.usedMiB).toLocaleString(numberLocale(language))} MiB`);
+    // Con la capacidad medida se dice junto a lo ocupado: «4.874 MiB» solo no dice si sobra o falta.
+    const numero = (mib: number): string => Math.round(mib).toLocaleString(numberLocale(language));
+    const total = progress.memory.totalMiB;
+    metrics.push(total !== null && Number.isFinite(total) && total > 0
+      ? `${copy.cardMemory} ${numero(progress.memory.usedMiB)} / ${numero(total)} MiB`
+      : `${copy.cardMemory} ${numero(progress.memory.usedMiB)} MiB`);
   }
   if (progress.estimate) {
     metrics.push(fillHomeText(copy.remaining, { time: formatDuration(progress.estimate.remainingMs) }));

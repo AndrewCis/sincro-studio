@@ -43,6 +43,13 @@ test("interpreta la memoria disponible reportada por NVIDIA", () => {
   assert.equal(parseNvidiaGpuMemory("salida no compatible"), null);
   assert.equal(parseNvidiaComputeAppsMiB("1024\r\n2048\r\n"), 2_048);
   assert.equal(parseNvidiaComputeAppsMiB(""), 0);
+  /**
+   * Windows con el controlador WDDM, tal cual lo devolvió esta máquina el 29 de noviembre de 2026
+   * con Cohere cargado: hay procesos y ninguno tiene cifra. Eso es «no se sabe», no cero (D-104):
+   * como cero, la pantalla enseñaba «Memoria del motor 0 MiB» con el modelo en la tarjeta.
+   */
+  assert.equal(parseNvidiaComputeAppsMiB("[N/A]\r\n[N/A]\r\n[N/A]\r\n"), null);
+  assert.equal(parseNvidiaComputeAppsMiB("[N/A]\r\n3120\r\n"), 3_120, "lo que sí tiene cifra cuenta");
 });
 
 test("elige CUDA cuando hay una GPU NVIDIA fuera de macOS", () => {

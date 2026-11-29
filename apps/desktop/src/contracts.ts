@@ -229,9 +229,10 @@ export interface DesktopJobProgress {
    */
   estimate?: { remainingMs: number; speedFactor: number };
   /**
-   * La memoria que ocupa el motor ahora mismo, de la muestra que ya se tomaba para el pico, y la que
-   * tiene la tarjeta. Sólo cuando la plataforma la puede medir: en memoria unificada no hay cifra
-   * comparable y no se finge una. **No lleva el umbral del motor a propósito**: ese número es un
+   * La memoria ocupada en la **tarjeta entera** ahora mismo —el motor y todo lo demás que la use,
+   * Resolve incluido— y la que tiene (D-104). No es la del motor sola: en Windows esa no se puede
+   * leer, y salía como 0 MiB. Sólo cuando la plataforma la puede medir: en memoria unificada no hay
+   * cifra comparable y no se finge una. **No lleva el umbral del motor a propósito**: ese número es un
    * requisito de memoria libre antes de arrancar, no un tope de uso, y pintarlo sobre esta barra
    * mezclaría las dos cosas que la invariante 14 dice que no se confundan.
    */

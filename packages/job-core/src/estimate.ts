@@ -31,6 +31,33 @@
  * la velocidad del modelo de transcripción a solas, que es la que miden los benchmarks.
  */
 
+/**
+ * Cuándo hay que empezar a medir de nuevo, visto desde los avisos del trabajo.
+ *
+ * Dos casos, y el segundo salió de una prueba con el motor real el 29 de noviembre de 2026 (D-104):
+ *
+ * - **Bloques recuperados** (D-100): la fracción salta sin trabajo detrás.
+ * - **Al entrar en la traducción.** Traducir es otro modelo con otro ritmo, y la fracción que le
+ *   toca es un tramo fijo del final. Medida con el ritmo de la transcripción, la pantalla dijo
+ *   «quedan 0:02», luego «0:05», «0:30»… durante los diez minutos que tardó Hy-MT2-7B en traducir
+ *   139 cues. Reiniciando ahí, calla los primeros veinte segundos y después da el ritmo de traducir.
+ *
+ * Es una función aparte, y no dos líneas sueltas en `main.ts`, para poder probarla sin Electron.
+ */
+export class EstimateRestartPolicy {
+  #recovered = 0;
+  #translating = false;
+
+  shouldRestart(progress: { stage: string; recoveredBlocks?: number }): boolean {
+    const recovered = progress.recoveredBlocks ?? 0;
+    const blocksJumped = recovered > this.#recovered;
+    this.#recovered = Math.max(this.#recovered, recovered);
+    const entersTranslation = progress.stage === "translating" && !this.#translating;
+    if (progress.stage === "translating") this.#translating = true;
+    return blocksJumped || entersTranslation;
+  }
+}
+
 export interface ProgressEstimate {
   /** Lo que falta, redondeado al segundo. */
   remainingMs: number;

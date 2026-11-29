@@ -125,6 +125,9 @@ test("la barra de arriba sólo enseña lo que se midió", () => {
   assert.ok(completa[0]!.startsWith("8,4"), `velocidad con coma decimal en español: ${completa[0]}`);
   assert.ok(completa[1]!.includes("5.214"), `memoria con separador de miles: ${completa[1]}`);
   // Memoria sin estimación: sale la memoria sola.
+  // Con la capacidad medida, lo ocupado va junto a ella; es la tarjeta entera, no el motor (D-104).
+  const conTotal = runningMetrics({ ...AVISO_DESNUDO, memory: { usedMiB: 4_874, totalMiB: 8_192 } }, "es", HOME_UI_COPY.es);
+  assert.deepEqual(conTotal, ["Memoria de la tarjeta 4874 / 8192 MiB"].map((texto) => texto.replace("4874", (4_874).toLocaleString("es-EC")).replace("8192", (8_192).toLocaleString("es-EC"))));
   const soloMemoria = runningMetrics({ ...AVISO_DESNUDO, memory: { usedMiB: 900, totalMiB: null } }, "es", HOME_UI_COPY.es);
   assert.equal(soloMemoria.length, 1);
 });

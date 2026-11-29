@@ -166,7 +166,7 @@ import {
 } from "./retention.js";
 import { readShotCache, shotCachePath, sweepShotCacheTemporaries, writeShotCache } from "./shot-cache.js";
 import { ShotOverflowError } from "../../../packages/media-core/src/shots.js";
-import { ProgressEstimator } from "../../../packages/job-core/src/estimate.js";
+import { EstimateRestartPolicy, ProgressEstimator } from "../../../packages/job-core/src/estimate.js";
 import {
   createWaveformDataUrl,
   editorialReviewFor,
@@ -673,7 +673,7 @@ async function executeDesktopJob(
    * un bloque recuperado sin trabajo detrás, y la medida empieza de nuevo (ver `ProgressEstimator`).
    */
   const estimator = new ProgressEstimator({ mediaDurationMs: Math.round(request.durationSeconds * 1_000) });
-  let recoveredSeen = 0;
+  const restartPolicy = new EstimateRestartPolicy();
   const observedProgress = (progress: DesktopJobProgress): void => {
     if (progress.stage !== loggedStage) {
       loggedStage = progress.stage;
@@ -684,9 +684,8 @@ async function executeDesktopJob(
         data: { elapsedMs: Math.round(progress.elapsedMs) }
       });
     }
-    const recovered = progress.recoveredBlocks ?? 0;
-    const restart = recovered > recoveredSeen;
-    recoveredSeen = Math.max(recoveredSeen, recovered);
+    // Bloques recuperados o entrada en la traducción: ver `EstimateRestartPolicy` (D-104).
+    const restart = restartPolicy.shouldRestart(progress);
     const estimate = estimator.observe(progress.fraction, progress.elapsedMs, { restart });
     onProgress(estimate ? { ...progress, estimate } : progress);
   };

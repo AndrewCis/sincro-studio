@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import {
   detectComputeCapabilities,
   meetsFreeMemoryRequirement,
+  sampleAcceleratorDeviceMemory,
   sampleAcceleratorMemoryMiB,
   type ComputeCapabilities
 } from "../../platform-core/src/index.js";
@@ -637,10 +638,15 @@ export class LocalAsrProvider implements TranscriptionProvider {
     let workerErrorCode: string | null = null;
     let workerErrorMetrics: Record<string, unknown> | null = null;
     let peakObserved = 0;
-    // La última muestra, además del pico: es la que se enseña en vivo. Hasta el rediseño de
-    // noviembre de 2026 se descartaba en cuanto quedaba superada, y la pantalla no tenía qué pintar.
-    let lastSampleMiB: number | null = null;
+    /**
+     * Lo que se enseña en vivo es la memoria de la **tarjeta entera** (D-104), no la del proceso:
+     * en Windows la del proceso no existe —`[N/A]`— y salía como 0 MiB con el modelo cargado.
+     * El pico sigue saliendo de la muestra por proceso, que es la que lo medía.
+     */
+    let deviceMemory: { usedMiB: number; totalMiB: number } | null = null;
     let sampling = false;
+    let samplingDevice = false;
+    let ticks = 0;
     // Only backends that expose a comparable metric are sampled; elsewhere the worker's own
     // figure is the single source of truth.
     const samplingBackend = capabilities?.backend ?? "cpu";
@@ -651,9 +657,16 @@ export class LocalAsrProvider implements TranscriptionProvider {
         .then((value) => {
           if (value === null) return;
           peakObserved = Math.max(peakObserved, value);
-          lastSampleMiB = value;
         })
         .finally(() => { sampling = false; });
+      // La de la tarjeta, una vez por segundo: es para la pantalla, no para el pico.
+      ticks += 1;
+      if (ticks % 4 === 1 && !samplingDevice) {
+        samplingDevice = true;
+        void sampleAcceleratorDeviceMemory(samplingBackend)
+          .then((value) => { if (value) deviceMemory = value; })
+          .finally(() => { samplingDevice = false; });
+      }
     }, 250);
 
     const abort = () => child.kill();
@@ -678,9 +691,7 @@ export class LocalAsrProvider implements TranscriptionProvider {
             if (message.detail) progress.detail = message.detail;
             // Un aviso con código deja rastro en el registro del trabajo; el progreso a secas no.
             if (message.code) progress.code = message.code;
-            if (lastSampleMiB !== null) {
-              progress.memory = { usedMiB: lastSampleMiB, totalMiB: capabilities?.memory.totalMiB ?? null };
-            }
+            if (deviceMemory) progress.memory = { ...deviceMemory };
             request.onProgress?.(progress);
           } else if (message.type === "result" && message.result) {
             finalResult = message.result;

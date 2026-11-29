@@ -365,9 +365,9 @@ export interface ProviderProgress {
   fraction: number | null;
   detail?: string;
   /**
-   * La última muestra de memoria que ocupa el motor, en MiB, y la que tiene el dispositivo, cuando
-   * la plataforma la puede medir. Es la misma muestra que se toma para el pico; antes se descartaba
-   * en cuanto quedaba superada. El total es `null` cuando la plataforma no lo da.
+   * La memoria ocupada en el dispositivo entero, en MiB, y la que tiene, cuando la plataforma la
+   * puede medir (D-104). No es la del motor sola —en Windows esa no se puede leer— ni la muestra
+   * del pico, que sigue siendo por proceso. El total es `null` cuando la plataforma no lo da.
    */
   memory?: { usedMiB: number; totalMiB: number | null };
   /**

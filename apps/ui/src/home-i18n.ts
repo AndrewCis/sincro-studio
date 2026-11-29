@@ -23,7 +23,8 @@ export interface HomeUiCopy {
   /** «{speed}× tiempo real». */
   speed: string;
   /** La memoria que ocupa el motor ahora mismo. No es la de la tarjeta entera. */
-  engineMemory: string;
+  /** La memoria ocupada en la tarjeta entera, no sólo la del motor (D-104). */
+  cardMemory: string;
   /** «Bloque {index} de {count}». */
   blockOf: string;
   /** Acompaña a un número: «3 bloques guardados». */
@@ -50,7 +51,7 @@ export const HOME_UI_COPY: Record<UiLanguage, HomeUiCopy> = {
   en: {
     home: "Home", nowRunning: "Right now", justFinished: "Just finished", waiting: "Waiting",
     withErrors: "Did not finish", finished: "Finished", remaining: "{time} left", speed: "{speed}× real time",
-    engineMemory: "Engine memory", blockOf: "Block {index} of {count}",
+    cardMemory: "Card memory", blockOf: "Block {index} of {count}",
     savedBlocks: { one: "block saved", other: "blocks saved" },
     canClose: "the app can be closed: it continues where it stopped",
     estimateHint: "Estimated from the pace of the last few minutes.",
@@ -65,7 +66,7 @@ export const HOME_UI_COPY: Record<UiLanguage, HomeUiCopy> = {
   es: {
     home: "Inicio", nowRunning: "Ahora mismo", justFinished: "Acaba de terminar", waiting: "Esperando",
     withErrors: "No terminaron", finished: "Terminados", remaining: "quedan {time}", speed: "{speed}× tiempo real",
-    engineMemory: "Memoria del motor", blockOf: "Bloque {index} de {count}",
+    cardMemory: "Memoria de la tarjeta", blockOf: "Bloque {index} de {count}",
     savedBlocks: { one: "bloque guardado", other: "bloques guardados" },
     canClose: "puedes cerrar el programa: sigue donde quedó",
     estimateHint: "Estimado con el ritmo de los últimos minutos.",
@@ -80,7 +81,7 @@ export const HOME_UI_COPY: Record<UiLanguage, HomeUiCopy> = {
   de: {
     home: "Start", nowRunning: "Gerade jetzt", justFinished: "Gerade fertig", waiting: "Wartend",
     withErrors: "Nicht abgeschlossen", finished: "Fertig", remaining: "noch {time}", speed: "{speed}× Echtzeit",
-    engineMemory: "Speicher der Engine", blockOf: "Block {index} von {count}",
+    cardMemory: "Grafikspeicher", blockOf: "Block {index} von {count}",
     savedBlocks: { one: "Block gespeichert", other: "Blöcke gespeichert" },
     canClose: "das Programm kann geschlossen werden: es macht dort weiter, wo es aufgehört hat",
     estimateHint: "Geschätzt aus dem Tempo der letzten Minuten.",
@@ -95,7 +96,7 @@ export const HOME_UI_COPY: Record<UiLanguage, HomeUiCopy> = {
   fr: {
     home: "Accueil", nowRunning: "En ce moment", justFinished: "Vient de terminer", waiting: "En attente",
     withErrors: "Inachevés", finished: "Terminés", remaining: "encore {time}", speed: "{speed}× le temps réel",
-    engineMemory: "Mémoire du moteur", blockOf: "Bloc {index} sur {count}",
+    cardMemory: "Mémoire de la carte", blockOf: "Bloc {index} sur {count}",
     savedBlocks: { one: "bloc enregistré", other: "blocs enregistrés" },
     canClose: "le programme peut être fermé : il reprendra là où il s’est arrêté",
     estimateHint: "Estimé d’après le rythme des dernières minutes.",
@@ -110,7 +111,7 @@ export const HOME_UI_COPY: Record<UiLanguage, HomeUiCopy> = {
   it: {
     home: "Inizio", nowRunning: "In questo momento", justFinished: "Appena terminato", waiting: "In attesa",
     withErrors: "Non completati", finished: "Completati", remaining: "mancano {time}", speed: "{speed}× tempo reale",
-    engineMemory: "Memoria del motore", blockOf: "Blocco {index} di {count}",
+    cardMemory: "Memoria della scheda", blockOf: "Blocco {index} di {count}",
     savedBlocks: { one: "blocco salvato", other: "blocchi salvati" },
     canClose: "il programma si può chiudere: riprende da dove si era fermato",
     estimateHint: "Stimato dal ritmo degli ultimi minuti.",
@@ -125,7 +126,7 @@ export const HOME_UI_COPY: Record<UiLanguage, HomeUiCopy> = {
   pt: {
     home: "Início", nowRunning: "Agora mesmo", justFinished: "Acabou de terminar", waiting: "Aguardando",
     withErrors: "Não terminaram", finished: "Terminados", remaining: "faltam {time}", speed: "{speed}× tempo real",
-    engineMemory: "Memória do motor", blockOf: "Bloco {index} de {count}",
+    cardMemory: "Memória da placa", blockOf: "Bloco {index} de {count}",
     savedBlocks: { one: "bloco salvo", other: "blocos salvos" },
     canClose: "o programa pode ser fechado: ele continua de onde parou",
     estimateHint: "Estimado pelo ritmo dos últimos minutos.",
@@ -140,7 +141,7 @@ export const HOME_UI_COPY: Record<UiLanguage, HomeUiCopy> = {
   ja: {
     home: "ホーム", nowRunning: "処理中", justFinished: "完了したばかり", waiting: "待機中",
     withErrors: "完了しなかった項目", finished: "完了", remaining: "残り {time}", speed: "実時間の {speed} 倍",
-    engineMemory: "エンジンのメモリ", blockOf: "ブロック {index}/{count}",
+    cardMemory: "GPU メモリ", blockOf: "ブロック {index}/{count}",
     savedBlocks: { one: "ブロック保存済み", other: "ブロック保存済み" },
     canClose: "プログラムを閉じても大丈夫です。止まったところから再開します",
     estimateHint: "直近数分のペースから推定しています。",
@@ -155,7 +156,7 @@ export const HOME_UI_COPY: Record<UiLanguage, HomeUiCopy> = {
   ko: {
     home: "홈", nowRunning: "지금 처리 중", justFinished: "방금 완료됨", waiting: "대기 중",
     withErrors: "완료되지 않음", finished: "완료됨", remaining: "{time} 남음", speed: "실시간의 {speed}배",
-    engineMemory: "엔진 메모리", blockOf: "블록 {index}/{count}",
+    cardMemory: "그래픽 메모리", blockOf: "블록 {index}/{count}",
     savedBlocks: { one: "블록 저장됨", other: "블록 저장됨" },
     canClose: "프로그램을 닫아도 됩니다. 멈춘 곳부터 이어서 진행합니다",
     estimateHint: "최근 몇 분의 속도로 추정했습니다.",
@@ -170,7 +171,7 @@ export const HOME_UI_COPY: Record<UiLanguage, HomeUiCopy> = {
   zh: {
     home: "首页", nowRunning: "正在处理", justFinished: "刚刚完成", waiting: "等待中",
     withErrors: "未完成", finished: "已完成", remaining: "剩余 {time}", speed: "实时的 {speed} 倍",
-    engineMemory: "引擎内存", blockOf: "第 {index}/{count} 块",
+    cardMemory: "显卡内存", blockOf: "第 {index}/{count} 块",
     savedBlocks: { one: "块已保存", other: "块已保存" },
     canClose: "可以关闭程序：它会从停下的地方继续",
     estimateHint: "根据最近几分钟的速度估算。",

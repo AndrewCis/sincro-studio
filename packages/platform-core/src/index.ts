@@ -73,10 +73,19 @@ export function parseNvidiaGpuMemory(output: string): NvidiaDevice | null {
   return null;
 }
 
-/** Parses `nvidia-smi --query-compute-apps=used_memory` into the largest observed allocation. */
+/**
+ * Parses `nvidia-smi --query-compute-apps=used_memory` into the largest observed allocation.
+ *
+ * Sin ninguna línea no hay aplicaciones de cómputo, y eso sí es cero. Pero **con el controlador
+ * WDDM de Windows cada línea dice `[N/A]`**: hay procesos y no se sabe cuánto ocupan. Hasta el
+ * 29 de noviembre de 2026 eso salía como 0, y la pantalla del rediseño enseñó «Memoria del motor
+ * 0 MiB» con Cohere cargado en la tarjeta (D-104). «No se sabe» se devuelve como `null`.
+ */
 export function parseNvidiaComputeAppsMiB(output: string): number | null {
-  const values = output.split(/\r?\n/u).map(Number).filter(Number.isFinite);
-  return values.length > 0 ? Math.max(...values) : 0;
+  const lines = output.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean);
+  if (lines.length === 0) return 0;
+  const values = lines.map(Number).filter(Number.isFinite);
+  return values.length > 0 ? Math.max(...values) : null;
 }
 
 /**
@@ -522,6 +531,21 @@ export async function sampleAcceleratorMemoryMiB(backend: ComputeBackend): Promi
   ]).catch(() => null);
   if (!result || result.exitCode !== 0) return null;
   return parseNvidiaComputeAppsMiB(result.stdout);
+}
+
+/**
+ * La memoria ocupada en la **tarjeta entera** y la que tiene, para enseñarla en vivo (D-104).
+ *
+ * No es la del motor: incluye todo lo demás que use la tarjeta —Resolve, el escritorio—. Es la que
+ * Windows sí deja leer, y es la que decide si un trabajo cabe. `null` donde no hay una cifra
+ * comparable (memoria unificada, sin NVIDIA): nunca un cero inventado.
+ */
+export async function sampleAcceleratorDeviceMemory(
+  backend: ComputeBackend
+): Promise<{ usedMiB: number; totalMiB: number } | null> {
+  if (backend !== "cuda") return null;
+  const device = await probeNvidiaDevice();
+  return device ? { usedMiB: device.usedMiB, totalMiB: device.totalMiB } : null;
 }
 
 /** Observes the host and returns the resulting capabilities. */

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ProgressEstimator } from "../packages/job-core/src/estimate.js";
+import { EstimateRestartPolicy, ProgressEstimator } from "../packages/job-core/src/estimate.js";
 
 /**
  * El estimador de tiempo restante y velocidad (diseño de noviembre de 2026).
@@ -118,4 +118,41 @@ test("una observación con números rotos no rompe nada", () => {
   const estimador = new ProgressEstimator({ mediaDurationMs: DIEZ_MINUTOS });
   assert.equal(estimador.observe(Number.NaN, 0), null);
   assert.equal(estimador.observe(0.1, Number.POSITIVE_INFINITY), null);
+});
+
+test("al entrar en la traducción la medida empieza de nuevo, y no a cada idioma (D-104)", () => {
+  const politica = new EstimateRestartPolicy();
+  assert.equal(politica.shouldRestart({ stage: "transcribing", recoveredBlocks: 0 }), false);
+  assert.equal(politica.shouldRestart({ stage: "aligning", recoveredBlocks: 0 }), false);
+  assert.equal(politica.shouldRestart({ stage: "translating", recoveredBlocks: 0 }), true, "otro modelo, otro ritmo");
+  assert.equal(politica.shouldRestart({ stage: "translating", recoveredBlocks: 0 }), false, "una vez: los idiomas siguen el mismo ritmo");
+  assert.equal(politica.shouldRestart({ stage: "verifying", recoveredBlocks: 0 }), false);
+  // Y los bloques recuperados siguen reiniciando, como en D-100.
+  assert.equal(politica.shouldRestart({ stage: "transcribing", recoveredBlocks: 2 }), true);
+  assert.equal(politica.shouldRestart({ stage: "transcribing", recoveredBlocks: 2 }), false);
+});
+
+test("con la política, la traducción no hereda el ritmo de la transcripción (el caso medido)", () => {
+  // Lo que pasó de verdad: transcribir llevó la fracción al 94 % en 25 s y traducir tardó diez
+  // minutos en el 6 % restante. Sin reiniciar, la estimación decía segundos.
+  const sinReiniciar = new ProgressEstimator({ mediaDurationMs: DIEZ_MINUTOS });
+  const conPolitica = new ProgressEstimator({ mediaDurationMs: DIEZ_MINUTOS });
+  const politica = new EstimateRestartPolicy();
+  const avisos: Array<{ stage: string; fraction: number; elapsedMs: number }> = [];
+  for (let s = 0; s <= 25; s += 1) avisos.push({ stage: "transcribing", fraction: 0.94 * s / 25, elapsedMs: s * 1_000 });
+  for (let s = 1; s <= 120; s += 1) avisos.push({ stage: "translating", fraction: 0.94 + 0.06 * s / 600, elapsedMs: 25_000 + s * 1_000 });
+  let ingenua = null;
+  let buena = null;
+  for (const aviso of avisos) {
+    ingenua = sinReiniciar.observe(aviso.fraction, aviso.elapsedMs);
+    buena = conPolitica.observe(aviso.fraction, aviso.elapsedMs, { restart: politica.shouldRestart(aviso) });
+    // Medio minuto dentro de la traducción: es cuando la pantalla de verdad dijo «quedan 0:02».
+    if (aviso.stage === "translating" && aviso.elapsedMs === 55_000) {
+      assert.ok(ingenua !== null && ingenua.remainingMs < 60_000, "sin reiniciar promete segundos para diez minutos de trabajo");
+      assert.equal(buena, null, "con la política calla mientras no ha medido el ritmo de traducir");
+    }
+  }
+  // Dos minutos dentro de la traducción: quedan ocho de los diez.
+  assert.ok(buena !== null, "con la política hay número una vez medido el ritmo de traducir");
+  assert.ok(Math.abs(buena!.remainingMs - 480_000) < 30_000, `con la política dice unos ocho minutos, y dijo ${buena!.remainingMs} ms`);
 });
