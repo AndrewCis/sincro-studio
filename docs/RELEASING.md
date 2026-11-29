@@ -42,10 +42,11 @@ mano y sin el corpus real de 60 y 90 minutos—, el formato es `0.MENOR.PARCHE`:
 
 No se sube por commit. Se sube **por tanda integrada**, que es la unidad que el usuario recibe.
 
-Hoy el número está atrasado a propósito de nadie: `0.0.1` se fijó el 1 de agosto de 2026 con la
-línea base y no se ha movido, así que el instalador del 23 de agosto y el commit inicial se llaman
-igual. Aplicando la regla de arriba a lo que hay bajo «Sin publicar» en `../CHANGELOG.md`, el
-siguiente número es **`0.1.0`**.
+**`0.1.0` se cortó el 29 de noviembre de 2026**, la primera vez que se aplicó esta sección. Hasta
+entonces `0.0.1` no se había movido desde la línea base del 1 de agosto, así que el instalador del
+23 de agosto y el commit inicial se llamaban igual. Lo que lo forzó fue práctico: tras D-099 había
+que reconstruir el instalador, y sin subir el número el nuevo habría salido con el mismo nombre que
+el roto.
 
 ## 3. Quién lo cambia, y su relación con el tag
 
@@ -66,11 +67,15 @@ P0-01 del backlog.
 
 ## 4. Lo que este documento no dice, porque no existe
 
-No hay publicación. El instalador **no está firmado** —hace falta un certificado, y hasta entonces
-Windows SmartScreen avisa en cada instalación—, no hay `autoUpdater` ni canal de distribución, y el
-`.exe` se entrega a mano. Así que la versión hoy sirve para una sola cosa, que es exactamente la que
-faltaba: que un informe de fallo se pueda atar a una compilación concreta en vez de empezar por «la
-que bajé el otro día».
+No hay publicación pública. El instalador **no está firmado** —hace falta un certificado, y hasta
+entonces Windows SmartScreen avisa en cada instalación— y no hay `autoUpdater`. Desde `0.1.0` el
+`.exe` de cada versión se adjunta a su release de GitHub (`vX.Y.Z`, marcada como prelanzamiento, en
+un repositorio privado) con su SHA-256 en las notas, y de ahí se entrega a mano. Ese es el único
+«canal». La versión sirve para lo que faltaba: que un informe de fallo se pueda atar a una
+compilación concreta en vez de empezar por «la que bajé el otro día».
+
+Un instalador **no se sube nunca al repositorio**: pesa más de los 100 MB que GitHub admite por
+archivo, y un binario en el historial se queda ahí para siempre aunque se borre después.
 
 Cuando llegue el certificado, lo que hace falta escribir aquí es la firma. El resto —notas, canales,
 actualización— se decide entonces y con el usuario, no ahora. La lista de lo que queda por cerrar

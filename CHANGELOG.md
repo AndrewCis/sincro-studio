@@ -4,11 +4,12 @@ Todos los cambios que le importan a quien usa Sincro Studio. El formato sigue
 [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las reglas de numeración están en
 [`docs/RELEASING.md`](docs/RELEASING.md).
 
-**Lee esto antes que nada: hoy el número miente.** `0.0.1` se fijó el 1 de agosto de 2026 al crear la
-línea base y no se ha movido desde entonces, así que el instalador del 23 de agosto —el primero que
-de verdad puede transcribir— y el commit inicial dicen exactamente lo mismo. Todo lo que hay debajo
-de «Sin publicar» está construido y en el repositorio, pero ninguna versión lo distingue. Este
-archivo existe para que deje de ser así.
+**El número dejó de mentir el 29 de noviembre de 2026.** Hasta ese día todo se llamó `0.0.1`
+—el commit inicial, el instalador del 23 de agosto y tres meses de trabajo encima—, así que ninguna
+versión distinguía nada. `0.1.0` recoge todo lo hecho desde la línea base y es la primera con un
+instalador adjunto a su versión, en la release `v0.1.0` del repositorio. **Un instalador que diga
+`0.0.1` es anterior a D-099 y no transcribe en ningún equipo que no sea el de desarrollo**: no lo
+uses ni lo compartas.
 
 Este registro agrupa por lo que cambia para el usuario, no por commit. Para ver los commits reales
 detrás de cada punto:
@@ -23,7 +24,11 @@ frase. El estado completo, con su leyenda de implementado / por validar / pendie
 
 ## [Sin publicar]
 
-Del 1 al 27 de agosto de 2026. Todo esto se hizo bajo el mismo `0.0.1`.
+## [0.1.0] — 2026-11-29
+
+Del 1 de agosto al 29 de noviembre de 2026. Todo esto se hizo bajo el mismo `0.0.1`, y es la primera
+versión con número propio. Instalador: `Sincro Studio Setup 0.1.0.exe`, adjunto a la release
+`v0.1.0`.
 
 **Lo que sigue sin existir**, para que nadie lo deduzca del silencio: la firma de código —Windows
 SmartScreen avisa en cada instalación—, el actualizador automático, el primer arranque guiado, la
@@ -136,6 +141,13 @@ versión de Mac y el corpus real de 60 y 90 minutos. Ninguna de las cinco está 
   que tu equipo no puede correr. La CPU nunca se ofrece como motor local: convertiría minutos en
   horas en silencio. **Esto no es una versión de Mac**, es portabilidad estructural: nada se ha
   ejecutado nunca en hardware Apple.
+- **El instalador pone el plugin de Resolve** al terminar, si Resolve está en el equipo: abrir el
+  panel dentro de Resolve arranca el motor sin haber abierto nunca la aplicación. No pide
+  administrador —Resolve crea su carpeta de plugins con permiso para todos, medido— y en un equipo
+  sin Resolve no hace nada. Un fallo del plugin nunca tumba la instalación de la aplicación, y
+  desinstalar lo quita. El botón de Configuración sigue ahí para quien instale Resolve después.
+  **Límite:** compilado y comprobado por dentro, pero todavía no recorrido en una instalación limpia
+  con Resolve.
 
 ### Cambiado
 
@@ -164,6 +176,12 @@ versión de Mac y el corpus real de 60 y 90 minutos. Ninguna de las cinco está 
   marcar también el SRT, y eso se dice al validar la petición, antes de transcribir.
 - **O sale la entrega entera o no sale ninguna.** Un iTT imposible borra también el `.srt` que ya se
   había copiado: un juego incompleto de entregables es peor que ninguno, porque parece completo.
+- **Traducir exige tener el modelo de traducción descargado antes de empezar.** Hasta ahora se
+  bajaba a escondidas dentro del trabajo —hasta 16 GB, sin barra, sin reanudación y sin mirar el
+  espacio—, y descubrir que faltaba llegaba tras horas de transcripción, o después de pagarle a
+  Azure, porque la traducción es local aunque la transcripción no lo sea. Ahora el trabajo no
+  arranca y dice cuál descargar. El perfil automático cae al modelo pequeño si el grande no está; el
+  de calidad elegido a mano no, porque quien eligió el grande eligió esa traducción.
 
 ### Corregido
 
@@ -216,6 +234,19 @@ versión de Mac y el corpus real de 60 y 90 minutos. Ninguna de las cinco está 
 - **La ventana del panel de Resolve sólo crecía**, nunca encogía.
 - **Un descubrimiento del puente NLE con un `pid` muerto** daba «TypeError: fetch failed» tras un
   cierre forzado. Ahora se valida y se dice qué hacer.
+- **Una instalación seguía sin poder transcribir en cualquier otro equipo**, y el arreglo del 23 de
+  agosto no lo había resuelto: su verificación tomaba prestada la caché de desarrollo con un token
+  dentro. Los workers le preguntaban a Hugging Face en cada carga aunque los pesos estuvieran en el
+  disco, y sin token el modelo de transcripción —restringido— contestaba «sin acceso». Ahora cargan
+  sólo del disco, sin red y sin credenciales, y la verificación borra el token para parecerse a una
+  instalación de verdad. Probado con una transcripción y una traducción reales.
+- **Un token caducado tumbaba los cinco modelos a la vez, públicos incluidos.** El que deja el
+  inicio de sesión con el navegador caduca a los 30 días, y Hugging Face lo rechaza en todo. El campo
+  del token lo rechaza ahora al pegarlo y explica que hace falta uno de lectura; y con uno guardado
+  que el servidor rechaza, el mensaje nombra las dos causas posibles en vez de pedir que se pegue.
+- **Los trabajos lanzados desde el panel de Resolve se saltaban la comprobación de motor y
+  modelos**, y el panel enseñaba la etiqueta interna del código de error (`[sincro:…]`) delante del
+  mensaje.
 
 ### Eliminado
 
@@ -262,6 +293,10 @@ versión de Mac y el corpus real de 60 y 90 minutos. Ninguna de las cinco está 
 - **Riesgo residual declarado y no disimulado:** la validación de un enlace se aplica a la URL que
   escribes; lo que yt-dlp resuelve y descarga después no pasa por el mismo filtro. La mitigación de
   hoy es que corre con `--ignore-config`, sin lista de reproducción y con tope de 2 GB.
+- **Los workers ya no reciben credenciales ni salen a internet.** Antes cada trabajo consultaba a
+  Hugging Face, y con eso le avisaba a un tercero de qué modelo se usaba en este equipo, en un
+  producto que se vende como local. El token de Hugging Face sólo sirve ya para descargar desde
+  Configuración › Modelos.
 
 ## [0.0.1] — 2026-08-01
 
