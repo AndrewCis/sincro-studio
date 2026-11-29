@@ -31,6 +31,7 @@ Estado auditado: **18 de agosto de 2026** (repaso completo de los documentos con
 | `SECURITY_AND_RELEASE.md` | Auditoría de seguridad y cumplimiento para distribuir: aislamiento del renderer, CSP, red, secretos, privacidad y retención, cadena de suministro y lo que sigue bloqueado. |
 | `REUSE.md` | Lógica consultada en `G:\Claude\Downloaders`; esa carpeta sigue siendo sólo lectura. |
 | `PHASE_0.md` | Protocolo y evidencia histórica de la primera validación técnica. |
+| `GUIA_SIN_CLAUDE.html` y `.pdf` | Guía para trabajar sin asistente: arrancar, el puente, la cadena de verificación, lo pendiente ordenado por quién puede hacerlo y las decisiones de producto abiertas. Autónoma, abre con doble clic. Es una foto con fecha y commit en la portada: si contradice a `STATUS_AND_BACKLOG.md`, manda el backlog. |
 
 ## Qué documento creer
 

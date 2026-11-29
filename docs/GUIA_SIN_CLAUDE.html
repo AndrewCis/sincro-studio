@@ -1,0 +1,1116 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+</head>
+<body>
+<title>Sincro Studio a solas</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;450;500;600;700&family=IBM+Plex+Serif:ital,wght@0,400;0,500;0,600;1,400&display=swap">
+
+<style>
+  /* ── Paleta tomada de los tokens reales de la aplicación (apps/ui/src/styles.css).
+       El verde #2e644c y el cacao #8b5c3d son los de Sincro Studio; el gris apagado
+       usa #5d645c, que es la corrección de contraste que este mismo documento pide. ── */
+  :root {
+    --paper: #f4f2ec;
+    --panel: #fffefa;
+    --sunk: #eae7df;
+    --ink: #1c211c;
+    --muted: #5d645c;
+    --faint: #7c837b;
+    --line: #ddd9cf;
+    --hair: #e8e4da;
+    --green: #2e644c;
+    --green-soft: #e2ede5;
+    --green-line: #bcd6c6;
+    --cocoa: #8b5c3d;
+    --cocoa-soft: #f6ece2;
+    --cocoa-line: #e0c9b2;
+    --stop: #8a3d3d;
+    --stop-soft: #f7e9e7;
+    --stop-line: #e3c3bf;
+    --code-bg: #1a1f1a;
+    --code-ink: #dfe6de;
+    --code-dim: #8b9a8d;
+    --shadow: 0 1px 2px rgba(28,33,28,.05), 0 10px 30px -18px rgba(28,33,28,.28);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --paper: #12160f;
+      --panel: #1b211b;
+      --sunk: #171c17;
+      --ink: #e9efe8;
+      --muted: #a4aca3;
+      --faint: #8b948a;
+      --line: #2e352e;
+      --hair: #262c26;
+      --green: #8cc4a1;
+      --green-soft: #1d2a21;
+      --green-line: #33513e;
+      --cocoa: #d4a17c;
+      --cocoa-soft: #2a2119;
+      --cocoa-line: #4a3826;
+      --stop: #e0a09a;
+      --stop-soft: #2b1d1c;
+      --stop-line: #4d3230;
+      --code-bg: #0d110d;
+      --code-ink: #dfe6de;
+      --code-dim: #7d8c7f;
+      --shadow: 0 1px 2px rgba(0,0,0,.4), 0 12px 34px -20px rgba(0,0,0,.7);
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --paper: #12160f;
+    --panel: #1b211b;
+    --sunk: #171c17;
+    --ink: #e9efe8;
+    --muted: #a4aca3;
+    --faint: #8b948a;
+    --line: #2e352e;
+    --hair: #262c26;
+    --green: #8cc4a1;
+    --green-soft: #1d2a21;
+    --green-line: #33513e;
+    --cocoa: #d4a17c;
+    --cocoa-soft: #2a2119;
+    --cocoa-line: #4a3826;
+    --stop: #e0a09a;
+    --stop-soft: #2b1d1c;
+    --stop-line: #4d3230;
+    --code-bg: #0d110d;
+    --code-ink: #dfe6de;
+    --code-dim: #7d8c7f;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 12px 34px -20px rgba(0,0,0,.7);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: "IBM Plex Sans", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+    font-size: 16px;
+    line-height: 1.62;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap { max-width: 860px; margin: 0 auto; padding: 0 24px 120px; }
+
+  /* ── Portada ───────────────────────────────────────────────────────── */
+  .cover { padding: 72px 0 40px; border-bottom: 1px solid var(--line); }
+  .eyebrow {
+    font-size: 11px; font-weight: 600; letter-spacing: 1.6px;
+    text-transform: uppercase; color: var(--green); margin: 0 0 14px;
+  }
+  h1 {
+    font-family: "IBM Plex Serif", Georgia, serif;
+    font-size: clamp(34px, 6vw, 50px); font-weight: 500; line-height: 1.08;
+    letter-spacing: -1.2px; margin: 0 0 18px; text-wrap: balance;
+  }
+  .standfirst {
+    font-size: 18px; line-height: 1.6; color: var(--muted);
+    max-width: 60ch; margin: 0;
+  }
+  .standfirst strong { color: var(--ink); font-weight: 600; }
+
+  .stamp {
+    display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 28px;
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 12px; color: var(--faint);
+  }
+  .stamp b { color: var(--muted); font-weight: 500; }
+
+  /* ── Secciones ─────────────────────────────────────────────────────── */
+  section { padding-top: 56px; }
+  h2 {
+    font-family: "IBM Plex Serif", Georgia, serif;
+    font-size: 28px; font-weight: 500; letter-spacing: -.6px;
+    margin: 0 0 6px; text-wrap: balance;
+  }
+  .h2-num {
+    font-family: "IBM Plex Mono", monospace; font-size: 12px; font-weight: 500;
+    color: var(--green); letter-spacing: .5px;
+    display: block; margin-bottom: 8px;
+  }
+  .lede { color: var(--muted); margin: 0 0 26px; max-width: 62ch; }
+  h3 {
+    font-family: "IBM Plex Serif", Georgia, serif;
+    font-size: 19px; font-weight: 600; letter-spacing: -.2px;
+    margin: 34px 0 8px;
+  }
+  p { margin: 0 0 14px; max-width: 66ch; }
+  a { color: var(--green); text-underline-offset: 3px; }
+
+  code {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: .87em; background: var(--sunk); color: var(--ink);
+    padding: 1.5px 5px; border-radius: 4px; border: 1px solid var(--hair);
+  }
+
+  /* ── Bloques de comando ────────────────────────────────────────────── */
+  .cmd {
+    background: var(--code-bg); border-radius: 10px; overflow: hidden;
+    margin: 16px 0 20px; box-shadow: var(--shadow);
+  }
+  .cmd-head {
+    display: flex; align-items: center; gap: 9px;
+    padding: 9px 16px; border-bottom: 1px solid rgba(255,255,255,.07);
+    font-family: "IBM Plex Mono", monospace; font-size: 10px;
+    letter-spacing: 1.2px; text-transform: uppercase; color: var(--code-dim);
+  }
+  .cmd-head::before {
+    content: ""; width: 6px; height: 6px; border-radius: 50%;
+    background: #6fb98c; flex: none;
+  }
+  .cmd pre {
+    margin: 0; padding: 15px 16px; overflow-x: auto;
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 13.5px; line-height: 1.72; color: var(--code-ink);
+  }
+  .cmd pre .c { color: var(--code-dim); }
+
+  /* ── Fichas de tarea ───────────────────────────────────────────────── */
+  .task {
+    border: 1px solid var(--line); border-left: 3px solid var(--line);
+    border-radius: 10px; background: var(--panel);
+    padding: 20px 22px; margin: 0 0 14px; box-shadow: var(--shadow);
+  }
+  .task.you { border-left-color: var(--cocoa); }
+  .task.decide { border-left-color: var(--stop); }
+  .task.auto { border-left-color: var(--green); }
+  .task > h3 { margin-top: 0; }
+  .task > p:last-child, .task > ul:last-child, .task > .cmd:last-child { margin-bottom: 0; }
+
+  .task-top {
+    display: flex; flex-wrap: wrap; align-items: baseline;
+    gap: 10px; margin-bottom: 10px;
+  }
+  .task-top h3 { margin: 0; }
+  .tag {
+    font-family: "IBM Plex Mono", monospace; font-size: 10.5px;
+    font-weight: 600; letter-spacing: .8px; padding: 3px 8px;
+    border-radius: 5px; white-space: nowrap;
+  }
+  .tag.id { color: var(--muted); background: var(--sunk); border: 1px solid var(--hair); }
+  .tag.ok { color: var(--green); background: var(--green-soft); border: 1px solid var(--green-line); }
+  .tag.warn { color: var(--cocoa); background: var(--cocoa-soft); border: 1px solid var(--cocoa-line); }
+  .tag.stop { color: var(--stop); background: var(--stop-soft); border: 1px solid var(--stop-line); }
+
+  .why {
+    font-size: 14.5px; color: var(--muted); border-left: 2px solid var(--hair);
+    padding-left: 13px; margin: 0 0 14px;
+  }
+  .why b { color: var(--ink); font-weight: 600; }
+
+  /* ── Tablas ────────────────────────────────────────────────────────── */
+  .scroller { overflow-x: auto; margin: 18px 0 22px; }
+  table {
+    width: 100%; border-collapse: collapse; font-size: 14.5px;
+    min-width: 460px;
+  }
+  th {
+    text-align: left; font-size: 10.5px; font-weight: 600; letter-spacing: 1.1px;
+    text-transform: uppercase; color: var(--faint);
+    padding: 0 14px 9px 0; border-bottom: 1px solid var(--line);
+  }
+  td {
+    padding: 11px 14px 11px 0; border-bottom: 1px solid var(--hair);
+    vertical-align: top;
+  }
+  td:last-child, th:last-child { padding-right: 0; }
+  .num { font-family: "IBM Plex Mono", monospace; font-variant-numeric: tabular-nums; }
+  .mono-cell { font-family: "IBM Plex Mono", monospace; font-size: 13px; }
+
+  /* ── Listas ────────────────────────────────────────────────────────── */
+  ul, ol { margin: 0 0 16px; padding-left: 22px; max-width: 66ch; }
+  li { margin-bottom: 7px; }
+  li::marker { color: var(--faint); }
+
+  .steps { list-style: none; padding: 0; counter-reset: s; }
+  .steps > li {
+    counter-increment: s; position: relative;
+    padding-left: 42px; margin-bottom: 20px;
+  }
+  .steps > li::before {
+    content: counter(s, decimal-leading-zero);
+    position: absolute; left: 0; top: 1px;
+    font-family: "IBM Plex Mono", monospace; font-size: 12px; font-weight: 600;
+    color: var(--green); background: var(--green-soft);
+    border: 1px solid var(--green-line); border-radius: 6px;
+    width: 30px; text-align: center; padding: 2px 0;
+  }
+  .steps > li > strong { display: block; margin-bottom: 3px; font-weight: 600; }
+
+  /* ── Aviso ─────────────────────────────────────────────────────────── */
+  .note {
+    border: 1px solid var(--cocoa-line); background: var(--cocoa-soft);
+    border-radius: 9px; padding: 15px 18px; margin: 20px 0;
+    font-size: 15px;
+  }
+  .note.hard { border-color: var(--stop-line); background: var(--stop-soft); }
+  .note.good { border-color: var(--green-line); background: var(--green-soft); }
+  .note p:last-child { margin-bottom: 0; }
+  .note-title {
+    font-weight: 600; font-size: 11px; letter-spacing: 1.2px;
+    text-transform: uppercase; color: var(--cocoa); margin: 0 0 7px;
+  }
+  .note.hard .note-title { color: var(--stop); }
+  .note.good .note-title { color: var(--green); }
+
+  hr {
+    border: 0; border-top: 1px solid var(--line); margin: 46px 0 0;
+  }
+
+  :focus-visible { outline: 2px solid var(--green); outline-offset: 3px; border-radius: 3px; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+  @media (max-width: 620px) {
+    .wrap { padding: 0 18px 80px; }
+    .cover { padding-top: 48px; }
+    .task { padding: 17px 16px; }
+  }
+</style>
+
+<div class="wrap">
+
+  <header class="cover">
+    <p class="eyebrow">Sincro Studio · guía de trabajo autónomo</p>
+    <h1>Sincro Studio a solas</h1>
+    <p class="standfirst">
+      Todo lo que queda por hacer, ordenado por <strong>quién puede hacerlo</strong>: lo que la
+      máquina resuelve sola con un comando, lo que sólo puedes hacer tú porque necesita hardware,
+      cuentas o material real, y las decisiones que hasta que no tomes bloquean el código.
+    </p>
+    <div class="stamp">
+      <span>Al día con <b>b8d5ff9</b> (D-099)</span>
+      <span>Árbol <b>limpio</b></span>
+      <span><b>1.086</b> pruebas TS · <b>177</b> Python</span>
+      <span>29 de noviembre de 2026</span>
+    </div>
+  </header>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <section>
+    <span class="h2-num">00</span>
+    <h2>El equipo ya está listo</h2>
+    <p class="lede">
+      Comprobado hoy, no recordado. No tienes que instalar nada para empezar a trabajar.
+    </p>
+
+    <div class="scroller">
+      <table>
+        <thead>
+          <tr><th>Pieza</th><th>Estado</th><th>Dónde</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>pnpm</td>
+            <td class="num">10.12.4 ✓</td>
+            <td class="mono-cell">G:\Claude\tools\node\pnpm.CMD</td>
+          </tr>
+          <tr>
+            <td>Node</td>
+            <td class="num">v24.18.0 ✓</td>
+            <td class="mono-cell">G:\Claude\tools\node\node.exe</td>
+          </tr>
+          <tr>
+            <td>Python del worker</td>
+            <td class="num">3.12.13 ✓</td>
+            <td class="mono-cell">.venv\Scripts\python.exe</td>
+          </tr>
+          <tr>
+            <td>Compilación</td>
+            <td>al día ✓</td>
+            <td class="mono-cell">dist\apps\desktop\src\main.js</td>
+          </tr>
+          <tr>
+            <td>FFmpeg LGPL</td>
+            <td>sólo Windows</td>
+            <td class="mono-cell">sidecars\ffmpeg\win32-x64\</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="note good">
+      <p class="note-title">Los dos comandos que resuelven el 90 % de los sustos</p>
+      <p>
+        Si algo se comporta raro después de tocar código: <code>pnpm build</code> recompila, y
+        <code>pnpm lint</code> tarda menos de un segundo y encuentra mojibake, finales de línea
+        mezclados y pruebas sin registrar. Empieza siempre por ahí antes de investigar.
+      </p>
+    </div>
+  </section>
+
+  <hr>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <section>
+    <span class="h2-num">01</span>
+    <h2>Arrancar</h2>
+    <p class="lede">
+      Todo se lanza desde PowerShell, situado en la raíz del proyecto. Ese es siempre el primer paso.
+    </p>
+
+    <div class="cmd">
+      <div class="cmd-head">PowerShell · el punto de partida</div>
+      <pre>cd G:\Claude\SincroStudio</pre>
+    </div>
+
+    <h3>Abrir la aplicación</h3>
+    <p>
+      Dos formas, y la diferencia importa según lo que vayas a hacer.
+    </p>
+
+    <div class="cmd">
+      <div class="cmd-head">usar el programa</div>
+      <pre>pnpm desktop:start   <span class="c"># compila y abre. Lo que quieres para probar de verdad.</span></pre>
+    </div>
+
+    <div class="cmd">
+      <div class="cmd-head">tocar la interfaz</div>
+      <pre>pnpm desktop:dev     <span class="c"># Vite + Electron con recarga en caliente.</span>
+                     <span class="c"># Cambias un CSS y lo ves sin reiniciar.</span></pre>
+    </div>
+
+    <p>
+      <code>desktop:dev</code> levanta dos procesos a la vez (el servidor de Vite en
+      <span class="mono-cell">127.0.0.1:5173</span> y Electron encima). Se cierran juntos con
+      <code>Ctrl+C</code> en esa misma ventana.
+    </p>
+
+    <h3>El puente, que es lo que conecta con Resolve</h3>
+    <p>
+      El puente NLE no se arranca por separado: <strong>lo levanta la propia aplicación al abrirse</strong>.
+      Crea un puerto efímero en loopback con un token aleatorio y escribe dónde está escuchando en un
+      archivo de descubrimiento. Si ese archivo existe, el puente está vivo.
+    </p>
+
+    <div class="cmd">
+      <div class="cmd-head">¿está el puente levantado?</div>
+      <pre>Test-Path "$env:APPDATA\Sincro Studio\nle-bridge.json"</pre>
+    </div>
+
+    <p>
+      Hay una segunda forma de arrancar que casi nunca lanzarás a mano, pero conviene que sepas que
+      existe porque es la que usa Resolve: con la bandera <code>--nle-engine</code> la aplicación
+      levanta <em>sólo</em> el motor —puente, cola e IPC— y <strong>no crea ninguna ventana</strong>.
+      Aparece como icono en la bandeja y se apaga cuando cierras Resolve. Es lo que hace que abrir el
+      panel dentro de Resolve funcione sin haber abierto nunca Sincro Studio.
+    </p>
+
+    <div class="note">
+      <p class="note-title">Si el panel de Resolve dice que no hay puente</p>
+      <p>
+        Mira <code>%APPDATA%\Sincro Studio\logs\resolve-plugin.log</code>. El panel
+        <strong>nunca inventa datos</strong>: si no encuentra el puente lo dice y se desactiva, así
+        que un panel que se ve vacío es información, no un fallo silencioso. La causa habitual es que
+        el <code>engine.json</code> junto al plugin apunte a un ejecutable que ya no está ahí.
+      </p>
+    </div>
+  </section>
+
+  <hr>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <section>
+    <span class="h2-num">02</span>
+    <h2>La cadena de verificación</h2>
+    <p class="lede">
+      Estos cinco comandos son la regla de la casa: se ejecutan enteros antes de dar por terminado
+      cualquier cambio. En ese orden, porque cada uno es más caro que el anterior.
+    </p>
+
+    <div class="cmd">
+      <div class="cmd-head">antes de declarar nada terminado</div>
+      <pre>pnpm check        <span class="c"># tipos. No compila, sólo comprueba.</span>
+pnpm lint         <span class="c"># reglas de la casa. Menos de 1 s sobre 254 archivos.</span>
+pnpm test         <span class="c"># 1.086 pruebas de TypeScript.</span>
+pnpm test:python  <span class="c"># 177 pruebas de los workers.</span>
+pnpm build        <span class="c"># compila de verdad.</span></pre>
+    </div>
+
+    <p>
+      Una prueba sale saltada a propósito: el sistema de archivos de Windows ignora
+      <code>chmod</code> y ese caso no se puede provocar aquí. <strong>1.085 en verde y 1 saltada
+      es el resultado correcto</strong>, no un fallo.
+    </p>
+
+    <h3>Las comprobaciones caras</h3>
+    <p>
+      No están en la suite porque tardan, bajan gigas o necesitan la GPU. Se lanzan a mano cuando
+      hace falta responder a la pregunta concreta de cada una.
+    </p>
+
+    <div class="scroller">
+      <table>
+        <thead>
+          <tr><th>Comando</th><th>Qué pregunta responde</th><th>Coste</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="mono-cell">pnpm preflight</td>
+            <td>¿Están los binarios, y son redistribuibles?</td>
+            <td>segundos</td>
+          </tr>
+          <tr>
+            <td class="mono-cell">pnpm verify:package</td>
+            <td>20 comprobaciones sobre el instalador construido</td>
+            <td>minutos</td>
+          </tr>
+          <tr>
+            <td class="mono-cell">pnpm verify:engine</td>
+            <td>¿Se instala el motor de verdad, con la red de verdad?</td>
+            <td class="num">~3,8 GB</td>
+          </tr>
+          <tr>
+            <td class="mono-cell">pnpm verify:installed</td>
+            <td>¿Puede transcribir con la disposición de una instalación?</td>
+            <td>GPU</td>
+          </tr>
+          <tr>
+            <td class="mono-cell">pnpm verify:glossary</td>
+            <td>¿Se respetan los términos del glosario al traducir?</td>
+            <td>GPU</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="note">
+      <p class="note-title">Por qué existen las dos últimas</p>
+      <p>
+        <strong>Toda la suite corre desde el repositorio</strong>, y hay una clase de fallo que sólo
+        aparece cuando el directorio de trabajo no es el proyecto. Esa clase de fallo costó que la
+        aplicación instalada no pudiera transcribir en absoluto durante semanas sin que ninguna prueba
+        se enterara. Y <code>verify:glossary</code> es lo mismo visto desde el otro lado: la suite
+        traduce con un worker falso, así que nada de lo que ocurre al cargar un modelo real se ve.
+      </p>
+    </div>
+
+    <h3>Empaquetar</h3>
+    <div class="cmd">
+      <div class="cmd-head">produce el NSIS de 113 MB</div>
+      <pre>pnpm package</pre>
+    </div>
+    <p>
+      Exige <code>pnpm</code> en el <code>PATH</code> —lo está— porque electron-builder lo invoca
+      para leer el árbol de dependencias. Si algún día falla con
+      <code>No JSON content found in output</code>, la causa es esa y el mensaje no da ninguna pista.
+    </p>
+
+    <div class="note hard">
+      <p class="note-title">Un instalador es una foto del día en que se construyó</p>
+      <p>
+        No se actualiza solo: lo que cambie en el código después no está dentro. Y hay un corte que
+        importa: <strong>un instalador construido antes del 26 de noviembre de 2026 (D-099) no
+        transcribe en ningún equipo que no sea éste</strong>. Su worker le pregunta a Hugging Face en
+        cada carga, y en otro equipo no hay ningún token: Cohere es un modelo restringido y contesta
+        «sin acceso» aunque los pesos estén enteros en el disco. <strong>Reconstruye siempre antes de
+        compartirlo.</strong>
+      </p>
+      <p>
+        Y no lo subas al repositorio: pesa más de 100 MB, que es lo máximo que GitHub admite por
+        archivo. Su sitio es una <em>release</em> de GitHub.
+      </p>
+    </div>
+  </section>
+
+  <hr>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <section>
+    <span class="h2-num">03</span>
+    <h2>Lo que sólo puedes hacer tú</h2>
+    <p class="lede">
+      Nada de esto está bloqueado por falta de código. Está bloqueado por hardware, cuentas, dinero o
+      material real que sólo tú tienes. Ordenado por lo que más desbloquea.
+    </p>
+
+    <!-- MAC-1 -->
+    <div class="task you">
+      <div class="task-top">
+        <h3>El MacBook Air</h3>
+        <span class="tag id">MAC-1</span>
+        <span class="tag warn">necesita el Mac</span>
+      </div>
+      <p class="why">
+        <b>Por qué primero:</b> MAC-0 está cerrado desde el 1 de agosto —el contrato
+        <code>cuda/mps/cpu</code> existe, nada consulta <code>nvidia-smi</code> fuera de
+        <code>platform-core</code>— pero <b>nada se ha ejecutado nunca en hardware Apple</b>. Es la
+        única pieza del plan donde no sabemos si estamos construyendo el producto A o el producto B.
+      </p>
+
+      <p>Lo que hay que hacer, en orden:</p>
+      <ol class="steps">
+        <li>
+          <strong>Instalar las herramientas</strong>
+          <div class="cmd">
+            <div class="cmd-head">macOS · terminal</div>
+            <pre>brew install node python@3.12 git
+npm install -g pnpm@10.12.4</pre>
+          </div>
+        </li>
+        <li>
+          <strong>Llevar el repositorio y instalar dependencias arm64</strong>
+          <p style="margin:0">
+            Copia la carpeta o clona el repositorio. Luego <code>pnpm install</code>. Aquí ya se ve
+            si alguna dependencia nativa no tiene binario para arm64.
+          </p>
+        </li>
+        <li>
+          <strong>Correr la suite. Este es el hallazgo de verdad.</strong>
+          <div class="cmd">
+            <div class="cmd-head">el instrumento de medida</div>
+            <pre>pnpm check
+pnpm lint
+pnpm test
+pnpm build</pre>
+          </div>
+          <p style="margin:0">
+            1.086 pruebas ejercitan el compositor, la cola, la exportación, el estudio, el QC. Si
+            pasan en Mac, has cubierto casi todo el producto de una vez. Lo que <em>falle</em> te dice
+            exactamente dónde se filtraron los supuestos de Windows.
+          </p>
+        </li>
+        <li>
+          <strong>Las pruebas de Python, con el comando corregido</strong>
+          <div class="cmd">
+            <div class="cmd-head">no uses pnpm test:python en el Mac</div>
+            <pre><span class="c"># El script tiene la ruta de Windows codificada:</span>
+<span class="c">#   ".\.venv\Scripts\python.exe"  ← no existe en macOS</span>
+
+python3.12 -m venv .venv
+.venv/bin/pip install -r workers/local-asr/requirements.txt
+.venv/bin/python scripts/run-python-tests.py</pre>
+          </div>
+          <p style="margin:0">
+            <code>run-python-tests.py</code> resuelve su raíz desde su propia ubicación, así que
+            funciona invocado desde cualquier intérprete. El que no funciona es el atajo de
+            <code>package.json</code>.
+          </p>
+        </li>
+        <li>
+          <strong>Abrir la aplicación</strong>
+          <p style="margin:0">
+            <code>pnpm desktop:start</code>. Comprueba Keychain, SQLite, la cola, arrastrar y soltar,
+            el micrófono, el estudio y una exportación.
+          </p>
+        </li>
+      </ol>
+
+      <div class="note hard">
+        <p class="note-title">Tres trampas que te vas a encontrar, y ya están localizadas</p>
+        <ul style="margin-bottom:0">
+          <li>
+            <strong><code>pnpm test:python</code> está codificado a Windows.</strong> Ver arriba.
+          </li>
+          <li>
+            <strong><code>setup-local-worker.ps1</code> es PowerShell.</strong> Crea el venv a mano,
+            como en el paso 4.
+          </li>
+          <li>
+            <strong>El script de FFmpeg <em>no</em> sirve en Mac.</strong>
+            <code>build-ffmpeg-sidecar.sh</code> parece portable pero está escrito para MSYS2/UCRT64
+            y verifica el enlazado con <code>ldd</code>, que en macOS no existe (allí es
+            <code>otool -L</code>). El <code>darwin-arm64</code> hay que compilarlo aparte; las
+            banderas <code>configure</code> del script sí son la referencia buena, están comentadas
+            una a una.
+          </li>
+        </ul>
+      </div>
+
+      <div class="note">
+        <p class="note-title">Qué decide el Air y qué no</p>
+        <p>
+          <strong>Un fallo de capacidad generaliza; uno de velocidad en un Air no.</strong> Si una
+          operación no existe en MPS, eso vale para todos los Macs. Si va lento, un Air sin ventilador
+          no dice nada de un M3 Max —salvo que sea lento <em>porque</em> una operación cayó a CPU, y
+          eso sí generaliza.
+        </p>
+        <p>
+          Sobre memoria: transcripción (4,14 GiB) y alineador (1,85 GiB) no se cargan a la vez, así
+          que el pico ronda 4–6 GB. En un Air de 16 GB es plausible; en uno de 8 va muy justo.
+          <strong>Hy-MT2 7B (15,7 GiB) no va a correr</strong>, y no es sorpresa: la ruta int4 usa
+          bitsandbytes/CUDA. En Mac la traducción va por M2M100 (2,0 GiB) o Hy-MT2 1.8B, que es
+          justo lo que MAC-2 ya tenía planeado.
+        </p>
+      </div>
+    </div>
+
+    <!-- P0-04 -->
+    <div class="task you">
+      <div class="task-top">
+        <h3>El corpus con referencia humana</h3>
+        <span class="tag id">P0-04</span>
+        <span class="tag warn">necesita material y horas</span>
+      </div>
+      <p class="why">
+        <b>Por qué importa:</b> es la puerta que impide decir nada sobre calidad. Hoy hay una medición
+        real en inglés —8,35× tiempo real, ~1 % de error en revisión parcial, la puntuación como
+        defecto dominante— pero <b>sin referencia humana no hay WER</b>, y sin WER no hay ninguna
+        afirmación de marketing defendible.
+      </p>
+      <p>Lo que falta medir:</p>
+      <ul>
+        <li>Español EC con <strong>transcripción humana de referencia</strong>, luego ES/MX.</li>
+        <li>Audio difícil: acentos, varios hablantes, ruido.</li>
+        <li>Duraciones de 60 y 90 minutos completas en local.</li>
+        <li>10 minutos repetido tres veces, para separar calentamiento de estabilidad.</li>
+      </ul>
+      <p>
+        El protocolo está escrito paso a paso en <code>docs/TESTING_AND_VALIDATION.md</code>, sección
+        «Protocolo de una nueva validación». Sígelo tal cual: registra commit, hardware, modelos
+        exactos, y usa carpeta de artefactos nueva sin sobrescribir.
+      </p>
+    </div>
+
+    <!-- Firma -->
+    <div class="task you">
+      <div class="task-top">
+        <h3>El certificado de firma de código</h3>
+        <span class="tag id">P0-02 · P0-07</span>
+        <span class="tag warn">cuesta dinero</span>
+      </div>
+      <p class="why">
+        <b>Por qué importa:</b> es lo único que separa el instalador de estar listo. Todo lo demás de
+        P0-02 está hecho y medido. Sin firma, SmartScreen asusta a cada usuario que lo instale.
+      </p>
+      <p>
+        Es una compra, no una tarea de programación. Un certificado OV de firma de código de cualquier
+        autoridad reconocida; los EV dan reputación inmediata en SmartScreen pero son bastante más
+        caros y suelen exigir token físico. Una vez comprado, se conecta en
+        <code>electron-builder.yml</code> y <code>pnpm package</code> lo usa solo.
+      </p>
+    </div>
+
+    <!-- P0-06 -->
+    <div class="task you">
+      <div class="task-top">
+        <h3>La instalación limpia de verdad</h3>
+        <span class="tag id">P0-06</span>
+        <span class="tag warn">necesita una VM</span>
+      </div>
+      <p class="why">
+        <b>Estado:</b> <code>pnpm verify:package</code> hace 20 comprobaciones automáticas sobre el
+        paquete y da 20/20. Lo que no puede hacer es <b>pulsar</b>.
+      </p>
+      <p>
+        Hace falta una máquina virtual de Windows sin Node, sin Python y sin FFmpeg. El recorrido a
+        recorrer con las manos: instalar → descargar el motor desde Configuración › Modelos →
+        importar un archivo → elegir pista y canal → transcribir → revisar → exportar → abrir el SRT
+        en otra herramienta → reiniciar y comprobar que la cola vuelve.
+      </p>
+      <p>
+        Y cuatro casos que siguen sin medirse: conexión lenta o cortada a la mitad, equipo
+        <strong>sin</strong> tarjeta NVIDIA (debe terminar diciéndolo, no fallar), controlador viejo
+        que obligue a bajar a <code>cu118</code>, y desinstalar comprobando que no se lleva los
+        subtítulos del usuario.
+      </p>
+      <div class="note">
+        <p class="note-title">Ojo con el primer arranque</p>
+        <p>
+          Un equipo nuevo pide unos <strong>10 GB</strong> de descarga: 3,8 GB de motor y ~6 GB de
+          modelos obligatorios. Y hay un tramo de <strong>2 min 6 s en el que pip no imprime nada</strong>
+          descomprimiendo PyTorch; está avisado en la interfaz, pero no te asustes si parece colgado.
+        </p>
+      </div>
+    </div>
+
+    <!-- P1-10 -->
+    <div class="task you">
+      <div class="task-top">
+        <h3>Resolve y Premiere reales</h3>
+        <span class="tag id">P1-10</span>
+        <span class="tag warn">necesita los NLE</span>
+      </div>
+      <p class="why">
+        <b>Por qué importa:</b> la integración está escrita y probada contra dobles. Lo que nadie ha
+        hecho es abrir un proyecto real con pistas de diálogo, música y SFX y ver qué pasa.
+      </p>
+      <p>El protocolo a ejecutar:</p>
+      <ul>
+        <li>Pistas de diálogo, música y SFX en el mismo proyecto.</li>
+        <li>Playhead en modo normal y en <strong>drop-frame</strong>.</li>
+        <li>Provocar un error del puente a propósito y ver qué enseña el panel.</li>
+        <li>En Premiere: importar al bin y comprobar el <em>ownership</em> de la ventana.</li>
+      </ul>
+      <p>
+        Y hay una prueba nueva que <strong>todavía no ha corrido en una máquina con Resolve</strong>:
+        desde el 28 de agosto el instalador pone el plugin solo. Instala el paquete en un equipo con
+        Resolve y comprueba que el panel arranca el motor sin haber abierto nunca la aplicación.
+      </p>
+    </div>
+
+    <!-- P1-23 -->
+    <div class="task you">
+      <div class="task-top">
+        <h3>La sonda de los rótulos Text+</h3>
+        <span class="tag id">P1-23</span>
+        <span class="tag warn">necesita Resolve</span>
+      </div>
+      <p class="why">
+        <b>Estado raro y por eso interesante:</b> los rótulos se colocan con desvío cero y sin ripple.
+        Lo que no entra es <b>el texto</b>.
+      </p>
+      <p>
+        No hace falta ningún botón especial: la sonda va dentro de la colocación normal. Transcribe
+        como siempre desde el panel de Resolve y luego lee el registro filtrando por
+        <code>SONDA ·</code>:
+      </p>
+      <div class="cmd">
+        <div class="cmd-head">leer sólo las líneas de la sonda</div>
+        <pre>Get-Content "$env:APPDATA\Sincro Studio\logs\resolve-plugin.log" |
+  Select-String "SONDA"</pre>
+      </div>
+      <p>
+        Esas líneas contestan si Resolve da rango al clip, si la separación del compositor sobrevivió
+        a la rejilla, y si Fusion se alcanza desde el plugin —que es lo que decide si la vía de los
+        rótulos es construible—.
+      </p>
+    </div>
+
+    <!-- P1-16 -->
+    <div class="task you">
+      <div class="task-top">
+        <h3>Abrir los formatos en una herramienta profesional</h3>
+        <span class="tag id">P1-16</span>
+        <span class="tag warn">necesita el software</span>
+      </div>
+      <p class="why">
+        TTML/iTT, EBU-STL y ASS/SSA están escritos, probados contra su especificación y cableados. La
+        aceptación pide una cosa más: que <b>un archivo generado abra en una herramienta externa de
+        referencia</b>. Eso es media hora, no un proyecto.
+      </p>
+    </div>
+
+    <!-- P1-09 -->
+    <div class="task you">
+      <div class="task-top">
+        <h3>Azure de verdad</h3>
+        <span class="tag id">P1-09</span>
+        <span class="tag warn">cuesta dinero</span>
+      </div>
+      <p class="why">
+        Implementado como opción conectable, sin ninguna validación pagada y repetible. Necesita
+        cuenta autorizada: comprobar precio y <em>locale</em>, un trabajo de más de una hora, reinicio
+        a mitad, limpieza posterior y el diagnóstico.
+      </p>
+      <p>
+        El caso que más importa es el feo: <strong>Azure completa el trabajo pero la limpieza falla</strong>.
+        Ahí hace falta un indicador de limpieza pendiente y una recuperación manual, porque si Azure
+        no deja borrar, alguien está pagando almacenamiento sin saberlo.
+      </p>
+    </div>
+
+    <!-- P1-13 -->
+    <div class="task you">
+      <div class="task-top">
+        <h3>Reconformar con material tuyo</h3>
+        <span class="tag id">P1-13</span>
+        <span class="tag warn">necesita tus proyectos</span>
+      </div>
+      <p class="why">
+        Completo y probado sobre voz real. Lo que falta es lo que sólo tú puedes dar: <b>una versión
+        nueva del corte de un proyecto de verdad</b>, con planos movidos y recortados, y comprobar que
+        los subtítulos caen donde deben.
+      </p>
+    </div>
+  </section>
+
+  <hr>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <section>
+    <span class="h2-num">04</span>
+    <h2>Tres decisiones que bloquean código</h2>
+    <p class="lede">
+      Aquí no hay nada que ejecutar. Son decisiones de producto, y hasta que no estén tomadas nadie
+      —ni tú ni yo— puede escribir la función correcta.
+    </p>
+
+    <div class="task decide">
+      <div class="task-top">
+        <h3>Licenciamiento</h3>
+        <span class="tag id">P1-17</span>
+        <span class="tag stop">4 preguntas sin responder</span>
+      </div>
+      <p class="why">
+        Es un subsistema entero: activación, límite gratuito, plan por puesto y gracia offline. No se
+        puede empezar porque cada decisión cambia la arquitectura, no sólo el texto.
+      </p>
+      <ol>
+        <li><strong>¿Perpetua o suscripción?</strong> Cambia todo el modelo de activación.</li>
+        <li><strong>¿Qué limita la versión gratuita?</strong> ¿Minutos, idiomas, formatos de salida, número de trabajos?</li>
+        <li><strong>¿Validar una vez o periódicamente?</strong> Una comprobación que exija conexión permanente rompe la promesa de «todo local».</li>
+        <li><strong>¿Qué pasa cuando expiran los 30 días de gracia?</strong> ¿Se bloquea, degrada a gratuita, o sólo avisa?</li>
+      </ol>
+      <p>
+        Hay una restricción que no es negociable y conviene tenerla delante al decidir: <strong>un
+        fallo de licencia nunca puede destruir trabajo hecho ni bloquear el acceso a resultados que ya
+        existen</strong>. Sea cual sea la respuesta a la cuarta pregunta, los SRT ya exportados siguen
+        siendo del usuario.
+      </p>
+    </div>
+
+    <div class="task decide">
+      <div class="task-top">
+        <h3>El primer uso</h3>
+        <span class="tag id">P1-07</span>
+        <span class="tag stop">falta la forma</span>
+      </div>
+      <p class="why">
+        Es la última pieza de P1-07 y la única que no es una corrección sino una función nueva. Los
+        348 textos que faltaban están escritos, la accesibilidad está medida y corregida, los errores
+        llevan código y se traducen. Queda esto.
+      </p>
+      <p>Tres preguntas:</p>
+      <ul>
+        <li>¿Aparece <strong>siempre</strong>, o sólo cuando falta el motor?</li>
+        <li>¿Se puede saltar?</li>
+        <li>¿Cuántos pasos? El mínimo honesto es uno: «esto va a descargar 10 GB».</li>
+      </ul>
+      <p>
+        Quedan además dos comprobaciones de accesibilidad que sólo se hacen a mano: encender
+        <code>prefers-reduced-motion</code> en Windows y mirar la aplicación, y recorrerla entera con
+        NVDA o el Narrador escuchando.
+      </p>
+    </div>
+
+    <div class="task decide">
+      <div class="task-top">
+        <h3>Dos colores por debajo de AA</h3>
+        <span class="tag id">contraste</span>
+        <span class="tag stop">una línea de arreglo</span>
+      </div>
+      <p class="why">
+        Medidos en la aplicación viva, no en los mockups. WCAG AA pide 4,5:1 para texto normal y estos
+        dos se quedan cerca pero por debajo.
+      </p>
+      <div class="scroller">
+        <table>
+          <thead>
+            <tr><th>Dónde</th><th>Color</th><th>Medido</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="mono-cell">styles.css:7 · --muted</td>
+              <td class="mono-cell">#687067</td>
+              <td class="num">4,22 : 1</td>
+            </tr>
+            <tr>
+              <td class="mono-cell">styles.css:55 · .rail-step small</td>
+              <td class="mono-cell">#869189</td>
+              <td class="num">3,57 : 1</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        El primero es un cambio de una línea: <code>--muted: #687067</code> →
+        <code>--muted: #5d645c</code>, que mide 5,03:1.
+      </p>
+      <p>
+        El segundo depende de dónde caiga. Sobre un paso normal del carril da <strong>4,50:1</strong>
+        —pasa por los pelos—, pero el paso activo se pinta con un
+        <code>rgba(255,255,255,.075)</code> encima que aclara el fondo, y ahí cae a
+        <strong>3,57:1</strong>. O sea que el defecto está justo en el paso donde estás. Hay que
+        mirarlo con cuidado: ya me equivoqué una vez metiéndole un gris del tema claro, que lo dejó
+        peor todavía (3,02:1).
+      </p>
+      <div class="note">
+        <p class="note-title">Si lo tocas, mídelo</p>
+        <p>
+          No confíes en el ojo ni en un medidor que compare contra el fondo de la página: hay que
+          componer el alfa <strong>empezando por el propio elemento</strong>, porque muchos de estos
+          botones tienen fondo propio. Medir mal por esto produjo tres falsos positivos y una
+          corrección que empeoró el carril.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <hr>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <section>
+    <span class="h2-num">05</span>
+    <h2>Reglas de la casa</h2>
+    <p class="lede">
+      Las que más fácil se rompen trabajando solo y con prisa.
+    </p>
+
+    <ul>
+      <li>
+        <strong>Nunca commitees <code>SincroStudio-installer.rar</code>.</strong> Es tuyo y no va al
+        repositorio. La forma segura:
+        <div class="cmd">
+          <div class="cmd-head">commit sin arrastrar el .rar</div>
+          <pre>git add -A -- . ':!SincroStudio-installer.rar'</pre>
+        </div>
+      </li>
+      <li>
+        <strong>Revisa <code>git status</code> antes de editar.</strong> El árbol puede tener trabajo
+        tuyo sin guardar.
+      </li>
+      <li>
+        <strong>Los cinco comandos completos antes de dar algo por terminado.</strong> No sólo el que
+        crees que cubre tu cambio.
+      </li>
+      <li>
+        <strong>Si cambias una función, actualiza la documentación en el mismo movimiento:</strong>
+        <code>PROJECT_HANDOFF.md</code> y su fila en <code>STATUS_AND_BACKLOG.md</code>. Si cambias un
+        contrato o una decisión, <code>ARCHITECTURE.md</code> o <code>DECISION_LOG.md</code>.
+      </li>
+      <li>
+        <strong>UTF-8 siempre.</strong> <code>pnpm lint</code> caza el mojibake, pero es más fácil no
+        introducirlo.
+      </li>
+      <li>
+        <strong>Vuelta atrás garantizada:</strong> <code>git checkout baseline-0.0.1</code> te devuelve
+        al commit inicial con la suite en verde.
+      </li>
+    </ul>
+
+    <h3>Invariantes que conviene tener frescas</h3>
+    <p>
+      Están las catorce en <code>CLAUDE.md</code>. Estas cuatro son las que se rompen sin darse cuenta:
+    </p>
+    <ul>
+      <li><strong>Nunca recodificar el medio original.</strong> Se extrae una copia PCM para procesar; para integrar subtítulos se copian los streams.</li>
+      <li><strong>Nunca cargar transcripción, alineación y traducción a la vez</strong> en el acelerador.</li>
+      <li><strong>Un solo trabajo pesado de GPU a la vez.</strong></li>
+      <li><strong>Conservar los checkpoints al cancelar, cerrar o reintentar.</strong> Por esto puedes cerrar la aplicación a mitad de un trabajo sin perder nada: la cola sigue donde iba y, con Azure, no se vuelve a cobrar.</li>
+    </ul>
+
+    <h3>Limpieza opcional</h3>
+    <p>
+      Quedan nueve <em>worktrees</em> muertos de sesiones anteriores, unos 39 MB. No molestan, pero si
+      quieres el árbol limpio:
+    </p>
+    <div class="cmd">
+      <div class="cmd-head">opcional · borra worktrees ya inertes</div>
+      <pre>git worktree prune
+Remove-Item -Recurse -Force .claude\worktrees</pre>
+    </div>
+  </section>
+
+  <hr>
+
+  <section>
+    <span class="h2-num">06</span>
+    <h2>Si te pierdes</h2>
+    <p class="lede">
+      El orden de autoridad de la documentación, por si dos archivos se contradicen.
+    </p>
+    <ol>
+      <li><code>PLAN_PIPELINE_PROGRAMA_SRT.md</code> — la especificación de producto. Describe el objetivo, no lo que ya existe.</li>
+      <li><code>docs/PROJECT_HANDOFF.md</code> — la verdad de lo implementado.</li>
+      <li><code>docs/STATUS_AND_BACKLOG.md</code> — lo pendiente y sus prioridades. Es de donde sale casi toda esta guía.</li>
+      <li><code>docs/ARCHITECTURE.md</code> y <code>docs/DECISION_LOG.md</code> — contratos y el porqué de cada decisión.</li>
+      <li><strong>El código y las pruebas</strong> deciden qué funciona de verdad cuando un texto quedó desactualizado.</li>
+    </ol>
+    <p>
+      Y la distinción que sostiene todo el proyecto, que conviene mantener al escribir en esos
+      documentos: no es lo mismo <strong>implementado</strong>, que <strong>probado
+      automáticamente</strong>, que <strong>probado con material real</strong>, que <strong>listo para
+      producción</strong>.
+    </p>
+  </section>
+
+</div>
+
+
+<style>
+  /* ── Autonomo: la tipografia puede no cargar sin conexion, por eso cada familia
+       declara una cadena real de respaldo con caras que Windows y macOS ya tienen. ── */
+
+  @page { size: A4; margin: 15mm 14mm 17mm; }
+
+  @media print {
+    :root, :root[data-theme="dark"] {
+      --paper: #ffffff;
+      --panel: #ffffff;
+      --sunk: #f0eee8;
+      --ink: #14180f;
+      --muted: #4a514a;
+      --faint: #6b726a;
+      --line: #cfcbc1;
+      --hair: #e2ded4;
+      --green: #24513d;
+      --green-soft: #e8f0ea;
+      --green-line: #b4cfbe;
+      --cocoa: #71482c;
+      --cocoa-soft: #f7efe6;
+      --cocoa-line: #dcc3aa;
+      --stop: #72302f;
+      --stop-soft: #f9ebe9;
+      --stop-line: #ddbcb8;
+      --code-bg: #161a16;
+      --code-ink: #e4eae3;
+      --code-dim: #93a295;
+      --shadow: none;
+    }
+
+    /* Sin esto Edge tira los fondos y los bloques de comando salen en blanco sobre blanco. */
+    * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+
+    body { background: #fff; font-size: 10pt; line-height: 1.5; }
+    .wrap { max-width: none; padding: 0; }
+
+    .cover { padding: 0 0 18px; }
+    h1 { font-size: 30pt; letter-spacing: -.8px; }
+    .standfirst { font-size: 11.5pt; }
+    .stamp { font-size: 8.5pt; }
+
+    section { padding-top: 22px; }
+    h2 { font-size: 17pt; break-after: avoid; }
+    h3 { font-size: 12pt; break-after: avoid; }
+    .h2-num { break-after: avoid; }
+    .lede { font-size: 10.5pt; }
+    p, li { orphans: 3; widows: 3; }
+
+    /* Nada de esto debe partirse por la mitad entre dos paginas. */
+    .cmd, .task, .note, .steps > li, tr { break-inside: avoid; page-break-inside: avoid; }
+    .cmd pre { font-size: 9pt; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+    .cmd, .task { box-shadow: none; }
+    .task { border-width: 1px; border-left-width: 3px; }
+
+    /* En papel no hay barra de desplazamiento: la tabla tiene que caber. */
+    .scroller { overflow: visible; }
+    table { min-width: 0; font-size: 9.5pt; }
+    th, td { padding-right: 10px; }
+
+    a { color: inherit; text-decoration: none; }
+    hr { margin-top: 26px; }
+
+    /* Cada seccion grande empieza en pagina nueva; la portada no cuenta. */
+    section + hr + section { break-before: page; }
+  }
+
+  @media screen {
+    /* Una nota de procedencia que solo se ve en pantalla. */
+    .origen {
+      margin-top: 54px; padding-top: 18px; border-top: 1px solid var(--line);
+      font-size: 13px; color: var(--faint);
+      font-family: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+    }
+  }
+  @media print { .origen { display: none; } }
+</style>
+
+<div class="wrap">
+  <p class="origen">
+    Archivo autonomo &middot; Sincro Studio &middot; al dia con b8d5ff9 &middot; 29 de noviembre de 2026.
+    Funciona sin conexion; sin ella las tipografias caen a las del sistema.
+  </p>
+</div>
+
+</body>
+</html>
