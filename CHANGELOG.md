@@ -24,6 +24,17 @@ frase. El estado completo, con su leyenda de implementado / por validar / pendie
 
 ## [Sin publicar]
 
+### Añadido
+
+- **El Inicio**: la pantalla principal es ahora la cola agrupada por estado —esperando, los que no terminaron y los terminados—, cada trabajo con su acción a la vista (revisar, abrir la carpeta, reintentar). Lo que corre va arriba, en «Ahora mismo». El asistente de siempre sigue entero en «Nuevo proyecto».
+- **Tiempo restante, velocidad y memoria del motor mientras un trabajo corre.** Se miden con el ritmo de los últimos minutos y no aparecen hasta que hay medida suficiente: al empezar, la pantalla no da un número inventado. Tras reanudar, los bloques recuperados no cuentan como trabajo hecho en ese ritmo.
+- **Cuántos bloques hay guardados**: en lo que corre («3 bloques guardados · puedes cerrar el programa») y junto a cada trabajo en pausa o fallido. Sólo cuentan los que la reanudación aprovecharía de verdad.
+- **Un aviso antes de empezar** cuando faltan el motor local o los modelos, con un botón que abre Configuración › Modelos.
+
+### Corregido
+
+- **Cinco textos por debajo del contraste AA**, medidos en la aplicación viva: el gris secundario de toda la aplicación (4,22:1), el paso activo del carril (3,57:1, que desaparece con el carril), el error de una fila fallida en tema oscuro (3,11:1) y dos textos de la pantalla de inicio. Ahora pasan todos en los dos temas.
+
 ## [0.1.0] — 2026-11-29
 
 Del 1 de agosto al 29 de noviembre de 2026. Todo esto se hizo bajo el mismo `0.0.1`, y es la primera

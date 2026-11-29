@@ -118,6 +118,37 @@ export function exportQueueCounts(items: readonly ExportQueueItem[]): Record<Exp
   }, { pending: 0, running: 0, paused: 0, completed: 0, failed: 0 });
 }
 
+export interface ExportQueueGroups {
+  /** Pendientes y en pausa, en el orden de la cola: es el orden en que van a correr. */
+  waiting: ExportQueueItem[];
+  /** Los que fallaron. Van aparte de los terminados porque no salió el archivo. */
+  failed: ExportQueueItem[];
+  /** Completados, con y sin traducciones caídas: el archivo del original salió en los dos casos. */
+  finished: ExportQueueItem[];
+}
+
+/**
+ * Los grupos del Inicio (D-101): lo que espera, lo que no terminó y lo que terminó.
+ *
+ * **El que se está enseñando en «Ahora mismo» no entra en ninguno**: repetirlo como una fila más
+ * pondría el mismo trabajo dos veces en la pantalla, con dos barras que nunca coincidirían del todo.
+ *
+ * Y sólo ése: `shownRunningId` es el que de verdad está arriba. Una fila que diga «corriendo» sin
+ * estarlo va a «Esperando» en vez de desaparecer. En la aplicación no debería existir —el almacén la
+ * devuelve a pendiente al cargar (`job-store.ts`)—, pero si alguna vez existe, esconderla haría que
+ * la cabecera contara un archivo que no aparece en ninguna parte. Se vio en la previsualización.
+ */
+export function exportQueueGroups(items: readonly ExportQueueItem[], shownRunningId: string | null = null): ExportQueueGroups {
+  const groups: ExportQueueGroups = { waiting: [], failed: [], finished: [] };
+  for (const item of items) {
+    if (item.status === "running" && item.id === shownRunningId) continue;
+    if (item.status === "pending" || item.status === "paused" || item.status === "running") groups.waiting.push(item);
+    else if (item.status === "failed") groups.failed.push(item);
+    else if (item.status === "completed") groups.finished.push(item);
+  }
+  return groups;
+}
+
 /**
  * Un trabajo que terminó pero se dejó traducciones por el camino.
  *

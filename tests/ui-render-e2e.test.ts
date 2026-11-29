@@ -6,6 +6,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueueList } from "../apps/ui/src/QueueList.js";
 import { QUEUE_UI_COPY } from "../apps/ui/src/queue-i18n.js";
+import { HOME_UI_COPY } from "../apps/ui/src/home-i18n.js";
 import { PRECISION_UI_COPY } from "../apps/ui/src/precision-i18n.js";
 import { STUDIO_UI_COPY } from "../apps/ui/src/studio-i18n.js";
 import { AUDIO_CHANNEL_UI_COPY } from "../apps/ui/src/audio-channel-i18n.js";
@@ -476,6 +477,10 @@ test("las seis filas de la cola se pintan de verdad, en los nueve idiomas", () =
       reviewLabel: STUDIO_UI_COPY[idioma].review,
       channelLabel: AUDIO_CHANNEL_UI_COPY[idioma].channel,
       precisionCopy: PRECISION_UI_COPY[idioma],
+      homeCopy: HOME_UI_COPY[idioma],
+      language: idioma,
+      // La fila en pausa con bloques guardados (D-100): el número tiene que verse junto a su estado.
+      savedBlocks: { "cola-paused": 9 },
       busy: false,
       queueRunning: false,
       onOpenFolder: () => undefined,
@@ -505,6 +510,17 @@ test("las seis filas de la cola se pintan de verdad, en los nueve idiomas", () =
     );
     // Y una completa y limpia sigue diciendo «completado» a secas, o la distinción no distingue.
     assert.ok(marcado.includes(escaparHtml(QUEUE_UI_COPY[idioma].completed)), `${idioma}: falta el texto de completado`);
+
+    /**
+     * Los bloques guardados de la fila en pausa (D-100, D-101). Es la frase que vuelve creíble «puedes
+     * cerrar el programa»: sin ella, «En pausa» no dice si al reanudar se empieza de cero.
+     */
+    assert.ok(
+      marcado.includes(escaparHtml(`${QUEUE_UI_COPY[idioma].paused} · 9`)),
+      `${idioma}: la fila en pausa no dice cuántos bloques tiene guardados`
+    );
+    // Y sólo esa: una pendiente sin dato no puede salir con un «0 guardados» inventado.
+    assert.equal((marcado.match(/ · 9 /gu) ?? []).length, 1, `${idioma}: el recuento aparece donde no se pidió`);
   }
 });
 

@@ -17,6 +17,7 @@
 import { DIAGNOSTICS_UI_COPY } from "../apps/ui/src/diagnostics-i18n.js";
 import { isAcceptedEnglishIdentity } from "../apps/ui/src/i18n-accepted-identities.js";
 import { UI_LANGUAGE_OPTIONS, type UiLanguage } from "../apps/ui/src/i18n.js";
+import { HOME_UI_COPY } from "../apps/ui/src/home-i18n.js";
 import { JOB_LOG_UI_COPY } from "../apps/ui/src/job-log-i18n.js";
 import { STUDIO_UI_COPY } from "../apps/ui/src/studio-i18n.js";
 
@@ -25,7 +26,8 @@ type Copia = Record<UiLanguage, Record<string, unknown>>;
 const MODULOS: Array<[string, Copia]> = [
   ["studio-i18n.ts", STUDIO_UI_COPY as unknown as Copia],
   ["job-log-i18n.ts", JOB_LOG_UI_COPY as unknown as Copia],
-  ["diagnostics-i18n.ts", DIAGNOSTICS_UI_COPY as unknown as Copia]
+  ["diagnostics-i18n.ts", DIAGNOSTICS_UI_COPY as unknown as Copia],
+  ["home-i18n.ts", HOME_UI_COPY as unknown as Copia]
 ];
 
 const IDIOMAS = UI_LANGUAGE_OPTIONS.map((opcion) => opcion.value).filter((idioma) => idioma !== "en");

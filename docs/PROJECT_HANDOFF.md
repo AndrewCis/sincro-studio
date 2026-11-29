@@ -234,7 +234,8 @@ Límites actuales:
 - SQLite de Node en modo WAL, `synchronous=NORMAL` y foreign keys activas.
 - Esquema versión 1 con tabla `queue_items`.
 - Hasta 1.000 elementos y 10 MiB máximos por JSON serializado.
-- Estados: `pending`, `running`, `completed`, `failed`.
+- Estados: `pending`, `running`, `paused`, `completed`, `failed`.
+- **En el Inicio (D-101) la cola se agrupa por estado**: Esperando (pendientes y en pausa), No terminaron (fallidos) y Terminados (completados, con y sin traducciones caídas). Lo que corre va aparte, en «Ahora mismo». Los pausados y fallidos de la ruta local dicen cuántos bloques tienen guardados (`job:recoverable`, D-100).
 - Procesamiento secuencial; un trabajo pesado a la vez.
 - Continúa con el siguiente si uno falla.
 - Se puede detener la cola; el activo se cancela y lo pendiente permanece.
@@ -261,7 +262,8 @@ Límites actuales:
 - Presets generales de exportación y estado “Personalizado” al alterar casillas.
 - Vista previa con texto editable que usa el compositor real.
 - Progreso por etapas y errores normalizados para quitar envoltorios IPC técnicos.
-- El indicador redundante “Motor local listo” fue retirado de la cabecera.
+- El indicador redundante “Motor local listo” fue retirado de la cabecera, y **sigue fuera desde el rediseño** (D-101): la barra enseña el motor sólo cuando falta.
+- **Desde el 29 de noviembre de 2026 (D-101) la pantalla principal es el Inicio**: una columna con la cola agrupada por estado, «Ahora mismo» con el trabajo en marcha —bloque, tiempo restante, bloques guardados y, en la barra, velocidad y memoria del motor, todo de D-100 y vacío cuando no se sabe—, «Acaba de terminar» con el resultado, y el aviso de «antes de transcribir» cuando faltan motor o modelos. El asistente de cuatro pasos pasa a «Nuevo proyecto», sin carril.
 - **Glosario del proyecto en Configuración › General**: una línea por término, `de → a`, con `→`, `->` o `=>` como separadores (`=` queda fuera a propósito). Se guarda entre sesiones, enseña cuántos términos entendió y qué líneas no, y trae una vista previa en vivo para probar una frase antes de gastar un trabajo. Se aplica **a la transcripción y a la traducción**, con dos significados distintos: allí reemplaza, aquí protege. Un nombre se protege sin cambiarlo escribiéndolo a los dos lados. Ver D-086 y D-087.
 - **La versión se lee al pie de Configuración › General**, junto a los dos botones de soporte, y se puede seleccionar y copiar. Sale de `app.getVersion()` por el canal `app:version`, nunca escrita a mano. También viaja en la cabecera del registro exportado y en el informe de diagnóstico, que son los dos archivos que salen de la máquina cuando alguien reporta un fallo. Hasta el 23 de agosto de 2026 no aparecía en ninguna parte y un informe de fallo no se podía atar a una compilación (ver D-081).
 

@@ -178,7 +178,7 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 | Un trabajo a la vez | ✅ | Política GPU. |
 | Continúa tras un error | ✅ | Cola secuencial. |
 | Editar configuración por archivo | ✅ | Motor, pista/canal, idioma, traducción, outputs y layout. |
-| Detener cola | ✅ | Cancela activo y conserva pendientes. |
+| Pausar la cola | ✅ | Desde P1-01 conserva el estado; desde D-101 se pausa desde «Ahora mismo», y los pausados dicen cuántos bloques tienen guardados. |
 | Reintentar fallo | 🧪 | Se puede devolver/editar a pendiente; falta UX dedicada de retry. |
 | Migraciones futuras | ✅ | Versión de esquema, migraciones en orden y copia previa desde el 9 de agosto de 2026; el orden es bloqueo → copia → migración, y una copia que no llega a migrarse se descarta en vez de quedar huérfana. Ver P1-12 y D-031. |
 | Historial/log por trabajo | ✅ | Desde el 10 de agosto de 2026 cada trabajo escribe líneas JSON con sus etapas, checkpoints, reintentos de la política de memoria y el fallo final, con visor y exportación en Configuración › General y techo propio (1 MiB por trabajo, anillo de 50). Ver P1-12. |
@@ -209,7 +209,7 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 
 | Elemento | Estado | Observación |
 | --- | --- | --- |
-| UI de escritorio completa | ✅ | Importar→configurar→cola→resultado→revisar. |
+| UI de escritorio completa | ✅ | Importar→configurar→cola→resultado→revisar. Desde el 29 de noviembre de 2026 el Inicio es la cola agrupada por estado y el asistente vive en «Nuevo proyecto» (D-101). |
 | Temas claro/oscuro | ✅ | Persistidos. |
 | 9 idiomas de interfaz | ✅ | Separados del idioma de audio. Y completos desde el 26 de agosto de 2026: hasta ese día 348 textos del estudio, el registro y el diagnóstico caían al inglés en silencio. `pnpm i18n:gaps` da cero y hay pruebas que lo mantienen. Ver D-089 y D-090. |
 | Etiqueta nativa / Language | ✅ | Pedido específico implementado. |
@@ -217,7 +217,7 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 | Presets y Personalizado | ✅ | Entregables. |
 | Modelos técnicos visibles | ✅ | Texto secundario. |
 | Versión visible | ✅ | Al pie de Configuración › General, junto a los dos botones de soporte, seleccionable. También en la cabecera del registro exportado y en el diagnóstico. Ver D-081. |
-| Onboarding primer uso | ⬜ | Falta flujo guiado para modelos/HF/GPU. Es lo único de P1-07 que no es una corrección sino una función nueva, y sus preguntas son de producto: espera decisión del usuario. |
+| Onboarding primer uso | ⬜ | Falta flujo guiado para modelos/HF/GPU. **Lo mínimo sí existe desde D-101**: con la cola vacía el Inicio enseña cómo empezar y, si faltan motor o modelos, un aviso que abre Configuración › Modelos. No es el onboarding: es que la pantalla no quede en blanco. Es lo único de P1-07 que no es una corrección sino una función nueva, y sus preguntas son de producto: espera decisión del usuario. |
 | Accesibilidad completa | 🧪 | Auditada y corregida en la aplicación viva el 26 de agosto de 2026 (D-092): contraste AA en los dos temas, anillo de foco en toda la aplicación, los ocho diálogos atrapan el foco y lo devuelven, y ningún objetivo por debajo de 24×24. **Falta un repaso con lector de pantalla de verdad** —NVDA o Narrador—, que es otra cosa que tener puestos los roles. |
 | Reduced motion | 🧪 | Universal desde el 26 de agosto de 2026; antes cubría una animación de trece. Falta encender la preferencia en el sistema y mirar: desde el navegador de pruebas no se puede forzar. |
 | UI E2E automatizada | 🧪 | Desde el 28 de agosto de 2026 (D-097): los componentes de verdad se montan con `renderToStaticMarkup` —que ya está, porque `react-dom` es dependencia de producción— en los nueve idiomas y los dos temas. Cubre que las pantallas se pintan sin reventar y que ningún texto cae al inglés; **no** cubre arrastrar y soltar, clics reales ni la ventana de Electron. Ver P1-08. |

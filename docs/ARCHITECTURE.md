@@ -104,7 +104,7 @@ Responsabilidades:
 
 - estado visual y preferencias no sensibles en `localStorage`;
 - selección de ajustes;
-- visualización de cola/progreso/resultado;
+- visualización de cola/progreso/resultado: desde D-101 en **dos pantallas** —el Inicio, que es la cola agrupada por estado (`exportQueueGroups`) con «Ahora mismo» (`RunningCard`) arriba, y «Nuevo proyecto», el asistente— bajo una barra común. `screen` decide cuál se ve; la máquina de estados del trabajo (`view`) no cambió. Lo que se pinta con datos del avance sale de los campos opcionales de D-100 y calla cuando faltan;
 - captura de audio del micrófono con permiso limitado;
 - interacción del estudio.
 

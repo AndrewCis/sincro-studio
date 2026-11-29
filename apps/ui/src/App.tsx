@@ -77,10 +77,12 @@ import {
 import { fillPrecisionSentence, PRECISION_LABELS, PRECISION_UI_COPY } from "./precision-i18n.js";
 import { QC_UI_COPY } from "./qc-i18n.js";
 import { QcProfilesPanel } from "./QcProfiles.js";
-import { QueueList } from "./QueueList.js";
+import { QueueList, translationTargetsSummary } from "./QueueList.js";
+import { RunningCard, runningMetrics } from "./RunningCard.js";
+import { HOME_UI_COPY, fillHomeText } from "./home-i18n.js";
 import { counted } from "./plural.js";
 import { QUEUE_UI_COPY } from "./queue-i18n.js";
-import {
+import { exportQueueGroups,
   hasFailedTranslations,
   queueItemsWithFailedTranslations,
   requeueFailedTranslations,
@@ -634,6 +636,14 @@ export function App() {
   const [queuePreparing, setQueuePreparing] = useState(false);
   const [queueEditor, setQueueEditor] = useState<QueueEditorState | null>(null);
   const [queueHydrated, setQueueHydrated] = useState(false);
+  /**
+   * Qué pantalla se ve (D-101): el Inicio, que es la cola agrupada por estado, o «Nuevo proyecto»,
+   * que es el asistente de siempre. La máquina de estados del trabajo (`view`) no cambia: esto sólo
+   * decide dónde se mira.
+   */
+  const [screen, setScreen] = useState<"home" | "create">("home");
+  /** Bloques guardados por fila de la cola, de `job:recoverable` (D-100). */
+  const [savedBlocks, setSavedBlocks] = useState<Record<string, number>>({});
   const [queuePersistenceAvailable, setQueuePersistenceAvailable] = useState(false);
   const [queuePersistenceError, setQueuePersistenceError] = useState("");
   const activeQueueIdRef = useRef<string | null>(null);
@@ -709,6 +719,7 @@ export function App() {
   const diagnosticsCopy = DIAGNOSTICS_UI_COPY[uiLanguage];
   const jobLogCopy = JOB_LOG_UI_COPY[uiLanguage];
   const queueCopy = QUEUE_UI_COPY[uiLanguage];
+  const homeCopy = HOME_UI_COPY[uiLanguage];
   const recordingCopy = RECORDING_UI_COPY[uiLanguage];
   const sourceCopy = SOURCE_UI_COPY[uiLanguage];
   const studioCopy = STUDIO_UI_COPY[uiLanguage];
@@ -1105,6 +1116,47 @@ export function App() {
    * estuviera — que es exactamente lo que este proyecto ya sabe que se lee como «se colgó».
    */
   useEffect(() => window.sincro?.onLocalEngineProgress(setEngineProgress), []);
+
+  /**
+   * Al aparecer un medio inspeccionado se pasa a «Nuevo proyecto»: es el siguiente paso, se haya
+   * elegido el archivo en el Inicio vacío o arrastrado encima de la cola.
+   */
+  const hadInspectionRef = useRef(false);
+  useEffect(() => {
+    if (inspection && !hadInspectionRef.current && view !== "running") setScreen("create");
+    hadInspectionRef.current = inspection !== null;
+  }, [inspection, view]);
+
+  /**
+   * Cuántos bloques guardados tiene cada trabajo local en pausa o fallido (D-100). Se pide sólo por
+   * esas filas, y sólo cuando cambia cuáles son: es una lectura del disco por fila.
+   */
+  const savedBlocksKey = queue
+    .filter((item) => (item.status === "paused" || item.status === "failed") && item.request.provider === "local")
+    .map((item) => `${item.id}:${item.status}`)
+    .join("|");
+  useEffect(() => {
+    if (!window.sincro || savedBlocksKey === "") return;
+    let active = true;
+    const pedidos = queue.filter((item) => savedBlocksKey.includes(`${item.id}:`));
+    void Promise.all(pedidos.map(async (item) => {
+      const recuento = await window.sincro?.recoverableBlocks(item.request).catch(() => null);
+      return [item.id, recuento?.saved ?? null] as const;
+    })).then((pares) => {
+      if (!active) return;
+      setSavedBlocks((current) => {
+        const next = { ...current };
+        for (const [id, saved] of pares) {
+          if (saved === null) delete next[id];
+          else next[id] = saved;
+        }
+        return next;
+      });
+    });
+    return () => { active = false; };
+    // La cola entera no entra: cambia con cada aviso de avance, y esto sólo depende de qué filas hay.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedBlocksKey]);
 
   /**
    * La versión, una vez al arrancar. Un ejecutable no cambia de versión mientras está abierto.
@@ -1560,6 +1612,8 @@ export function App() {
     // diálogo que todavía no se ha contestado haría creer que el trabajo ya arrancó.
     const chosen = await confirmPrecision(precision, provider);
     if (chosen === null) return;
+    // Lo que corre se mira en el Inicio, en «Ahora mismo» (D-101).
+    setScreen("home");
     const request = { ...jobRequestFor(inspection, trackOrdinal, channelIndex, durationSeconds), precision: chosen };
     setView("running");
     setResult(null);
@@ -1763,6 +1817,18 @@ export function App() {
     setProgress(null);
     setError("");
     setView("empty");
+    setScreen("home");
+  }
+
+  /**
+   * «Nuevo proyecto»: el asistente de siempre, desde cero. Mientras algo corre no se puede, por lo
+   * mismo que antes no se podía elegir otro archivo: hay una sola máquina de estados del trabajo, y
+   * empezar a inspeccionar otro medio pisaría la del que está en marcha.
+   */
+  function startNewProject(): void {
+    if (isBusy) return;
+    changeSource();
+    setScreen("create");
   }
 
   async function runQueue(): Promise<void> {
@@ -1989,8 +2055,9 @@ export function App() {
     setQueue((current) => requeueFailedTranslations(current));
   }
 
-  function openSettings(tab: "general" | "azure" | "export" = "general"): void {
+  function openSettings(tab: "general" | "azure" | "export" | "models" = "general"): void {
     setSettingsTab(tab);
+    if (tab === "models") void refreshModels();
     setAzureMessage("");
     setSettingsOpen(true);
   }
@@ -2184,79 +2251,26 @@ export function App() {
     && (queueEditor?.request.provider !== "azure" || azureReady)
   );
 
-  return <div className="app-shell">
-    <div className="workspace">
-      <aside className="rail">
-        <div className="rail-brand">
-          <div className="brand">
-            <span className="brand-mark"><i /><i /><i /><i /></span>
-            <span>Sincro <b>Studio</b></span>
-          </div>
-        </div>
-        <div className="rail-kicker">{copy.newProject}</div>
-        <nav aria-label={copy.progressAria}>
-          {[
-            ["01", copy.file, inspection ? copy.selected : copy.pending],
-            ["02", copy.preparation, view === "ready" || isBusy || result ? copy.configured : copy.pending],
-            ["03", copy.processing, view === "running" ? copy.inProgress : result ? copy.completed : copy.pending],
-            ["04", copy.result, result ? sourceCopy.outputReadyShort : copy.pending]
-          ].map(([number, label, state], index) => <div className={`rail-step ${inspection && index === 1 ? "active" : ""} ${result && index === 3 ? "active" : ""}`} key={number}>
-            <span className="step-number">{number}</span>
-            <span><strong>{label}</strong><small>{state}</small></span>
-          </div>)}
-        </nav>
-        <div className={`privacy-note ${provider === "azure" ? "cloud" : ""}`}><Icon name={provider === "azure" ? "spark" : "lock"}/><div><strong>{provider === "azure" ? azureCopy.cloudPrivacyTitle : copy.privateByDesign}</strong><p>{provider === "azure" ? azureCopy.cloudPrivacyBody : copy.audioStaysLocal}</p></div></div>
-      </aside>
-
-      <main className="content">
-        <div className="content-toolbar">
-          <div className="topbar-meta">
-            <button className="settings-button" type="button" onClick={() => openSettings("general")} disabled={recordingState !== "idle"}><Icon name="settings"/> {copy.settings}</button>
-          </div>
-        </div>
-        <section className="page-heading">
-          <div><span className="eyebrow">{copy.createSubtitlesEyebrow}</span><h1>{copy.heroTitle}</h1><p>{copy.heroIntro}</p></div>
-          {inspection && <button className="text-button" onClick={changeSource} disabled={isBusy}>{sourceCopy.changeSource}</button>}
-        </section>
-
-        {queuePersistenceError && <section className="error-card"><Icon name="warning"/><div><strong>{copy.stepFailed}</strong><p>{queuePersistenceError}</p></div></section>}
-
-        {queue.length > 0 && <section className="queue-card" aria-label={queueCopy.title}>
-          <header>
-            <div className="queue-heading"><span className="queue-icon"><Icon name="upload"/></span><div><h2>{queueCopy.title}</h2><p>{queue.length} {counted(uiLanguage, queue.length, queueCopy.files)} · {queueCopy.pending}: {queueCounts.pending}{queueCounts.paused > 0 ? ` · ${queueCopy.paused}: ${queueCounts.paused}` : ""} · {queueCopy.completed}: {queueCounts.completed}{queueCounts.failed > 0 ? ` · ${queueCopy.failed}: ${queueCounts.failed}` : ""}</p></div></div>
-            <div className="queue-toolbar">
-              <button className="secondary-button" type="button" onClick={() => { void chooseQueueMedia(); }} disabled={isBusy}><Icon name="folder"/> {queueCopy.addFiles}</button>
-              {queueWithFailedTranslations.length > 0 && <button
-                className="secondary-button"
-                type="button"
-                onClick={requeueFailedTranslationItems}
-                disabled={queueRunning}
-                title={queueCopy.retryFailedHint}
-              ><Icon name="spark"/> {queueCopy.retryFailedTranslations}</button>}
-              {queueCounts.completed > 0 && <button className="secondary-button" type="button" onClick={clearCompletedQueueItems} disabled={queueRunning}>{queueCopy.clearCompleted}</button>}
-              {queueRunning
-                ? <button className="secondary-button danger" type="button" onClick={() => { void stopQueue(); }}>{queueCopy.stopQueue}</button>
-                : <button className="primary-button" type="button" onClick={() => { void runQueue(); }} disabled={!desktopAvailable || runnableQueueCount === 0}><Icon name="spark"/> {queueCounts.completed > 0 || queueCounts.failed > 0 ? queueCopy.resumeQueue : queueCopy.startQueue}</button>}
-            </div>
-          </header>
-          <QueueList
-            items={queue}
-            copy={copy}
-            queueCopy={queueCopy}
-            reviewLabel={studioCopy.review}
-            channelLabel={audioChannelCopy.channel}
-            precisionCopy={precisionCopy}
-            busy={isBusy}
-            queueRunning={queueRunning}
-            onOpenFolder={(item) => window.sincro?.openOutput(item.result!.outputDirectory)}
-            onReview={(item) => { void openSubtitleStudio({ inspection: item.inspection, request: item.request, result: item.result! }); }}
-            onRetry={retryQueueItem}
-            onEdit={openQueueItemEditor}
-            onRemove={removeQueueItem}
-          />
-        </section>}
-
-        {!inspection && <section
+  const queueGroups = exportQueueGroups(queue, view === "running" ? activeQueueItem?.id ?? null : null);
+  const liveMetrics = view === "running" ? runningMetrics(progress, uiLanguage, homeCopy) : [];
+  // El aviso de «antes de empezar» sólo con un dato que lo diga: sin puente no se sabe, y no saber no
+  // es lo mismo que faltar.
+  const setupNeeded = (models !== null && models.missingRequired > 0) || (engineStatus !== null && engineStatus.status !== "ready");
+  const runningItem = activeQueueItem;
+  const runningInspection = runningItem?.inspection ?? inspection;
+  const runningRequest = runningItem?.request ?? completedRequest;
+  const outputsOf = (request: StartLocalJobRequest): string => [
+    request.exportSettings.exportSrt ? "SRT" : "",
+    request.exportSettings.exportText ? "TXT" : "",
+    request.exportSettings.embedSubtitles ? "Video" : ""
+  ].filter(Boolean).join(" + ");
+  const runningMeta = runningInspection && runningRequest
+    ? `${formatDuration(runningInspection.durationMs)} · ${copy.track} ${runningRequest.trackOrdinal + 1} · ${outputsOf(runningRequest)}${translationTargetsSummary(runningRequest)}`
+    : "";
+  const queueMaterialMs = queue.reduce((total, item) => total + item.inspection.durationMs, 0);
+  const showDraft = inspection !== null && result === null && view !== "running" && view !== "inspecting" && screen === "home";
+  const homeIsEmpty = queue.length === 0 && view !== "running" && result === null && inspection === null;
+  const dropCard = <section
           className={`drop-card ${view === "inspecting" ? "loading" : ""} ${dragActive ? "drag-active" : ""}`}
           onDragEnter={handleDragEnter}
           onDragOver={(event) => { event.preventDefault(); if (!isBusy) event.dataTransfer.dropEffect = "copy"; }}
@@ -2297,9 +2311,313 @@ export function App() {
                 : <button className="primary-button recording-start-button" type="button" disabled><Icon name="clock"/> {recordingCopy.preparing}</button>}
             {!desktopAvailable && <small>{recordingCopy.desktopOnly}</small>}
           </div>}
-        </section>}
+        </section>;
+  const queueListProps = {
+    copy,
+    queueCopy,
+    homeCopy,
+    language: uiLanguage,
+    savedBlocks,
+    reviewLabel: studioCopy.review,
+    channelLabel: audioChannelCopy.channel,
+    precisionCopy,
+    busy: isBusy,
+    queueRunning,
+    onOpenFolder: (item: ExportQueueItem) => window.sincro?.openOutput(item.result!.outputDirectory),
+    onReview: (item: ExportQueueItem) => { void openSubtitleStudio({ inspection: item.inspection, request: item.request, result: item.result! }); },
+    onRetry: retryQueueItem,
+    onEdit: openQueueItemEditor,
+    onRemove: removeQueueItem
+  };
 
-        {inspection && <div className="configuration-grid">
+  return <div className="app-frame">
+    {/* La barra es de las dos pantallas: identidad, estado del motor y, mientras algo corre, sus
+        números. Es lo que hace que el Inicio y «Nuevo proyecto» se sientan un solo programa. */}
+    <header className="app-bar">
+      <div className="brand">
+        <span className="brand-mark"><i /><i /><i /><i /></span>
+        <span>Sincro <b>Studio</b></span>
+      </div>
+      {screen === "create" && <button className="bar-back" type="button" onClick={() => setScreen("home")}><Icon name="chevron"/> {homeCopy.home}</button>}
+      <div className="bar-status">
+        {/* Sólo cuando falta. «Motor local listo» se retiró de la cabecera antes de la línea base por
+            redundante, y lo sigue siendo: cuando todo va bien no hay nada que decir. Que falte sí lo
+            es, y además se ve desde «Nuevo proyecto», donde el aviso del Inicio no está. */}
+        {engineStatus && engineStatus.status !== "ready" && <span className="bar-engine missing">
+          <span className="bar-dot" aria-hidden="true"/>{homeCopy.engineMissing}
+        </span>}
+        {liveMetrics.map((metric) => <span className="bar-metric" key={metric}>{metric}</span>)}
+      </div>
+      <div className="bar-actions">
+        {screen === "home" && <button
+          className="primary-button"
+          type="button"
+          onClick={startNewProject}
+          disabled={isBusy}
+          {...(isBusy ? { title: homeCopy.busyHint } : {})}
+        ><Icon name="upload"/> {copy.newProject}</button>}
+        <button className="settings-button" type="button" onClick={() => openSettings("general")} disabled={recordingState !== "idle"}><Icon name="settings"/> {copy.settings}</button>
+      </div>
+    </header>
+
+    {screen === "home" ? <main className="home">
+      {queuePersistenceError && <section className="error-card"><Icon name="warning"/><div><strong>{copy.stepFailed}</strong><p>{queuePersistenceError}</p></div></section>}
+
+      {setupNeeded && <section className="home-notice">
+        <Icon name="warning"/>
+        <div>
+          <strong>{homeCopy.setupTitle}</strong>
+          <p>{fillHomeText(homeCopy.setupBody, { place: `${copy.settings} › ${modelsCopy.modelsTab}` })}</p>
+        </div>
+        <button className="secondary-button" type="button" onClick={() => openSettings("models")}>{homeCopy.setupAction}</button>
+      </section>}
+
+      {view === "running" && progress && <section className="home-group" aria-label={homeCopy.nowRunning}>
+        <div className="home-group-head">
+          <span className="eyebrow">{homeCopy.nowRunning}</span>
+        </div>
+        <RunningCard
+          title={runningInspection ? fileStem(runningInspection.filename) : processingProvider === "azure" ? copy.cloudProcessing : copy.processingLocally}
+          meta={runningMeta}
+          progress={progress}
+          stageText={stageLabel(uiLanguage, progress.stage)}
+          language={uiLanguage}
+          copy={homeCopy}
+          stopLabel={queueRunning ? queueCopy.stopQueue : copy.cancel}
+          elapsedLabel={copy.elapsed}
+          onStop={() => { void (queueRunning ? stopQueue() : cancelJob()); }}
+          onViewLog={() => { void openJobLogs(); }}
+        >
+          <div className="stage-line" style={{ gridTemplateColumns: `repeat(${displayStageIds.length}, 1fr)` }}>{displayStageIds.map((stage, index) => <div className={`${index < activeStage ? "done" : ""} ${index === activeStage ? "current" : ""}`} key={stage}><span>{index < activeStage ? <Icon name="check"/> : index + 1}</span><small>{stageLabel(uiLanguage, stage)}</small></div>)}</div>
+          {/**
+            * Por qué idioma va la traducción y cuáles quedan detrás.
+            *
+            * Con cuatro idiomas, «Traduciendo subtítulos» a secas no dice nada de lo que el usuario
+            * quiere saber cuando se plantea cancelar: si el que le importaba ya salió, cancelar es
+            * barato; si va el segundo de cuatro, no.
+            *
+            * **El orden de ejecución no es el de la lista**, porque los idiomas se agrupan por modelo
+            * para cargarlo una sola vez. Por eso el estado no se deduce de la posición —eso daba por
+            * hecho un idioma sin empezar, y por pendiente uno ya traducido— sino de cuáles ha
+            * nombrado el avance: el que suena ahora va en marcha, los que sonaron antes están hechos,
+            * y del resto no se afirma nada.
+            *
+            * **Lo que sigue sin saberse aquí es si alguno falló.** El desenlace real llega en la
+            * tarjeta de resultado, que lee `translations`. Cerrar ese hueco pide un evento de avance
+            * con el fallo dentro, y ese contrato vive en `contracts.ts`.
+            */}
+          {progress.stage === "translating" && processingTranslationTargets.length > 0 && (() => {
+            const running = translationLanguageInProgress(progress.detail, processingTranslationTargets);
+            const runningLanguage = running < 0 ? null : processingTranslationTargets[running] ?? null;
+            // Se acumula aquí y no en un efecto porque es una lectura del avance que ya tenemos
+            // delante; un efecto llegaría un repintado tarde y enseñaría el estado anterior.
+            const memoria = translationLanguagesSeenRef.current;
+            const jobId = activeQueueItem?.id ?? null;
+            if (memoria.jobId !== jobId) { memoria.jobId = jobId; memoria.seen = new Set(); }
+            if (runningLanguage) memoria.seen.add(runningLanguage);
+            const translationLanguagesSeen = memoria.seen;
+            return <div className="translation-progress">
+              {/* La frase va aparte y es la única que se anuncia: la lista entera repetida en cada
+                  aviso de avance dejaría a un lector de pantalla hablando sin parar. */}
+              {runningLanguage && <p className="translation-progress-now" aria-live="polite">
+                {translationTargetsCopy.translatingLanguage.replace(
+                  "{language}",
+                  translationTargetLabel(translationLanguageOptions, runningLanguage)
+                )}
+              </p>}
+              <div className="translation-progress-list" role="list">
+                {processingTranslationTargets.map((target, index) => {
+                  const name = translationTargetLabel(translationLanguageOptions, target);
+                  const state = target === runningLanguage
+                    ? "current"
+                    : translationLanguagesSeen.has(target) ? "done" : "pending";
+                  const sentence = state === "current"
+                    ? translationTargetsCopy.translatingLanguage.replace("{language}", name)
+                    : state === "done"
+                      ? translationTargetsCopy.languageDone.replace("{language}", name)
+                      : name;
+                  return <span
+                    className={`translation-progress-item ${state}`}
+                    role="listitem"
+                    aria-label={sentence}
+                    title={sentence}
+                    key={target}
+                  ><Icon name={state === "done" ? "check" : state === "current" ? "spark" : "clock"}/><span>{name}</span></span>;
+                })}
+              </div>
+            </div>;
+          })()}
+        </RunningCard>
+      </section>}
+
+      {error && <section className="error-card"><Icon name="warning"/><div><strong>{copy.stepFailed}</strong><p>{error}</p></div><button className="secondary-button" onClick={() => setView(inspection ? "ready" : "empty")}>{copy.back}</button></section>}
+
+      {result && <section className="home-group" aria-label={homeCopy.justFinished}>
+        <div className="home-group-head">
+          <span className="eyebrow">{homeCopy.justFinished}</span>
+          <button className="text-button" type="button" onClick={changeSource} disabled={isBusy}>{homeCopy.dismiss}</button>
+        </div>
+        {result && <section className="result-card">
+          <div className="result-hero"><span className="success-mark"><Icon name="check"/></span><div><span className="eyebrow">{copy.processCompleted}</span><h2>{result.embeddedVideoPath && !result.srtPath && !result.textPath ? exportCopy.embeddedReady : result.textPath && !result.srtPath ? sourceCopy.textReadySentence : result.textPath && result.srtPath ? sourceCopy.bothReadySentence : copy.srtReadySentence}</h2><p>{inspection?.filename}</p></div><div className="result-actions">{inspection && completedRequest && <button className="secondary-button" onClick={() => { void openSubtitleStudio({ inspection, request: completedRequest, result }); }}><Icon name="edit"/> {studioCopy.review}</button>}<button className="primary-button" onClick={() => window.sincro?.openOutput(result.outputDirectory)}><Icon name="folder"/> {copy.openFolder}</button></div></div>
+          <div className="metrics">
+            <div><span>{copy.totalTime}</span><strong>{formatDuration(result.elapsedMs)}</strong></div>
+            <div><span>{copy.subtitles}</span><strong>{result.srtPath || result.embeddedVideoPath ? result.cueCount : "—"}</strong></div>
+            <div><span>{copy.words}</span><strong>{result.wordCount.toLocaleString(numberLocale(uiLanguage))}</strong></div>
+            <div><span>{copy.peakVram}</span><strong>{result.peakVramMiB === null ? "—" : `${Math.round(result.peakVramMiB)} MiB`}</strong></div>
+            <div><span>{copy.outsideSpeech}</span><strong>{result.wordsOutsideSpeech ?? "—"}</strong></div>
+            <div><span>{copy.cost}</span><strong>${result.estimatedCostUsd.toFixed(4)}</strong></div>
+          </div>
+          {/**
+            * Lo que salió de traducir, idioma por idioma.
+            *
+            * Sale de `translationOutcomesOf`, que es la única función que sabe leer las dos formas:
+            * un resultado guardado antes de P1-05 no trae la lista y de sus campos en singular se
+            * deriva una de un solo elemento, así que una tarjeta de hace un mes se sigue viendo.
+            *
+            * **Los que salieron y los que no se enseñan a la vez.** Enseñar sólo el fallo haría creer
+            * que se perdió la tanda entera —y quien lo cree cancela lo que sí estaba bien—, y enseñar
+            * sólo el éxito escondería que falta un archivo que alguien va a entregar.
+            */}
+          {(() => {
+            const outcomes = translationOutcomesOf(result);
+            if (outcomes.length === 0) return null;
+            const delivered = outcomes.filter((outcome) => outcome.failure === null);
+            const failed = outcomes.filter((outcome) => outcome.failure !== null);
+            return <>
+              {delivered.length > 0 && <div className="translation-result-note">
+                <Icon name="check"/>
+                <span>
+                  <strong>{translationCopy.translatedOutput} · {counted(uiLanguage, delivered.length, translationTargetsCopy.selectedCount).replace("{count}", String(delivered.length))}</strong>
+                  <small>{translationCopy.originalPreserved}</small>
+                  <ul className="translation-result-languages">
+                    {/* La posición entra en la clave porque la lista guardada no se saneó por
+                        idiomas repetidos: el tope y los repetidos limitan lo que se PIDE, no lo que
+                        ya ocurrió, y recortar aquí escondería un archivo que está en el disco. */}
+                    {delivered.map((outcome, position) => <li key={`${outcome.targetLanguage}-${position}`}>
+                      {translationTargetLabel(translationLanguageOptions, outcome.targetLanguage)} · {outcome.model?.split("/").pop() ?? translationCopy.translationTime} · {formatDuration(outcome.elapsedMs)}{outcome.fallbackReason ? ` · ${translationCopy.fallbackUsed}: ${outcome.fallbackReason}` : ""}
+                    </li>)}
+                  </ul>
+                </span>
+              </div>}
+              {failed.length > 0 && <div className="warning-note">
+                <Icon name="warning"/>
+                <span>
+                  {/* El titular sólo aparece cuando salió algo, porque es lo que dice esa frase: que
+                      los que sí salieron están en la carpeta. Sin ninguno, la lista habla sola y no
+                      se promete una carpeta con traducciones que no existen. */}
+                  {delivered.length > 0 && <strong>{counted(uiLanguage, failed.length, translationTargetsCopy.partialResult).replace("{count}", String(failed.length))}</strong>}
+                  <ul className="translation-result-languages">
+                    {failed.map((outcome, position) => {
+                      const name = translationTargetLabel(translationLanguageOptions, outcome.targetLanguage);
+                      /**
+                       * Con un código conocido se enseña el texto de `error-i18n`, que dice qué pasó
+                       * **y qué hacer**; sin él queda el aviso genérico, que al menos nombra el
+                       * idioma en vez de dejar una etiqueta técnica en pantalla (D-091).
+                       */
+                      return <li key={`${outcome.targetLanguage}-${position}`}>{isDesktopErrorCode(outcome.failure)
+                        ? `${name} · ${ERROR_UI_COPY[uiLanguage][outcome.failure]}`
+                        : translationTargetsCopy.languageFailed.replace("{language}", name)}</li>;
+                    })}
+                  </ul>
+                </span>
+              </div>}
+            </>;
+          })()}
+          {result.embeddedVideoPath && <div className="translation-result-note"><Icon name="check"/><span><strong>{exportCopy.embeddedReady}</strong><small>{exportCopy.embeddedReadyHint}</small></span></div>}
+          {result.warningCount > 0 && <div className="warning-note"><Icon name="warning"/><span><strong>{result.warningCount} {counted(uiLanguage, result.warningCount, copy.reviewPoints)}</strong><small>{copy.reviewHint}</small></span></div>}
+          {/* Con qué se hizo. Está aquí, en la pantalla que se mira al terminar, y no sólo dentro
+              del `.qa.json`: un usuario que eligió calidad máxima y recibió parte del texto en
+              precisión reducida tiene que enterarse sin abrir un archivo JSON. Cuando coincide con
+              lo pedido es una línea neutra; cuando no, es un aviso.
+
+              La lista vacía **también** se pinta, y como aviso. Antes el bloque entero desaparecía,
+              así que un trabajo que no declaró ninguna precisión —un fallo aguas arriba— se veía
+              exactamente igual que uno que no se degradó: un dato ausente no puede parecerse a un
+              «todo bien». */}
+          {(() => {
+            const note = transcriptionPrecisionNote(result);
+            if (!note) return null;
+            const alerta = note.differs || note.missing;
+            return <div className={alerta ? "warning-note" : "translation-result-note"}>
+              <Icon name={alerta ? "warning" : "check"}/>
+              <span>
+                <strong>{precisionCopy.usedLabel}{note.missing ? "" : ` · ${note.used}`}</strong>
+                <small>{note.missing
+                  ? precisionCopy.usedMissing
+                  : note.differs
+                    ? fillPrecisionSentence(precisionCopy.usedDiffers, { requested: note.requested, used: note.used })
+                    : transcriptionModelLabel("local")}</small>
+                {note.unknownFragments > 0 && <small>{fillPrecisionSentence(precisionCopy.usedUnknown, { n: note.unknownFragments })}</small>}
+              </span>
+            </div>;
+          })()}
+        </section>}
+      </section>}
+
+      {showDraft && inspection && <section className="home-draft">
+        <Icon name="file"/>
+        <div><span className="eyebrow">{homeCopy.draftTitle}</span><strong>{fileStem(inspection.filename)}</strong></div>
+        <button className="secondary-button" type="button" onClick={changeSource}>{homeCopy.draftDiscard}</button>
+        <button className="primary-button" type="button" onClick={() => setScreen("create")}>{homeCopy.draftContinue}</button>
+      </section>}
+
+      {queue.length > 0 && <div className="home-queue-bar">
+        <span>{queue.length} {counted(uiLanguage, queue.length, queueCopy.files)} · {formatDuration(queueMaterialMs)}</span>
+        <button className="secondary-button" type="button" onClick={() => { void chooseQueueMedia(); }} disabled={isBusy}><Icon name="folder"/> {queueCopy.addFiles}</button>
+        {!queueRunning && runnableQueueCount > 0 && <button className="primary-button" type="button" onClick={() => { void runQueue(); }} disabled={!desktopAvailable || isBusy}><Icon name="spark"/> {queueCounts.completed > 0 || queueCounts.failed > 0 || queueCounts.paused > 0 ? queueCopy.resumeQueue : queueCopy.startQueue}</button>}
+      </div>}
+
+      {queueGroups.waiting.length > 0 && <section className="home-group" aria-label={homeCopy.waiting}>
+        <div className="home-group-head"><span className="eyebrow">{homeCopy.waiting}</span><small>{queueGroups.waiting.length}</small></div>
+        <QueueList items={queueGroups.waiting} {...queueListProps}/>
+      </section>}
+
+      {queueGroups.failed.length > 0 && <section className="home-group" aria-label={homeCopy.withErrors}>
+        <div className="home-group-head"><span className="eyebrow">{homeCopy.withErrors}</span><small>{queueGroups.failed.length}</small></div>
+        <QueueList items={queueGroups.failed} {...queueListProps}/>
+      </section>}
+
+      {queueGroups.finished.length > 0 && <section className="home-group" aria-label={homeCopy.finished}>
+        <div className="home-group-head">
+          <span className="eyebrow">{homeCopy.finished}</span>
+          <small>{queueGroups.finished.length}</small>
+          <div className="home-group-actions">
+            {queueWithFailedTranslations.length > 0 && <button
+              className="secondary-button"
+              type="button"
+              onClick={requeueFailedTranslationItems}
+              disabled={queueRunning}
+              title={queueCopy.retryFailedHint}
+            ><Icon name="spark"/> {queueCopy.retryFailedTranslations}</button>}
+            {queueCounts.completed > 0 && <button className="secondary-button" type="button" onClick={clearCompletedQueueItems} disabled={queueRunning}>{queueCopy.clearCompleted}</button>}
+          </div>
+        </div>
+        <QueueList items={queueGroups.finished} {...queueListProps}/>
+      </section>}
+
+      {homeIsEmpty && <>
+        <section className="page-heading home-hero">
+          <div><span className="eyebrow">{copy.createSubtitlesEyebrow}</span><h1>{copy.heroTitle}</h1><p>{copy.heroIntro}</p></div>
+        </section>
+        {dropCard}
+      </>}
+
+      <p className={`home-privacy ${provider === "azure" ? "cloud" : ""}`}>
+        <Icon name={provider === "azure" ? "spark" : "lock"}/>
+        <strong>{provider === "azure" ? azureCopy.cloudPrivacyTitle : copy.privateByDesign}</strong>
+        <span>{provider === "azure" ? azureCopy.cloudPrivacyBody : copy.audioStaysLocal}</span>
+      </p>
+    </main> : <main className="create">
+      <section className="page-heading">
+        <div><span className="eyebrow">{copy.newProject}</span><h1>{copy.heroTitle}</h1><p>{copy.heroIntro}</p></div>
+        {inspection && <button className="text-button" onClick={changeSource} disabled={isBusy}>{sourceCopy.changeSource}</button>}
+      </section>
+
+      {error && <section className="error-card"><Icon name="warning"/><div><strong>{copy.stepFailed}</strong><p>{error}</p></div><button className="secondary-button" onClick={() => setView(inspection ? "ready" : "empty")}>{copy.back}</button></section>}
+
+      {!inspection && dropCard}
+
+      {inspection && <div className="configuration-grid">
           <section className="panel file-panel">
             <div className="section-label"><span>01</span> {inspection.sourceType === "url" ? sourceCopy.selectedLink : inspection.sourceType === "recording" ? recordingCopy.selectedRecording : copy.selectedFile}</div>
             <div className="file-summary">
@@ -2410,171 +2728,7 @@ export function App() {
             {!desktopAvailable && <small className="preview-hint">{copy.webPreviewHint}</small>}
           </section>}
         </div>}
-
-        {view === "running" && progress && <section className="process-card">
-          <div className="process-head"><div><span className="pulse"/><div><h2>{activeQueueItem ? fileStem(activeQueueItem.inspection.filename) : processingProvider === "azure" ? copy.cloudProcessing : copy.processingLocally}</h2><p>{progress.detail}</p></div></div><strong>{Math.round(progress.fraction * 100)}%</strong></div>
-          <div className="progress-track"><i style={{ width: `${progress.fraction * 100}%` }}/></div>
-          <div className="stage-line" style={{ gridTemplateColumns: `repeat(${displayStageIds.length}, 1fr)` }}>{displayStageIds.map((stage, index) => <div className={`${index < activeStage ? "done" : ""} ${index === activeStage ? "current" : ""}`} key={stage}><span>{index < activeStage ? <Icon name="check"/> : index + 1}</span><small>{stageLabel(uiLanguage, stage)}</small></div>)}</div>
-          {/**
-            * Por qué idioma va la traducción y cuáles quedan detrás.
-            *
-            * Con cuatro idiomas, «Traduciendo subtítulos» a secas no dice nada de lo que el usuario
-            * quiere saber cuando se plantea cancelar: si el que le importaba ya salió, cancelar es
-            * barato; si va el segundo de cuatro, no.
-            *
-            * **El orden de ejecución no es el de la lista**, porque los idiomas se agrupan por modelo
-            * para cargarlo una sola vez. Por eso el estado no se deduce de la posición —eso daba por
-            * hecho un idioma sin empezar, y por pendiente uno ya traducido— sino de cuáles ha
-            * nombrado el avance: el que suena ahora va en marcha, los que sonaron antes están hechos,
-            * y del resto no se afirma nada.
-            *
-            * **Lo que sigue sin saberse aquí es si alguno falló.** El desenlace real llega en la
-            * tarjeta de resultado, que lee `translations`. Cerrar ese hueco pide un evento de avance
-            * con el fallo dentro, y ese contrato vive en `contracts.ts`.
-            */}
-          {progress.stage === "translating" && processingTranslationTargets.length > 0 && (() => {
-            const running = translationLanguageInProgress(progress.detail, processingTranslationTargets);
-            const runningLanguage = running < 0 ? null : processingTranslationTargets[running] ?? null;
-            // Se acumula aquí y no en un efecto porque es una lectura del avance que ya tenemos
-            // delante; un efecto llegaría un repintado tarde y enseñaría el estado anterior.
-            const memoria = translationLanguagesSeenRef.current;
-            const jobId = activeQueueItem?.id ?? null;
-            if (memoria.jobId !== jobId) { memoria.jobId = jobId; memoria.seen = new Set(); }
-            if (runningLanguage) memoria.seen.add(runningLanguage);
-            const translationLanguagesSeen = memoria.seen;
-            return <div className="translation-progress">
-              {/* La frase va aparte y es la única que se anuncia: la lista entera repetida en cada
-                  aviso de avance dejaría a un lector de pantalla hablando sin parar. */}
-              {runningLanguage && <p className="translation-progress-now" aria-live="polite">
-                {translationTargetsCopy.translatingLanguage.replace(
-                  "{language}",
-                  translationTargetLabel(translationLanguageOptions, runningLanguage)
-                )}
-              </p>}
-              <div className="translation-progress-list" role="list">
-                {processingTranslationTargets.map((target, index) => {
-                  const name = translationTargetLabel(translationLanguageOptions, target);
-                  const state = target === runningLanguage
-                    ? "current"
-                    : translationLanguagesSeen.has(target) ? "done" : "pending";
-                  const sentence = state === "current"
-                    ? translationTargetsCopy.translatingLanguage.replace("{language}", name)
-                    : state === "done"
-                      ? translationTargetsCopy.languageDone.replace("{language}", name)
-                      : name;
-                  return <span
-                    className={`translation-progress-item ${state}`}
-                    role="listitem"
-                    aria-label={sentence}
-                    title={sentence}
-                    key={target}
-                  ><Icon name={state === "done" ? "check" : state === "current" ? "spark" : "clock"}/><span>{name}</span></span>;
-                })}
-              </div>
-            </div>;
-          })()}
-          <div className="process-foot"><span><Icon name="clock"/> {formatDuration(progress.elapsedMs)} {copy.elapsed}</span><button className="secondary-button" onClick={() => { void (queueRunning ? stopQueue() : cancelJob()); }}>{queueRunning ? queueCopy.stopQueue : copy.cancel}</button></div>
-        </section>}
-
-        {result && <section className="result-card">
-          <div className="result-hero"><span className="success-mark"><Icon name="check"/></span><div><span className="eyebrow">{copy.processCompleted}</span><h2>{result.embeddedVideoPath && !result.srtPath && !result.textPath ? exportCopy.embeddedReady : result.textPath && !result.srtPath ? sourceCopy.textReadySentence : result.textPath && result.srtPath ? sourceCopy.bothReadySentence : copy.srtReadySentence}</h2><p>{inspection?.filename}</p></div><div className="result-actions">{inspection && completedRequest && <button className="secondary-button" onClick={() => { void openSubtitleStudio({ inspection, request: completedRequest, result }); }}><Icon name="edit"/> {studioCopy.review}</button>}<button className="primary-button" onClick={() => window.sincro?.openOutput(result.outputDirectory)}><Icon name="folder"/> {copy.openFolder}</button></div></div>
-          <div className="metrics">
-            <div><span>{copy.totalTime}</span><strong>{formatDuration(result.elapsedMs)}</strong></div>
-            <div><span>{copy.subtitles}</span><strong>{result.srtPath || result.embeddedVideoPath ? result.cueCount : "—"}</strong></div>
-            <div><span>{copy.words}</span><strong>{result.wordCount.toLocaleString(numberLocale(uiLanguage))}</strong></div>
-            <div><span>{copy.peakVram}</span><strong>{result.peakVramMiB === null ? "—" : `${Math.round(result.peakVramMiB)} MiB`}</strong></div>
-            <div><span>{copy.outsideSpeech}</span><strong>{result.wordsOutsideSpeech ?? "—"}</strong></div>
-            <div><span>{copy.cost}</span><strong>${result.estimatedCostUsd.toFixed(4)}</strong></div>
-          </div>
-          {/**
-            * Lo que salió de traducir, idioma por idioma.
-            *
-            * Sale de `translationOutcomesOf`, que es la única función que sabe leer las dos formas:
-            * un resultado guardado antes de P1-05 no trae la lista y de sus campos en singular se
-            * deriva una de un solo elemento, así que una tarjeta de hace un mes se sigue viendo.
-            *
-            * **Los que salieron y los que no se enseñan a la vez.** Enseñar sólo el fallo haría creer
-            * que se perdió la tanda entera —y quien lo cree cancela lo que sí estaba bien—, y enseñar
-            * sólo el éxito escondería que falta un archivo que alguien va a entregar.
-            */}
-          {(() => {
-            const outcomes = translationOutcomesOf(result);
-            if (outcomes.length === 0) return null;
-            const delivered = outcomes.filter((outcome) => outcome.failure === null);
-            const failed = outcomes.filter((outcome) => outcome.failure !== null);
-            return <>
-              {delivered.length > 0 && <div className="translation-result-note">
-                <Icon name="check"/>
-                <span>
-                  <strong>{translationCopy.translatedOutput} · {counted(uiLanguage, delivered.length, translationTargetsCopy.selectedCount).replace("{count}", String(delivered.length))}</strong>
-                  <small>{translationCopy.originalPreserved}</small>
-                  <ul className="translation-result-languages">
-                    {/* La posición entra en la clave porque la lista guardada no se saneó por
-                        idiomas repetidos: el tope y los repetidos limitan lo que se PIDE, no lo que
-                        ya ocurrió, y recortar aquí escondería un archivo que está en el disco. */}
-                    {delivered.map((outcome, position) => <li key={`${outcome.targetLanguage}-${position}`}>
-                      {translationTargetLabel(translationLanguageOptions, outcome.targetLanguage)} · {outcome.model?.split("/").pop() ?? translationCopy.translationTime} · {formatDuration(outcome.elapsedMs)}{outcome.fallbackReason ? ` · ${translationCopy.fallbackUsed}: ${outcome.fallbackReason}` : ""}
-                    </li>)}
-                  </ul>
-                </span>
-              </div>}
-              {failed.length > 0 && <div className="warning-note">
-                <Icon name="warning"/>
-                <span>
-                  {/* El titular sólo aparece cuando salió algo, porque es lo que dice esa frase: que
-                      los que sí salieron están en la carpeta. Sin ninguno, la lista habla sola y no
-                      se promete una carpeta con traducciones que no existen. */}
-                  {delivered.length > 0 && <strong>{counted(uiLanguage, failed.length, translationTargetsCopy.partialResult).replace("{count}", String(failed.length))}</strong>}
-                  <ul className="translation-result-languages">
-                    {failed.map((outcome, position) => {
-                      const name = translationTargetLabel(translationLanguageOptions, outcome.targetLanguage);
-                      /**
-                       * Con un código conocido se enseña el texto de `error-i18n`, que dice qué pasó
-                       * **y qué hacer**; sin él queda el aviso genérico, que al menos nombra el
-                       * idioma en vez de dejar una etiqueta técnica en pantalla (D-091).
-                       */
-                      return <li key={`${outcome.targetLanguage}-${position}`}>{isDesktopErrorCode(outcome.failure)
-                        ? `${name} · ${ERROR_UI_COPY[uiLanguage][outcome.failure]}`
-                        : translationTargetsCopy.languageFailed.replace("{language}", name)}</li>;
-                    })}
-                  </ul>
-                </span>
-              </div>}
-            </>;
-          })()}
-          {result.embeddedVideoPath && <div className="translation-result-note"><Icon name="check"/><span><strong>{exportCopy.embeddedReady}</strong><small>{exportCopy.embeddedReadyHint}</small></span></div>}
-          {result.warningCount > 0 && <div className="warning-note"><Icon name="warning"/><span><strong>{result.warningCount} {counted(uiLanguage, result.warningCount, copy.reviewPoints)}</strong><small>{copy.reviewHint}</small></span></div>}
-          {/* Con qué se hizo. Está aquí, en la pantalla que se mira al terminar, y no sólo dentro
-              del `.qa.json`: un usuario que eligió calidad máxima y recibió parte del texto en
-              precisión reducida tiene que enterarse sin abrir un archivo JSON. Cuando coincide con
-              lo pedido es una línea neutra; cuando no, es un aviso.
-
-              La lista vacía **también** se pinta, y como aviso. Antes el bloque entero desaparecía,
-              así que un trabajo que no declaró ninguna precisión —un fallo aguas arriba— se veía
-              exactamente igual que uno que no se degradó: un dato ausente no puede parecerse a un
-              «todo bien». */}
-          {(() => {
-            const note = transcriptionPrecisionNote(result);
-            if (!note) return null;
-            const alerta = note.differs || note.missing;
-            return <div className={alerta ? "warning-note" : "translation-result-note"}>
-              <Icon name={alerta ? "warning" : "check"}/>
-              <span>
-                <strong>{precisionCopy.usedLabel}{note.missing ? "" : ` · ${note.used}`}</strong>
-                <small>{note.missing
-                  ? precisionCopy.usedMissing
-                  : note.differs
-                    ? fillPrecisionSentence(precisionCopy.usedDiffers, { requested: note.requested, used: note.used })
-                    : transcriptionModelLabel("local")}</small>
-                {note.unknownFragments > 0 && <small>{fillPrecisionSentence(precisionCopy.usedUnknown, { n: note.unknownFragments })}</small>}
-              </span>
-            </div>;
-          })()}
-        </section>}
-
-        {error && <section className="error-card"><Icon name="warning"/><div><strong>{copy.stepFailed}</strong><p>{error}</p></div><button className="secondary-button" onClick={() => setView(inspection ? "ready" : "empty")}>{copy.back}</button></section>}
-      </main>
-    </div>
+    </main>}
     {studioTarget && studioLoading && <div className="studio-shell studio-loading" role="dialog" aria-modal="true"><span className="pulse"/><strong>{studioCopy.loading}</strong></div>}
     {studioTarget && !studioLoading && studioError && <div className="studio-shell studio-loading studio-load-error" role="dialog" aria-modal="true"><Icon name="warning"/><strong>{copy.stepFailed}</strong><p>{studioError}</p><button className="primary-button" type="button" onClick={closeSubtitleStudio}>{studioCopy.close}</button></div>}
     {studioTarget && studioDocument && <SubtitleStudio

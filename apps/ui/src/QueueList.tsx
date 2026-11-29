@@ -2,6 +2,9 @@ import type { ReactElement } from "react";
 import type { StartLocalJobRequest } from "../../desktop/src/contracts.js";
 import { DEFAULT_TRANSCRIPTION_PRECISION } from "../../../packages/provider-contracts/src/index.js";
 import { Icon } from "./icons.js";
+import type { HomeUiCopy } from "./home-i18n.js";
+import type { UiLanguage } from "./i18n.js";
+import { counted } from "./plural.js";
 import { fillPrecisionSentence, type PrecisionCopy } from "./precision-i18n.js";
 import { fileStem, formatDuration, transcriptionPrecisionNote } from "./presentation.js";
 import { hasFailedTranslations, type ExportQueueItem } from "./queue.js";
@@ -38,6 +41,15 @@ export interface QueueListProps {
   /** `audioChannelCopy.channel`: la palabra «canal» en el idioma de la interfaz. */
   channelLabel: string;
   precisionCopy: PrecisionCopy;
+  /** Los textos del Inicio: hoy sólo «N bloques guardados». */
+  homeCopy: HomeUiCopy;
+  language: UiLanguage;
+  /**
+   * Bloques guardados por fila, de `job:recoverable` (D-100). Una fila que no está aquí no dice nada:
+   * no saberlo no es lo mismo que tener cero, y escribir «0 guardados» de un trabajo de Azure sería
+   * falso.
+   */
+  savedBlocks?: Readonly<Record<string, number>>;
   /** Hay algo en marcha que impide tocar esta fila. */
   busy: boolean;
   queueRunning: boolean;
@@ -61,7 +73,13 @@ export function translationTargetsSummary(request: StartLocalJobRequest): string
 }
 
 export function QueueList(props: QueueListProps): ReactElement {
-  const { copy, queueCopy, precisionCopy, channelLabel, reviewLabel, busy, queueRunning } = props;
+  const { copy, queueCopy, precisionCopy, channelLabel, reviewLabel, busy, queueRunning, homeCopy, language } = props;
+  /** «En pausa · 9 bloques guardados»: lo que sobrevive, junto al estado que lo hace importar. */
+  const savedSuffix = (item: ExportQueueItem): string => {
+    const saved = props.savedBlocks?.[item.id];
+    if (saved === undefined || saved <= 0 || (item.status !== "paused" && item.status !== "failed")) return "";
+    return ` · ${saved} ${counted(language, saved, homeCopy.savedBlocks)}`;
+  };
   return <div className="queue-list">
     {/* La fila terminada a la que le faltan idiomas se marca con `incomplete`: sin clase propia,
         `.queue-item.completed .queue-state` la pintaba blanco sobre verde y el aviso se leía como
@@ -112,15 +130,18 @@ export function QueueList(props: QueueListProps): ReactElement {
         className={`queue-status${item.status === "paused" ? " paused" : ""}`}
         {...(item.status === "paused" ? { title: queueCopy.pausedHint } : {})}
       >{item.status === "pending" ? queueCopy.pending
-        : item.status === "paused" ? queueCopy.paused
+        : item.status === "paused" ? `${queueCopy.paused}${savedSuffix(item)}`
         : item.status === "running" ? `${queueCopy.running} ${Math.round((item.progress?.fraction ?? 0) * 100)}%`
         : item.status === "completed"
           ? hasFailedTranslations(item.result) ? queueCopy.completedWithFailures : queueCopy.completed
-        : queueCopy.failed}</span>
+        : `${queueCopy.failed}${savedSuffix(item)}`}</span>
+      {/* Las acciones que se hacen al ver la fila llevan texto; las de mantenimiento —editar y
+          quitar—, sólo icono con su `title`. Es la jerarquía del Inicio (D-101): lo que importa al
+          leer «terminado» es revisarlo, no editar su configuración. */}
       <div className="queue-item-actions">
-        {item.status === "completed" && item.result && <button type="button" onClick={() => props.onOpenFolder(item)} title={queueCopy.openFolder}><Icon name="folder"/></button>}
-        {item.status === "completed" && item.result && <button type="button" onClick={() => props.onReview(item)} disabled={busy} title={reviewLabel}><Icon name="edit"/></button>}
-        {item.status === "failed" && <button type="button" onClick={() => props.onRetry(item.id)} disabled={queueRunning} title={queueCopy.retry}><Icon name="spark"/></button>}
+        {item.status === "completed" && item.result && <button className="queue-action primary" type="button" onClick={() => props.onReview(item)} disabled={busy}>{reviewLabel}</button>}
+        {item.status === "completed" && item.result && <button className="queue-action" type="button" onClick={() => props.onOpenFolder(item)}>{queueCopy.openFolder}</button>}
+        {item.status === "failed" && <button className="queue-action primary" type="button" onClick={() => props.onRetry(item.id)} disabled={queueRunning}>{queueCopy.retry}</button>}
         {item.status !== "running" && <button type="button" onClick={() => props.onEdit(item)} disabled={busy} title={queueCopy.edit}><Icon name="edit"/></button>}
         {item.status !== "running" && <button type="button" onClick={() => props.onRemove(item.id)} disabled={queueRunning} title={queueCopy.remove}><Icon name="x"/></button>}
       </div>

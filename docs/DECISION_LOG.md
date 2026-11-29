@@ -731,6 +731,54 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-101 — El Inicio es la cola agrupada por estado, y el asistente pasa a «Nuevo proyecto»
+
+**Fecha:** 29 de noviembre de 2026. **Estado:** hecho, con pruebas y mirado en un navegador con la aplicación real sobre el puente falso de las pruebas; falta recorrerlo dentro de Electron con trabajos de verdad.
+
+### Lo que se eligió
+
+De las propuestas de diseño de agosto y noviembre, el usuario eligió **la C** para el inicio: una sola columna, sin paneles, con el trabajo agrupado por **estado** y cada fila con su acción pegada. Hasta aquí la pantalla principal era un asistente en un carril oscuro de cuatro pasos, y la cola, una tarjeta más dentro de él.
+
+### Cómo quedó
+
+- **Dos pantallas y una barra.** `screen` decide si se ve el Inicio o «Nuevo proyecto». La máquina de estados del trabajo (`view`) **no cambia**: esto sólo decide dónde se mira. La barra de arriba es de las dos: identidad, el motor cuando falta y, mientras algo corre, velocidad, memoria del motor y lo que queda.
+- **El Inicio** tiene, en orden: el aviso de «antes de transcribir» cuando faltan motor o modelos; **Ahora mismo** (`RunningCard`), para el trabajo suelto y para el de la cola; **Acaba de terminar**, con la tarjeta de resultado de siempre; el proyecto a medio preparar, si se volvió sin crearlo; y los grupos **Esperando**, **No terminaron** y **Terminados**.
+- **«Nuevo proyecto»** es el asistente de siempre —archivo, motor, ajustes, crear o encolar— dentro del armazón nuevo, con «Inicio» para volver. Crear o encolar devuelven al Inicio, que es donde se mira lo que corre. Elegir un medio en el Inicio vacío lleva aquí con él cargado.
+- **Mientras algo corre no se puede empezar otro proyecto**, por lo mismo que antes no se podía elegir otro archivo: hay una sola máquina de estados del trabajo, y empezar a inspeccionar otro medio pisaría la del que corre. El botón lo dice en su `title`.
+
+### Decisiones que no son gratuitas
+
+1. **La fila que se enseña en «Ahora mismo» sale de los grupos, y sólo ésa.** `exportQueueGroups` recibe el id que de verdad está arriba. La primera versión excluía cualquier fila «corriendo», y en la previsualización la cabecera decía «6 archivos» con cinco en pantalla: la sexta era una fila corriendo sin trabajo detrás. En la aplicación no debería existir —`job-store` la devuelve a pendiente al cargar—, pero si alguna vez existe tiene que verse.
+2. **«N bloques guardados» sólo junto a pausados y fallidos**, de `job:recoverable` (D-100). Una fila sin dato no dice nada: no saberlo no es tener cero, y «0 guardados» en un trabajo de Azure sería falso. En la tarjeta de lo que corre, «puedes cerrar el programa» sólo sale con algún bloque guardado: al empezar el primero, cerrar sí perdería lo hecho.
+3. **«Motor local listo» no vuelve a la barra.** Se retiró antes de la línea base por redundante y lo sigue siendo. La barra enseña el motor **sólo cuando falta**, que es cuando informa, y se ve también desde «Nuevo proyecto», donde el aviso del Inicio no está.
+4. **Las acciones que se hacen al ver una fila llevan texto** —Revisar, Abrir carpeta, Reintentar—; las de mantenimiento, sólo icono. Y las filas pasan de nombres a 10 px y detalles a 8 px a 16 y 12: era el mismo problema de tamaño que tiene el editor.
+5. **Lo nuevo se pinta sólo con variables** (`--ground`, `--surface`, `--warn`, `--error-text`…), definidas una vez por tema. Una regla sirve a los dos temas, en vez de una clara y otra oscura que pueden separarse sin que nadie lo note, que es como se colaron los veinte colores de D-092.
+
+### Sobre el primer uso
+
+**Esto no es el onboarding de P1-07**, que sigue esperando decisión. Pero la C quitaba los cuatro pasos numerados, que eran la única guía para quien abre el programa por primera vez, y dejar el Inicio vacío habría sido peor que antes. Con la cola vacía, el Inicio enseña el título, la tarjeta de soltar archivo y, si faltan motor o modelos, el aviso con «Ir a Modelos», que abre Configuración en esa pestaña. Es lo mínimo que no deja a nadie delante de una pantalla en blanco.
+
+### Contraste, medido en la página viva
+
+Con el medidor de agosto —el que compone el fondo **empezando por el propio elemento**— sobre todo el texto del Inicio, en los dos temas:
+
+- `--muted` pasa de `#687067` (4,22:1 sobre el fondo) a `#5d645c` (5,03:1). Era uno de los dos defectos pendientes de agosto; el otro, `.rail-step small` a 3,57:1 sobre el paso activo, desaparece con el carril.
+- El texto de error de una fila fallida daba **3,11:1 en oscuro**: usaba un rojo pensado para el claro y no tenía regla oscura. Con las filas a 8 px nadie lo había medido. Ahora `--error-text`.
+- La entradilla del título (4,05:1) y la letra pequeña de la tarjeta de soltar archivo (**3,45:1 en oscuro**, sin regla propia) pasan a `--muted`.
+- Los botones verdes salían a 1,01:1: **falso positivo del medidor**, que no leía el degradado. Medido contra sus dos extremos, 5,90 y 7,65:1.
+
+Resultado: el Inicio con cola, 47 textos, peor 4,85:1 en oscuro; el Inicio vacío, 20 textos, peor 4,50:1 en claro —las pestañas inactivas, que D-092 dejó a propósito en el mínimo— y 5,90:1 en oscuro.
+
+### Cómo se comprobó
+
+`tests/home-render.test.ts` (7): los grupos no esconden filas; con todos los datos la tarjeta dice bloque, lo que queda y lo guardado en los nueve idiomas, y **sin ellos calla**; con cero bloques guardados no promete que se pueda cerrar; las plantillas conservan sus huecos. Cambiar `saved > 0` por `saved >= 0` pone dos en rojo. `ui-render-e2e` comprueba además que una fila en pausa dice sus bloques guardados y que ninguna otra se inventa un recuento. `home-i18n.ts` entra en `i18n:gaps` y en la prueba de cobertura.
+
+Y en un navegador: la aplicación real montada sobre el puente falso, con un `startLocalJob` que emite avisos con bloque, estimación y memoria. Pulsar «Reanudar cola» lleva el trabajo de «Esperando» a «Ahora mismo» y la tarjeta enseña «Alineando · Bloque 4 de 8 · quedan 14:21», la barra «8,4× tiempo real · Memoria del motor 5.214 MiB» y el pie «3 bloques guardados · puedes cerrar el programa». «Ir a Modelos» abre Configuración en Modelos.
+
+### Lo que no se comprobó
+
+Dentro de Electron con trabajos de verdad, arrastrar y soltar sobre el Inicio, y el recorrido entero con teclado y lector de pantalla.
+
 ## D-100 — Los números del rediseño tenían que existir antes que la pantalla que los enseña
 
 **Fecha:** 29 de noviembre de 2026. **Estado:** hecho y con pruebas; la interfaz que los pinta llega en las pasadas siguientes.
