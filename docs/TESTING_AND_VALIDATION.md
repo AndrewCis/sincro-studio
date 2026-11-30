@@ -14,7 +14,7 @@ pnpm build         PASS
 
 La ejecución completa tardó aproximadamente 25 segundos en el entorno auditado. Vite generó el bundle de producción correctamente.
 
-Estas pruebas no equivalen a ejecutar Cohere/Qwen/Hy-MT2 completos ni a consumir Azure. La suite diaria separa lógica reproducible de validaciones caras o dependientes de hardware/cuentas.
+Estas pruebas no equivalen a ejecutar Cohere/Qwen/Hy-MT3 completos ni a consumir Azure. La suite diaria separa lógica reproducible de validaciones caras o dependientes de hardware/cuentas.
 
 ## Cobertura TypeScript por archivo
 
@@ -319,6 +319,19 @@ Los 9 cues y la primera frase son los mismos que midió D-079 en agosto: el resu
 Los cinco modelos de este equipo los bajó Hugging Face, así que eso no decía nada de una instalación, cuyos modelos baja nuestro descargador con otra disposición. Se bajó con `fetchModel` un modelo público de prueba de 27 MiB y cargó sin red por las cuatro vías que usan los workers: `snapshot_download(local_files_only)`, `AutoTokenizer`, una clase concreta de tokenizador y `AutoModel` con pesos.
 
 ### Traducción ES→EN, RTX 3070
+
+Los cuatro traductores sobre los mismos 139 cues reales, el 30 de noviembre de 2026 (D-106), con Resolve abierto:
+
+```text
+Hy-MT3 7B int4   231 s  7.379 MiB pico de la tarjeta  1 cue repetido; la mejor traducción
+Hy-MT3 1.8B      151 s  6.144 MiB                     1 cue repetido; deja alguna palabra en español
+Hy-MT2 7B int4   291 s  7.895 MiB                     4 cues con el texto de otro
+Hy-MT2 1.8B      527 s  6.188 MiB                     ninguno; literal, con errores de sentido
+```
+
+Y `pnpm verify:glossary` con Hy-MT3 por el proveedor real, en calidad, rápido y automático, con el motor de desarrollo y con el instalado (`transformers` 5.24.1): los nombres protegidos sobreviven en los tres perfiles.
+
+Antes, con Hy-MT2 (julio de 2026):
 
 ```text
 Hy-MT2 7B int4        6.102 MiB pico; mejor contexto/tiempo verbal en muestra

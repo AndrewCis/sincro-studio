@@ -1,7 +1,8 @@
 # Cohere's model card reports torch 2.10 and transformers 5.4 as its tested stack.
 torch>=2.10,<2.11
 torchaudio==2.10.0
-transformers>=5.4,<6
+# Hy-MT3, el traductor desde D-106, pide 5.6 en su ficha. Probado con la 5.14.1 y la 5.24.1.
+transformers>=5.6,<6
 accelerate>=1.10,<2
 bitsandbytes>=0.50,<0.51
 huggingface-hub>=0.35

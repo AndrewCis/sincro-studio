@@ -12,8 +12,8 @@
  * «Cohere» lo copia cualquier traductor; «Casa Grande» se convierte en «Maison Grande».
  *
  *     pnpm verify:glossary            # perfil de compatibilidad (M2M100), el más rápido
- *     pnpm verify:glossary -- fast    # Hy-MT2 1.8B
- *     pnpm verify:glossary -- quality # Hy-MT2 7B cuantizado
+ *     pnpm verify:glossary -- fast    # Hy-MT3 1.8B
+ *     pnpm verify:glossary -- quality # Hy-MT3 7B cuantizado
  */
 
 import { mkdtemp, rm } from "node:fs/promises";
@@ -26,7 +26,11 @@ import {
 } from "../packages/platform-core/src/index.js";
 import { LocalTranslationProvider } from "../packages/providers/src/index.js";
 import { glossaryTranslationTerms, parseGlossary } from "../packages/subtitle-core/src/glossary.js";
-import type { LocalTranslationProfile, TranslationLanguage } from "../packages/translation-core/src/index.js";
+import {
+  LOCAL_TRANSLATION_PROFILES,
+  type LocalTranslationProfile,
+  type TranslationLanguage
+} from "../packages/translation-core/src/index.js";
 
 const GLOSARIO = ["Casa Grande → Casa Grande", "El Faro → El Faro", "Puente Nuevo → Puente Nuevo"].join("\n");
 
@@ -59,7 +63,15 @@ function porcentaje({ vivos, total }: { vivos: number; total: number }): string 
 }
 
 async function main(): Promise<number> {
-  const perfil = (process.argv[2] ?? "compatibility") as LocalTranslationProfile;
+  // `pnpm verify:glossary -- fast` le pasa también el `--` al script, y tomarlo por el perfil hacía
+  // que se probara otro modelo sin decirlo: salía «perfil: --» y traducía el que eligiera el
+  // automático. Por eso se salta y un perfil desconocido se rechaza en vez de adivinarse.
+  const argumento = process.argv.slice(2).find((valor) => valor !== "--") ?? "compatibility";
+  if (!(LOCAL_TRANSLATION_PROFILES as readonly string[]).includes(argumento)) {
+    console.error(`Perfil desconocido: «${argumento}». Usa uno de: ${LOCAL_TRANSLATION_PROFILES.join(", ")}.`);
+    return 2;
+  }
+  const perfil = argumento as LocalTranslationProfile;
   const pythonPath = await findPythonExecutable();
   if (!pythonPath) {
     console.error("No se encontró el motor local. Instálalo desde Configuración → Modelos.");
@@ -96,6 +108,7 @@ async function main(): Promise<number> {
             + `  (${cuenta.vivos}/${cuenta.total})`
             + `  reintentos: ${resultado.retriedCues ?? 0}`
             + `  ${(resultado.elapsedMs / 1000).toFixed(1)} s`
+            + `  ${resultado.model}`
         );
         console.log(`      ${resultado.translations[0]}`);
 

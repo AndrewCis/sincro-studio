@@ -25,7 +25,7 @@ import {
 } from "../apps/desktop/src/translation-targets.js";
 import { validateStartLocalJobRequest } from "../apps/desktop/src/validation.js";
 import { inspectMedia, resolveMediaBinary, runCommand, sidecarBinaryPath } from "../packages/media-core/src/index.js";
-import { HY_MT2_FAST_MODEL, type TranslationProgress } from "../packages/providers/src/index.js";
+import { HY_MT_FAST_MODEL, type TranslationProgress } from "../packages/providers/src/index.js";
 import { composeSubtitles, type CompositionResult, type SubtitleConfig } from "../packages/subtitle-core/src/index.js";
 import {
   transcriptionLocaleToTranslationLanguage,
@@ -586,7 +586,7 @@ test("pide tres idiomas y salen el original y los tres, cada archivo y cada pist
     assert.equal(final.translationTarget, "fr");
     assert.equal(final.translatedSrtPath, join(escenario.salida, "programa.fr.srt"));
     assert.equal(final.translationElapsedMs, 1_234);
-    assert.equal(final.translationModel, HY_MT2_FAST_MODEL);
+    assert.equal(final.translationModel, HY_MT_FAST_MODEL);
 
     // Y la cola guarda las tres y las devuelve enteras, que es lo que se verá mañana al abrir.
     const cola = abrirCola(escenario);
@@ -958,10 +958,10 @@ test("reanudar un idioma no toca el checkpoint del otro, y el del nombre antiguo
     await mkdir(anterior, { recursive: true });
     await writeFile(join(anterior, "translation-checkpoint.json"), `${JSON.stringify({
       schema_version: 2,
-      source_digest: digestFalso(textos, SOURCE_LANGUAGE, "fr", HY_MT2_FAST_MODEL),
+      source_digest: digestFalso(textos, SOURCE_LANGUAGE, "fr", HY_MT_FAST_MODEL),
       source_language: SOURCE_LANGUAGE,
       target_language: "fr",
-      model: HY_MT2_FAST_MODEL,
+      model: HY_MT_FAST_MODEL,
       backend: "hy-mt2",
       profile: "fast",
       translations: deAyer

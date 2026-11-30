@@ -37,7 +37,7 @@ El objetivo es **un solo repositorio y una sola aplicación con backends de cóm
 | Silero VAD | Portabilidad alta | Ejecutar en CPU o MPS y medir. |
 | Cohere Transcribe | Estructura lista, modelo sin validar | El worker ya resuelve el dispositivo; falta validar operaciones y calidad del modelo en MPS. |
 | Qwen Forced Aligner | Estructura lista, modelo sin validar | Igual que el anterior: carga y tensores siguen el backend resuelto, pero el alineador no se ha ejecutado en MPS. |
-| Hy-MT2/M2M100 | Parcial | Hoy cae a CPU sin NVIDIA; diseñar MPS. La ruta int4 usa bitsandbytes/CUDA y no debe asumirse compatible. |
+| Hy-MT3/M2M100 | Parcial | Hoy cae a CPU sin NVIDIA; diseñar MPS. La ruta int4 usa bitsandbytes/CUDA y no debe asumirse compatible. |
 | Métricas de memoria | Portado | `nvidia-smi` vive sólo en `platform-core`; la memoria unificada se declara como tal y no finge una cifra de VRAM libre. |
 | Resolve/Premiere | Parcial | Instaladores/rutas macOS y pruebas dentro de los hosts arm64. |
 | Lanzador `.exe` | No aplica | Sustituir por `.app` y DMG/ZIP firmado. |
@@ -108,8 +108,8 @@ Orden de riesgo:
 2. Qwen Forced Aligner en MPS con una muestra mínima.
 3. Cohere Transcribe en MPS con 30 s, 2 min y 10 min.
 4. Pipeline secuencial completo y liberación de memoria unificada.
-5. M2M100 y Hy-MT2 1.8B en MPS.
-6. Evaluar Hy-MT2 7B con una estrategia compatible con Apple; no trasladar automáticamente bitsandbytes int4.
+5. M2M100 y Hy-MT3 1.8B en MPS.
+6. Evaluar Hy-MT3 7B con una estrategia compatible con Apple; no trasladar automáticamente bitsandbytes int4.
 
 Medir:
 

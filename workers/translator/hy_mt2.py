@@ -1,4 +1,8 @@
-"""Pure helpers for contextual, structure-preserving Hy-MT2 subtitle translation."""
+"""Pure helpers for contextual, structure-preserving Hy-MT subtitle translation.
+
+El módulo se llama `hy_mt2` por el formato del pedido, que se escribió para Hy-MT2; desde D-106 el
+modelo es Hy-MT3, que lo entiende igual (139 de 139 cues en la prueba con la que se eligió).
+"""
 
 from __future__ import annotations
 
@@ -111,17 +115,17 @@ def parse_structured_translations(raw: str, expected_ids: Sequence[int]) -> list
     start = raw.find("[")
     end = raw.rfind("]")
     if start < 0 or end < start:
-        raise ValueError("Hy-MT2 no devolvió una lista JSON.")
+        raise ValueError("Hy-MT no devolvió una lista JSON.")
     value = json.loads(raw[start : end + 1])
     if not isinstance(value, list) or len(value) != len(expected_ids):
-        raise ValueError("Hy-MT2 devolvió una cantidad incorrecta de cues.")
+        raise ValueError("Hy-MT devolvió una cantidad incorrecta de cues.")
     translations: list[str] = []
     for expected_id, item in zip(expected_ids, value, strict=True):
         if not isinstance(item, dict) or item.get("id") != expected_id:
-            raise ValueError("Hy-MT2 alteró el orden o los identificadores de los cues.")
+            raise ValueError("Hy-MT alteró el orden o los identificadores de los cues.")
         text = item.get("text")
         if not isinstance(text, str) or not text.strip():
-            raise ValueError("Hy-MT2 devolvió un cue vacío.")
+            raise ValueError("Hy-MT devolvió un cue vacío.")
         translations.append(text.strip())
     return translations
 
@@ -129,8 +133,9 @@ def parse_structured_translations(raw: str, expected_ids: Sequence[int]) -> list
 def build_plain_prompt(text: str, source_language: str, target_language: str) -> str:
     """El pedido plano de un cue suelto, **sin contexto** (D-105).
 
-    Llevaba los cues vecinos como contexto, y con Hy-MT2-7B eso fue lo que rompió la traducción
-    medida el 29 de noviembre de 2026: primero el modelo copiaba los vecinos con su número
+    Llevaba los cues vecinos como contexto, y con Hy-MT2 eso fue lo que rompió la traducción
+    medida el 29 de noviembre de 2026 (con el 1.8B: el registro de esos trabajos dice que el 7B no
+    llegó a cargarse, por el fallo de la comprobación de disco que arregla D-106): primero el modelo copiaba los vecinos con su número
     —139 cues dieron un SRT de 542—; sin números, traducía el vecino en lugar del cue, o devolvía
     la propia instrucción de «no traducir esto». Para una sola frase el contexto no compensa: el
     pedido estructurado, que sí lo lleva, sigue siendo el camino normal, y éste sólo es su respaldo.
@@ -173,7 +178,7 @@ def clean_plain_translation(raw: str, source: str | None = None) -> str:
     if source is not None and not any(NUMBERED_LINE.match(line) for line in source.splitlines()):
         value = "\n".join(line for line in value.splitlines() if not NUMBERED_LINE.match(line)).strip()
     if not value:
-        raise ValueError("Hy-MT2 devolvió una traducción vacía.")
+        raise ValueError("Hy-MT devolvió una traducción vacía.")
     return value
 
 
@@ -207,4 +212,4 @@ def translate_single_plain(
     )
     if plausible_translation(text, translated):
         return translated
-    raise ValueError("Hy-MT2 no devolvió una traducción creíble de un cue.")
+    raise ValueError("Hy-MT no devolvió una traducción creíble de un cue.")

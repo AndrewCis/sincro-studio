@@ -540,7 +540,7 @@ async function assertPythonRuntimeReady(alternativa: string): Promise<void> {
  *
  * Qué modelo toca lo decide `translationModelChoices`, que pregunta al mismo selector que usará el
  * proveedor: con la memoria de ahora, que es la que habrá al traducir porque la transcripción suelta
- * la GPU antes. En automático vale cualquiera de los dos Hy-MT2 si el grande cabe, porque el
+ * la GPU antes. En automático vale cualquiera de los dos Hy-MT3 si el grande cabe, porque el
  * proveedor cae al pequeño cuando el grande falta.
  */
 async function assertTranslationModelsReady(request: ReturnType<typeof validateStartLocalJobRequest>): Promise<void> {

@@ -731,13 +731,69 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-106 — El traductor local pasa a Hy-MT3, y el 7B de Hy-MT2 llevaba tres días sin cargarse
+
+**Fecha:** 30 de noviembre de 2026. **Estado:** hecho, con pruebas; elegido midiendo los cuatro modelos sobre el mismo material, y probado por el proveedor real con el motor de desarrollo y con el que se instala.
+
+### Por qué se miró
+
+Tencent publicó Hy-MT3 el 24 de noviembre de 2026: Apache 2.0, tres tamaños (1.8B, 7B y 30B-A3B), 102 idiomas y la misma arquitectura que Hy-MT2 (`hunyuan_v1_dense`). Juan preguntó si valía la pena cambiar.
+
+### Lo que salió antes de comparar: el 7B no se estaba usando
+
+Al preparar la comparación, Hy-MT2 7B dio «no está descargado» con sus 15 GB de pesos en el disco. Desde `huggingface_hub` 1.x, `snapshot_download(local_files_only=True)` lee la lista del repositorio que guarda la caché (`trees/<commit>.json`) y lanza `IncompleteSnapshotError` —subclase de `LocalEntryNotFoundError`— si falta **cualquier** archivo. A la caché de Hy-MT2 7B, bajada en julio, le faltaban 44: `train/`, el README y la licencia, 4,2 MB entre todos. `locate_on_disk` (D-099) lo tomó por un modelo ausente, y el perfil automático siguió con el 1.8B con su aviso de una línea.
+
+Pasó **desde el 26 de noviembre** y en todos los trabajos: los tres de esta máquina con traducción —los de D-104 y D-105— dicen `tencent/Hy-MT2-1.8B` en su `run.json`, aunque su registro empiece con «Preparando tencent/Hy-MT2-7B». Mientras tanto Configuración › Modelos decía «Listo para usar», porque `model-core` ya no cuenta la documentación que falta: las dos comprobaciones no coincidían.
+
+**Arreglo:** `locate_on_disk` ignora lo que la carga nunca lee —subcarpetas, `*.md`, licencias, `.gitattributes`, imágenes— y sigue exigiendo la configuración, el tokenizador y cada fragmento de pesos. Ningún modelo del catálogo guarda en una subcarpeta algo necesario para cargarlo (revisado con los siete en caché). La prueba reproduce la forma exacta de esa caché en un proceso aparte, con `huggingface_hub` de verdad, y con el código anterior falla.
+
+### La comparación
+
+Los mismos 139 subtítulos de D-105 —diez minutos de voz sobre el cacao—, de español a inglés, con el mismo pedido que la aplicación manda al worker, un modelo a la vez y con Resolve abierto (unos 2,4 GB de la tarjeta ya ocupados):
+
+| Modelo | Tiempo | Pico de la tarjeta | Subtítulos con el texto de otro | Cómo traduce |
+|---|---|---|---|---|
+| Hy-MT2 1.8B | 527 s | 6.188 MiB | ninguno | Literal y con errores de sentido: «la bolsa» → *the bag*, «salieron en PEPAS» → *They appeared on PEPAS*, «exportando pasta» → *pasta*. Pone mayúscula a cada subtítulo aunque la frase venga del anterior |
+| Hy-MT2 7B, 4 bits | 291 s | 7.895 MiB | **cuatro**: el 89 dice lo del 90, el 90 lo del 91, el 122 repite el 120, y el 121 y el 123 llevan la frase entera | — |
+| Hy-MT3 1.8B | 151 s | 6.144 MiB | uno (57-58) | Mejor sentido que Hy-MT2 1.8B, pero deja palabras en español (*fresh baba*, *per kilogram de cocoa*) |
+| Hy-MT3 7B, 4 bits | 231 s | 7.379 MiB | uno (el 58 repite el 59) | La mejor: *stock market*, *cocoa beans*, *cocoa paste*. Respeta la minúscula de la frase que sigue. Perdió un «cada año» |
+
+En los 24 subtítulos donde Hy-MT2 1.8B y Hy-MT3 7B más difieren, Hy-MT3 7B es claramente mejor en 13, Hy-MT2 1.8B en uno, y el resto empata. Es **un video y un par de idiomas**: basta para elegir entre estos cuatro, pero no es una evaluación lingüística.
+
+Decisión de Juan: **Hy-MT3 en los dos perfiles**.
+
+### El vicio que queda
+
+Hy-MT3 completa la frase que quedó partida entre dos subtítulos: el texto del siguiente se adelanta, y ése sale repetido o se lleva el del tercero. Pasa en uno de 139 con cada tamaño. No se toca aquí: la ficha de Hy-MT3 propone un pedido con «información de fondo» que podría ayudar, y eso se mide antes de cambiarlo.
+
+### Cómo quedó
+
+- `MODEL_CATALOG` y el proveedor apuntan a `tencent/Hy-MT3-7B` (14,0 GiB) y `tencent/Hy-MT3-1.8B` (3,35 GiB). Las constantes pierden el número de generación (`HY_MT_QUALITY_MODEL`, `HY_MT_FAST_MODEL`, `HY_MT_LANGUAGES`, `supportsHyMt`). Una prueba nueva amarra el catálogo y el proveedor: si se separan, la pantalla de Modelos descarga uno y el trabajo pide otro.
+- **El backend sigue llamándose `hy-mt2`**, igual que `hy_mt2.py`: nombran el formato del pedido —por bloques, en JSON y con contexto—, que Hy-MT3 entiende igual (139 de 139). Ese nombre viaja al worker y entra en la clave de los checkpoints, que además lleva el modelo: un checkpoint de Hy-MT2 no responde por Hy-MT3.
+- Avisos, etiquetas y ayudas de los perfiles en los ocho idiomas de la interfaz, con los tamaños nuevos (unos 14 GB y 3,4 GB). Los mensajes del worker sobre la cuantización nombran el modelo que se estaba cargando.
+- `transformers>=5.6,<6`, porque lo pide la ficha de Hy-MT3. El motor que se instala hoy trae la 5.24.1: nadie tiene que volver a bajarlo.
+- **Idiomas:** los 33 que iban a Hy-MT2 van a Hy-MT3, y todos están en su lista. Los 64 nuevos siguen en M2M100 hasta probarlos uno por uno. Para entonces, ojo: en Hy-MT3, `kk` y `mn` son el kazajo en alfabeto árabe y el mongol tradicional; los cirílicos son códigos nuevos (`kk-Cyrl`, `mn-Cyrl`). Con Hy-MT2 era igual, y nadie lo había mirado.
+- `pnpm verify:glossary -- fast` tomaba el `--` por el perfil y probaba otro modelo sin decirlo («perfil: --»). Ahora lo salta, rechaza un perfil desconocido e imprime el modelo de cada pasada.
+
+### Para quien ya instaló
+
+Quien tenga los Hy-MT2 descargados verá los Hy-MT3 como no descargados: la guarda previa (D-099) lo dice antes de empezar, y Configuración › Modelos los baja. Los Hy-MT2 se quedan en el disco —unos 19 GB— porque la aplicación no borra modelos por su cuenta. El cambio llega con el próximo instalador; la 0.2.0 sigue con Hy-MT2.
+
+### Cómo se comprobó
+
+- `pnpm check`, `lint`, `test` (1.125, 1 saltada), `test:python` (183) y `build`.
+- `pnpm verify:glossary` por el proveedor real: en calidad, rápido y automático con el motor de desarrollo (`transformers` 5.14.1), y en calidad y rápido con el que instaló `verify:engine` (5.24.1, bitsandbytes 0.50.2, torch 2.10 cu130). Los tres nombres del glosario sobreviven al inglés y al francés, con glosario y sin él, y el automático elige Hy-MT3 7B.
+- `inspectModelCatalog` sobre la caché: los dos Hy-MT3 «Listo para usar», con 3,35 y 13,99 GiB.
+
 ## D-105 — El cue suelto se traduce sin contexto: con él, Hy-MT2 copiaba o traducía a los vecinos
 
 **Fecha:** 29 de noviembre de 2026. **Estado:** hecho, con pruebas y **medido con el modelo real** en tres pasadas sobre el mismo material.
 
 ### El fallo
 
-La prueba real de D-104 —10 minutos de voz en español, traducción local al inglés con `tencent/Hy-MT2-7B`— devolvió un SRT inglés de **542 cues para 139**, con 1034 avisos. El primer cue decía «9: Carry out the transformation process. 10: Of those 500 thousand tons…»: texto de otros cues, con su número.
+La prueba real de D-104 —10 minutos de voz en español, traducción local al inglés con `tencent/Hy-MT2-1.8B`— devolvió un SRT inglés de **542 cues para 139**, con 1034 avisos. El primer cue decía «9: Carry out the transformation process. 10: Of those 500 thousand tons…»: texto de otros cues, con su número.
+
+**Corregido en D-106:** aquí decía `tencent/Hy-MT2-7B`, que es el que se pidió. No llegó a cargarse —la comprobación de disco lo daba por ausente— y las tres pasadas de esta decisión las hizo el 1.8B, como dice el `run.json` de cada trabajo.
 
 ### La causa
 
@@ -779,11 +835,11 @@ La aplicación compilada, arrancada con el puerto de depuración y manejada por 
 ### Lo que salió, y está arreglado
 
 1. **«Memoria del motor 0 MiB» con Cohere cargado en la tarjeta.** En Windows, con el controlador WDDM, `nvidia-smi --query-compute-apps=used_memory` devuelve `[N/A]` por proceso, y `parseNvidiaComputeAppsMiB` convertía «no hay cifra» en **0**. Su propio comentario decía que `null` es «no se sabe», nunca cero. Ahora devuelve `null` cuando hay procesos sin cifra, y lo que se enseña en vivo es la **memoria de la tarjeta entera** (`memory.used` de `--query-gpu`), que Windows sí da y que es la que decide si un trabajo cabe —la maqueta de la opción 4 ya decía «Memoria de la tarjeta»—. Se lee una vez por segundo y se rotula así: «Memoria de la tarjeta 5.993 / 8.192 MiB». El pico de cada trabajo sigue siendo el del proceso y el del propio motor: no cambia.
-2. **Traduciendo, la pantalla decía «quedan 0:02».** Y luego 0:05, 0:30… durante los diez minutos que tardó Hy-MT2-7B en 139 cues. La traducción ocupa un tramo fijo del final de la fracción y va a otro ritmo; el estimador seguía con el de la transcripción. `EstimateRestartPolicy` reinicia la medida al **entrar** en la traducción —una vez, no a cada idioma— además de con los bloques recuperados de D-100. Los primeros veinte segundos calla; después da el ritmo de traducir. Prueba con los números medidos.
+2. **Traduciendo, la pantalla decía «quedan 0:02».** Y luego 0:05, 0:30… durante los diez minutos que tardó Hy-MT2 en 139 cues —el 1.8B, aunque se pidió el 7B: ver D-106—. La traducción ocupa un tramo fijo del final de la fracción y va a otro ritmo; el estimador seguía con el de la transcripción. `EstimateRestartPolicy` reinicia la medida al **entrar** en la traducción —una vez, no a cada idioma— además de con los bloques recuperados de D-100. Los primeros veinte segundos calla; después da el ritmo de traducir. Prueba con los números medidos.
 
 ### Lo que salió y NO es del rediseño
 
-**La traducción local con Hy-MT2-7B entregó un SRT inglés roto**: 542 cues para 139 originales y 1034 avisos, con líneas como «9: Carry out the transformation process. 10: Of those…». La causa probable está en `workers/translator/hy_mt2.py`: cuando el lote JSON falla se recurre al pedido «plano», que lleva el contexto con números de línea, y el modelo los traduce también. Es un fallo del motor de traducción, anterior a este trabajo: **arreglado y medido en D-105**. El contrato 5 sí hizo lo suyo: el archivo volvió renombrado (`… - subtitulos.en.srt`) y alineado a la timeline.
+**La traducción local con Hy-MT2 entregó un SRT inglés roto** —con el 1.8B, aunque se pidió el 7B (D-106)—: 542 cues para 139 originales y 1034 avisos, con líneas como «9: Carry out the transformation process. 10: Of those…». La causa probable está en `workers/translator/hy_mt2.py`: cuando el lote JSON falla se recurre al pedido «plano», que lleva el contexto con números de línea, y el modelo los traduce también. Es un fallo del motor de traducción, anterior a este trabajo: **arreglado y medido en D-105**. El contrato 5 sí hizo lo suyo: el archivo volvió renombrado (`… - subtitulos.en.srt`) y alineado a la timeline.
 
 ### Comprobado, sin cambios
 

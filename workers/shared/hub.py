@@ -34,6 +34,13 @@ MODEL_NOT_DOWNLOADED = "model_not_downloaded"
 # `huggingface_hub` aquí: este módulo lo cargan también las pruebas, que no lo necesitan.
 _MISSING_FROM_CACHE = "LocalEntryNotFoundError"
 
+# Lo que un repositorio de modelo trae y la carga nunca lee: la ficha, la licencia, las imágenes de
+# la ficha y todo lo que vive en subcarpetas (`train/`, `imgs/`, `assets/`, `demo/`…). Ningún modelo
+# del catálogo pone en una subcarpeta algo que haga falta para cargarlo (revisado el 29 de noviembre
+# de 2026 con los siete en caché). `fnmatch` deja que `*` cruce barras, así que `*/*` es «cualquier
+# cosa dentro de una carpeta» a cualquier profundidad y nunca un archivo de la raíz.
+_NOT_NEEDED_TO_LOAD = ("*/*", "*.md", "LICENSE*", "NOTICE*", ".gitattributes", "*.png", "*.jpg", "*.jpeg", "*.gif")
+
 
 def is_missing_from_cache(error: BaseException) -> bool:
     """Si el fallo es «este modelo no está en el disco y no se puede ir a buscarlo»."""
@@ -57,10 +64,20 @@ def locate_on_disk(model_id: str) -> None:
     del commit, que es la disposición que deja tanto Hugging Face como el descargador de la
     aplicación (comprobado con los dos el 26 de noviembre de 2026). Si falta, lanza la excepción que
     `loading_from_disk` reconoce, así que se llama **dentro** de ese bloque.
+
+    **Sólo se exige lo que la carga lee.** Cuando el modelo lo bajó Hugging Face, la caché guarda
+    además la lista completa de archivos del repositorio (`trees/<commit>.json`), y desde
+    `huggingface_hub` 1.x `snapshot_download` sin red lanza `IncompleteSnapshotError` —una subclase
+    de `LocalEntryNotFoundError`— si falta **cualquiera**, aunque sea la ficha o un guion de
+    entrenamiento. Medido el 29 de noviembre de 2026: Hy-MT2 7B, bajado en julio con todos sus pesos
+    pero sin `train/`, el README ni la licencia (44 archivos, 4,2 MB), salía como «no descargado» y
+    el perfil automático traducía con el 1.8B sin que nadie lo supiera. Por eso se ignora lo que
+    lista `_NOT_NEEDED_TO_LOAD`; la configuración, el tokenizador y **cada fragmento de pesos** se
+    siguen exigiendo, y si falta uno el modelo sigue saliendo como no descargado.
     """
     from huggingface_hub import snapshot_download
 
-    snapshot_download(model_id, local_files_only=True)
+    snapshot_download(model_id, local_files_only=True, ignore_patterns=list(_NOT_NEEDED_TO_LOAD))
 
 
 def missing_model_message(model_id: str) -> str:

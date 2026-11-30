@@ -264,7 +264,7 @@ async function escribirTraduccion(
  * aritmética que nadie ejercita es la que enseña «93 %» durante media hora.
  *
  * **Puede retroceder, y es preferible a mentir.** Los idiomas se agrupan por modelo, así que con
- * `["en", "af", "fr"]` se traducen primero los dos que admite Hy-MT2 y después el que cae a M2M100.
+ * `["en", "af", "fr"]` se traducen primero los dos que se mandan a Hy-MT3 y después el que cae a M2M100.
  * Enseñar el idioma que se está traduciendo de verdad vale más que una barra monótona que no
  * corresponde a nada.
  *

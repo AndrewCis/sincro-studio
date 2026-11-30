@@ -7,8 +7,8 @@ import test from "node:test";
 import { DESKTOP_ERROR_CODES, errorCodeFromWorker } from "../apps/desktop/src/errors.js";
 import { LocalAsrProvider } from "../packages/providers/src/local.js";
 import {
-  HY_MT2_FAST_MODEL,
-  HY_MT2_QUALITY_MODEL,
+  HY_MT_FAST_MODEL,
+  HY_MT_QUALITY_MODEL,
   LocalTranslationProvider,
   M2M100_COMPATIBILITY_MODEL,
   resolveLocalTranslationRuntime,
@@ -207,11 +207,11 @@ test("en automático, sin el 7B descargado se sigue con el 1.8B y se dice por qu
       artifactDirectory: directory,
       onProgress: (event) => avisos.push(event.detail ?? "")
     });
-    assert.equal(resultado.model, HY_MT2_FAST_MODEL);
+    assert.equal(resultado.model, HY_MT_FAST_MODEL);
     assert.deepEqual(resultado.translations, ["PEQUEÑO:hola"]);
     assert.deepEqual(
       readFileSync(log, "utf8").trim().split(/\r?\n/u),
-      [HY_MT2_QUALITY_MODEL, HY_MT2_FAST_MODEL],
+      [HY_MT_QUALITY_MODEL, HY_MT_FAST_MODEL],
       "se pide el grande, falta, y se pide el pequeño: ni más intentos ni menos"
     );
     assert.match(resultado.fallbackReason ?? "", /no está descargado/u);
@@ -242,7 +242,7 @@ test("con el perfil de calidad elegido a mano, no se cambia de modelo a escondid
     }).then(() => null, (reason: unknown) => reason);
     assert.ok(error instanceof Error, "tenía que fallar");
     assert.equal((error as Error & { code?: string }).code, "model_not_downloaded");
-    assert.deepEqual(readFileSync(log, "utf8").trim().split(/\r?\n/u), [HY_MT2_QUALITY_MODEL]);
+    assert.deepEqual(readFileSync(log, "utf8").trim().split(/\r?\n/u), [HY_MT_QUALITY_MODEL]);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -252,17 +252,17 @@ test("los modelos que puede necesitar una traducción, por perfil", () => {
   const grande = { totalMiB: 24_000, freeMiB: 20_000 };
   const pequena = { totalMiB: 6_000, freeMiB: 5_000 };
   // Automático con GPU grande: vale cualquiera de los dos, porque si falta el 7B sigue con el 1.8B.
-  assert.deepEqual(translationModelChoices("auto", "es", ["en"], grande), [[HY_MT2_QUALITY_MODEL, HY_MT2_FAST_MODEL]]);
+  assert.deepEqual(translationModelChoices("auto", "es", ["en"], grande), [[HY_MT_QUALITY_MODEL, HY_MT_FAST_MODEL]]);
   // Con GPU pequeña el automático ni mira el 7B: exigir «cualquiera» dejaría pasar a quien sólo
   // tiene el grande, que aquí no se usaría.
-  assert.deepEqual(translationModelChoices("auto", "es", ["en"], pequena), [[HY_MT2_FAST_MODEL]]);
-  assert.deepEqual(translationModelChoices("quality", "es", ["en"], grande), [[HY_MT2_QUALITY_MODEL]]);
-  assert.deepEqual(translationModelChoices("fast", "es", ["en"], grande), [[HY_MT2_FAST_MODEL]]);
+  assert.deepEqual(translationModelChoices("auto", "es", ["en"], pequena), [[HY_MT_FAST_MODEL]]);
+  assert.deepEqual(translationModelChoices("quality", "es", ["en"], grande), [[HY_MT_QUALITY_MODEL]]);
+  assert.deepEqual(translationModelChoices("fast", "es", ["en"], grande), [[HY_MT_FAST_MODEL]]);
   assert.deepEqual(translationModelChoices("compatibility", "es", ["en"], grande), [[M2M100_COMPATIBILITY_MODEL]]);
-  // Varios idiomas: un par que Hy-MT2 no cubre añade M2M100, y los repetidos no se duplican.
+  // Varios idiomas: un par que no se manda a Hy-MT3 añade M2M100, y los repetidos no se duplican.
   assert.deepEqual(
     translationModelChoices("fast", "es", ["en", "af", "fr", "af"], grande),
-    [[HY_MT2_FAST_MODEL], [M2M100_COMPATIBILITY_MODEL]]
+    [[HY_MT_FAST_MODEL], [M2M100_COMPATIBILITY_MODEL]]
   );
   assert.deepEqual(translationModelChoices("auto", "es", [], grande), [], "sin traducción no hace falta nada");
 });

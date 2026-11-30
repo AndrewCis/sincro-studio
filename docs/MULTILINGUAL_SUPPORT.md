@@ -53,19 +53,27 @@ El idioma de transcripción y el idioma de traducción son decisiones independie
 
 | Perfil | Modelo | Uso |
 | --- | --- | --- |
-| Automático | Hy-MT2 7B o 1.8B | Recomendado; decide mediante VRAM total y libre. |
-| Calidad alta | `tencent/Hy-MT2-7B` en 4 bits | Mejor calidad local para sus idiomas compatibles. |
-| Rápido / poca VRAM | `tencent/Hy-MT2-1.8B` | Menor consumo y mayor velocidad. |
-| Compatibilidad amplia | `facebook/m2m100_418M` | Idiomas que Hy-MT2 todavía no admite. |
+| Automático | Hy-MT3 7B o 1.8B | Recomendado; decide mediante VRAM total y libre. |
+| Calidad alta | `tencent/Hy-MT3-7B` en 4 bits | Mejor calidad local para sus idiomas compatibles. |
+| Rápido / poca VRAM | `tencent/Hy-MT3-1.8B` | Menor consumo y mayor velocidad. |
+| Compatibilidad amplia | `facebook/m2m100_418M` | Idiomas que Sincro Studio todavía no traduce con Hy-MT3. |
 
-Hy-MT2 traduce grupos de hasta ocho cues y recibe los cues inmediatamente adyacentes como contexto. La salida debe ser un arreglo JSON con exactamente los mismos IDs. Si el modelo rompe esa estructura, el worker divide el bloque y reintenta; nunca acepta silenciosamente cues faltantes, adicionales o reordenados. Cada bloque válido se guarda en un checkpoint compatible con el modelo y la estrategia empleados.
+Hy-MT3 sustituyó a Hy-MT2 el 30 de noviembre de 2026 (D-106). Admite 102 idiomas, pero sólo se le mandan los 33 que ya iban a Hy-MT2; los demás siguen en M2M100 hasta probarlos uno por uno.
 
-En la RTX 3070 objetivo, la prueba real español→inglés del 30 de julio de 2026 midió:
+Hy-MT3 traduce grupos de hasta ocho cues y recibe los cues inmediatamente adyacentes como contexto. La salida debe ser un arreglo JSON con exactamente los mismos IDs. Si el modelo rompe esa estructura, el worker divide el bloque y reintenta; nunca acepta silenciosamente cues faltantes, adicionales o reordenados. Cada bloque válido se guarda en un checkpoint compatible con el modelo y la estrategia empleados.
+
+En la RTX 3070 objetivo, con los 139 cues de una charla real de diez minutos, español→inglés, el 30 de noviembre de 2026 (D-106; Resolve abierto, unos 2,4 GB ya ocupados):
+
+- Hy-MT3 7B en 4 bits: 231 s, 7.379 MiB de pico de la tarjeta; la mejor traducción de las cuatro medidas, con un cue repetido.
+- Hy-MT3 1.8B: 151 s, 6.144 MiB; mejor sentido que Hy-MT2 1.8B, pero dejó alguna palabra en español.
+- Hy-MT2 7B en 4 bits: 291 s; cuatro cues con el texto de otro. Hy-MT2 1.8B: 527 s; literal, con errores de sentido.
+
+Antes, con Hy-MT2, la prueba real español→inglés del 30 de julio de 2026 había medido:
 
 - Hy-MT2 7B en 4 bits: 6.102 MiB de VRAM máxima; conservó contexto y tiempo verbal.
 - Hy-MT2 1.8B en FP16: 3.452 MiB de VRAM máxima; conservó el referente, pero fue menos preciso con el tiempo verbal.
 
-Estas son pruebas funcionales pequeñas, no una evaluación lingüística completa. La licencia publicada de Hy-MT2 es Apache 2.0; M2M100 conserva su licencia MIT. Cohere y Qwen ya están descargados de VRAM antes de cargar cualquiera de los traductores, y el SRT/TXT original siempre se conserva.
+Estas son pruebas funcionales pequeñas, no una evaluación lingüística completa. La licencia publicada de Hy-MT3 es Apache 2.0, como la de Hy-MT2; M2M100 conserva su licencia MIT. Cohere y Qwen ya están descargados de VRAM antes de cargar cualquiera de los traductores, y el SRT/TXT original siempre se conserva.
 
 Como una traducción puede ser más larga que el texto fuente, cada cue se vuelve a dividir dentro de su intervalo temporal original respetando caracteres por línea y líneas máximas. Los avisos de velocidad de lectura de la traducción se registran por separado.
 

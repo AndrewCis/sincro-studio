@@ -186,7 +186,7 @@ class TranslationSetup:
     """Lo que no depende del idioma de destino, calculado una vez y reutilizado por los N idiomas.
 
     Que el modelo no dependa del destino es justo lo que permite una sola carga para todos: M2M100
-    elige el idioma con `get_lang_id` y Hy-MT2 en el prompt.
+    elige el idioma con `get_lang_id` y Hy-MT en el prompt.
     """
 
     texts: list[str]
@@ -242,7 +242,7 @@ def load_hy_mt2(
     if quantization == "int4":
         if device.type != "cuda":
             raise WorkerFailure(
-                "Hy-MT2 7B cuantizado necesita una GPU CUDA. Selecciona el perfil rápido.",
+                f"{model_id.split('/')[-1]} cuantizado necesita una GPU CUDA. Selecciona el perfil rápido.",
                 "quantization_unavailable",
             )
         try:
@@ -250,7 +250,7 @@ def load_hy_mt2(
             from transformers import BitsAndBytesConfig
         except (ImportError, OSError) as error:
             raise WorkerFailure(
-                "Falta el componente de cuantización de Hy-MT2 7B. Reinstala los componentes locales.",
+                f"Falta el componente de cuantización de {model_id.split('/')[-1]}. Reinstala los componentes locales.",
                 "quantization_unavailable",
             ) from error
         options["quantization_config"] = BitsAndBytesConfig(
@@ -427,7 +427,7 @@ def translate_language(
             ),
         )
         done = len(plan.translations)
-        # M2M100 avanza cue a cue y Hy-MT2 por bloques de contexto, así que cada uno dice lo que
+        # M2M100 avanza cue a cue y Hy-MT por bloques de contexto, así que cada uno dice lo que
         # de verdad acaba de terminar.
         if setup.backend == "m2m100":
             report(done, f"cue {done}/{total}")
@@ -649,7 +649,7 @@ def translate(request: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(raw_terms, list):
         raise ValueError("La lista de términos protegidos no es válida.")
     protected_terms = normalise_terms(raw_terms)
-    # Se marca todo de una vez, incluido lo que servirá de contexto a Hy-MT2: si el contexto
+    # Se marca todo de una vez, incluido lo que servirá de contexto a Hy-MT: si el contexto
     # llevara los términos sin marcar, el modelo vería la palabra por un lado y la marca por
     # otro, que es justo la señal contradictoria que se quiere evitar. Las marcas tampoco dependen
     # del idioma de destino, así que se calculan una sola vez para los N.
@@ -754,7 +754,7 @@ def translate(request: dict[str, Any]) -> dict[str, Any]:
 
     try:
         # Una sola carga para los N idiomas. El modelo no depende del destino —M2M100 lo elige con
-        # `get_lang_id` y Hy-MT2 en el prompt—, así que cargarlo por idioma sería repetir minutos
+        # `get_lang_id` y Hy-MT en el prompt—, así que cargarlo por idioma sería repetir minutos
         # de disco y de VRAM sin ganar nada. Si la carga falla, falla el trabajo entero y el error
         # sube con su código para que el proveedor conserve su caída de modelo.
         #

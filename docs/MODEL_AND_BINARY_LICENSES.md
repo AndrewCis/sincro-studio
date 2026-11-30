@@ -25,10 +25,13 @@ Las tres preguntas que responde el inventario, para cada componente:
 | `CohereLabs/cohere-transcribe-03-2026` | Apache 2.0 | Sí | Sí | Sí | *Gated* en Hugging Face, pero sólo por compartir datos de contacto. Ver §3. |
 | `Qwen/Qwen3-ForcedAligner-0.6B-hf` | Apache 2.0 | Sí | Sí | Sí | Sin restricciones adicionales localizadas. |
 | Silero VAD | MIT | Sí | Sí | Sí | El proyecto declara explícitamente “zero strings attached”: sin telemetría, claves, registro ni caducidad. |
-| `tencent/Hy-MT2-7B` y `Hy-MT2-1.8B` | Apache 2.0 | Sí | Sí | Sí | Verificado en el *frontmatter* del README, no sólo en la insignia. Sin restricción territorial ni tope de usuarios activos. |
+| `tencent/Hy-MT3-7B` y `Hy-MT3-1.8B` | Apache 2.0 | Sí | Sí | Sí | Desde D-106. Verificado en el *frontmatter* del README (`license: apache-2.0`) y en su `LICENSE.txt`, que dice no imponer restricciones adicionales. Sin restricción territorial ni tope de usuarios activos. |
+| `tencent/Hy-MT2-7B` y `Hy-MT2-1.8B` | Apache 2.0 | Sí | Sí | Sí | Hasta D-106. Verificado en el *frontmatter* del README, no sólo en la insignia. Sin restricción territorial ni tope de usuarios activos. |
 | `facebook/m2m100_418M` | MIT | Sí | Sí | Sí | Sin condiciones adicionales. |
 
 Sobre Hy-MT2 conviene dejar constancia de por qué se verificó dos veces: los modelos de Tencent han usado históricamente una licencia comunitaria propia con exclusión territorial (UE, Reino Unido, Corea del Sur) y tope de 100 millones de usuarios activos mensuales. **No es el caso de Hy-MT2**, que declara `license: apache-2.0` en el propio README. Si se actualiza a otra versión de la familia, repetir la comprobación en vez de asumir continuidad.
+
+**Repetida para Hy-MT3 el 30 de noviembre de 2026 (D-106):** el README declara `license: apache-2.0` y el `LICENSE.txt` del repositorio dice que Hy-MT3 se publica bajo Apache 2.0 «sin restricciones adicionales» más allá de esa licencia. No aparece la licencia comunitaria ni su exclusión territorial.
 
 ## 3. El *gate* de Cohere no es un problema legal, es un problema de canal
 
@@ -111,6 +114,7 @@ Dato de producto anotado de paso: Cohere Transcribe cubre 14 idiomas y la aplica
 - <https://huggingface.co/CohereLabs/cohere-transcribe-03-2026>
 - <https://huggingface.co/OpenASR/cohere-transcribe-03-2026>
 - <https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B-hf>
+- <https://huggingface.co/tencent/Hy-MT3-7B>
 - <https://huggingface.co/tencent/Hy-MT2-7B>
 - <https://huggingface.co/facebook/m2m100_418M>
 - <https://github.com/snakers4/silero-vad>

@@ -13,10 +13,20 @@ import type {
   TranslationLanguage
 } from "../../translation-core/src/index.js";
 
-export const HY_MT2_QUALITY_MODEL = "tencent/Hy-MT2-7B";
-export const HY_MT2_FAST_MODEL = "tencent/Hy-MT2-1.8B";
+/**
+ * Los dos traductores locales de Tencent. Hy-MT3 desde D-106: en la misma prueba —139 subtítulos
+ * reales, de español a inglés— traduce el sentido mejor que Hy-MT2, y su 7B no desplaza subtítulos
+ * como lo hacía el 7B de Hy-MT2 cuantizado.
+ */
+export const HY_MT_QUALITY_MODEL = "tencent/Hy-MT3-7B";
+export const HY_MT_FAST_MODEL = "tencent/Hy-MT3-1.8B";
 export const M2M100_COMPATIBILITY_MODEL = "facebook/m2m100_418M";
 
+/**
+ * El formato del pedido, no la generación del modelo: `hy-mt2` es el pedido por bloques con contexto
+ * que se escribió para Hy-MT2 y que Hy-MT3 entiende igual (D-106). Se queda con ese nombre porque
+ * viaja al worker y entra en la clave de los checkpoints.
+ */
 export type LocalTranslationBackend = "hy-mt2" | "m2m100";
 export type LocalTranslationQuantization = "none" | "int4";
 
@@ -176,7 +186,7 @@ interface TranslationEnvelope {
   code?: string;
 }
 
-const HY_MT2_LANGUAGES = new Set<TranslationLanguage>([
+const HY_MT_LANGUAGES = new Set<TranslationLanguage>([
   "ar", "bn", "cs", "de", "en", "es", "fa", "fr", "gu", "he", "hi", "id",
   "it", "ja", "kk", "km", "ko", "mn", "mr", "ms", "my", "nl", "pl", "pt",
   "ru", "ta", "th", "tl", "tr", "uk", "ur", "vi", "zh"
@@ -233,11 +243,11 @@ export function requestedTargetLanguages(
   return unique;
 }
 
-export function supportsHyMt2(
+export function supportsHyMt(
   sourceLanguage: TranslationLanguage,
   targetLanguage: TranslationLanguage
 ): boolean {
-  return HY_MT2_LANGUAGES.has(sourceLanguage) && HY_MT2_LANGUAGES.has(targetLanguage);
+  return HY_MT_LANGUAGES.has(sourceLanguage) && HY_MT_LANGUAGES.has(targetLanguage);
 }
 
 export function resolveLocalTranslationRuntime(
@@ -257,7 +267,7 @@ export function resolveLocalTranslationRuntime(
       selectionReason: "model_override"
     };
   }
-  if (profile === "compatibility" || !supportsHyMt2(sourceLanguage, targetLanguage)) {
+  if (profile === "compatibility" || !supportsHyMt(sourceLanguage, targetLanguage)) {
     return {
       backend: "m2m100",
       model: M2M100_COMPATIBILITY_MODEL,
@@ -269,7 +279,7 @@ export function resolveLocalTranslationRuntime(
   if (profile === "fast") {
     return {
       backend: "hy-mt2",
-      model: HY_MT2_FAST_MODEL,
+      model: HY_MT_FAST_MODEL,
       quantization: "none",
       profile,
       selectionReason: "fast_profile"
@@ -278,7 +288,7 @@ export function resolveLocalTranslationRuntime(
   if (profile === "quality") {
     return {
       backend: "hy-mt2",
-      model: HY_MT2_QUALITY_MODEL,
+      model: HY_MT_QUALITY_MODEL,
       quantization: "int4",
       profile,
       selectionReason: "quality_profile"
@@ -290,14 +300,14 @@ export function resolveLocalTranslationRuntime(
   return qualityFits
     ? {
         backend: "hy-mt2",
-        model: HY_MT2_QUALITY_MODEL,
+        model: HY_MT_QUALITY_MODEL,
         quantization: "int4",
         profile,
         selectionReason: "automatic_quality"
       }
     : {
         backend: "hy-mt2",
-        model: HY_MT2_FAST_MODEL,
+        model: HY_MT_FAST_MODEL,
         quantization: "none",
         profile,
         selectionReason: gpuMemory ? "automatic_low_memory" : "automatic_no_accelerator"
@@ -328,8 +338,8 @@ export function translationModelChoices(
   const groups = new Map<string, string[]>();
   for (const target of targetLanguages) {
     const runtime = resolveLocalTranslationRuntime(profile, sourceLanguage, target, gpuMemory);
-    const group = profile === "auto" && runtime.model === HY_MT2_QUALITY_MODEL
-      ? [HY_MT2_QUALITY_MODEL, HY_MT2_FAST_MODEL]
+    const group = profile === "auto" && runtime.model === HY_MT_QUALITY_MODEL
+      ? [HY_MT_QUALITY_MODEL, HY_MT_FAST_MODEL]
       : [runtime.model];
     groups.set(group.join("|"), group);
   }
@@ -618,7 +628,7 @@ export class LocalTranslationProvider {
   /**
    * Un grupo de idiomas que comparten modelo, con el reintento automático al modelo pequeño.
    *
-   * El reintento sigue siendo del grupo entero y no de un idioma: si Hy-MT2 7B no cabe en la GPU no
+   * El reintento sigue siendo del grupo entero y no de un idioma: si Hy-MT3 7B no cabe en la GPU no
    * cabe para ninguno, y lo que ya estaba traducido lo recupera cada idioma de su checkpoint.
    */
   async #runGroup(
@@ -635,7 +645,7 @@ export class LocalTranslationProvider {
         languages,
         runtime,
         runtime.selectionReason === "unsupported_language"
-          ? "Hy-MT2 no admite este par de idiomas; se utilizó M2M100."
+          ? "Sincro Studio todavía no traduce este par de idiomas con Hy-MT3; se utilizó M2M100."
           : null,
         backend,
         gpuMemory?.totalMiB ?? null
@@ -643,7 +653,7 @@ export class LocalTranslationProvider {
     } catch (error) {
       if (
         profile !== "auto"
-        || runtime.model !== HY_MT2_QUALITY_MODEL
+        || runtime.model !== HY_MT_QUALITY_MODEL
         || !(error instanceof TranslationWorkerError)
         || !error.code
         || !AUTOMATIC_RETRY_CODES.has(error.code)
@@ -657,8 +667,8 @@ export class LocalTranslationProvider {
         stage: "loading",
         fraction: null,
         detail: missing
-          ? "Hy-MT2 7B no está descargado en este equipo; continuando con Hy-MT2 1.8B."
-          : "La GPU no pudo cargar Hy-MT2 7B; continuando con Hy-MT2 1.8B."
+          ? "Hy-MT3 7B no está descargado en este equipo; continuando con Hy-MT3 1.8B."
+          : "La GPU no pudo cargar Hy-MT3 7B; continuando con Hy-MT3 1.8B."
       };
       const only = languages.length === 1 ? languages[0] : undefined;
       if (only) notice.targetLanguage = only;
@@ -675,8 +685,8 @@ export class LocalTranslationProvider {
         languages,
         fallbackRuntime,
         missing
-          ? "Hy-MT2 7B no está descargado; se utilizó Hy-MT2 1.8B."
-          : "Hy-MT2 7B no pudo cargarse de forma segura; se utilizó Hy-MT2 1.8B.",
+          ? "Hy-MT3 7B no está descargado; se utilizó Hy-MT3 1.8B."
+          : "Hy-MT3 7B no pudo cargarse de forma segura; se utilizó Hy-MT3 1.8B.",
         backend,
         gpuMemory?.totalMiB ?? null
       );
@@ -703,9 +713,9 @@ export class LocalTranslationProvider {
     /**
      * Los idiomas se agrupan por modelo, no se manda uno por proceso.
      *
-     * El modelo no depende del idioma de destino —M2M100 lo elige con un token y Hy-MT2 con el
+     * El modelo no depende del idioma de destino —M2M100 lo elige con un token y Hy-MT3 con el
      * prompt—, así que una carga sirve para todos los que compartan modelo y el worker hace el bucle
-     * dentro. Grupos hay dos como mucho: el de Hy-MT2 y el de los idiomas que Hy-MT2 no admite, que
+     * dentro. Grupos hay dos como mucho: el de Hy-MT3 y el de los idiomas que no se le mandan, que
      * caen a M2M100. Traducir en paralelo no se hace a propósito: un solo trabajo pesado de
      * acelerador a la vez (invariante 9).
      */

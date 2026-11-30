@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -149,6 +150,79 @@ class ConTransformersDeVerdad(unittest.TestCase):
         # traductor, porque `M2M100Tokenizer` no avisa por su cuenta.
         self.assertIn("carga RECONOCIDO", salida.stdout, salida.stdout + salida.stderr[-2000:])
         self.assertIn("comprobacion RECONOCIDO", salida.stdout, salida.stdout + salida.stderr[-2000:])
+
+    def test_la_ficha_que_falta_no_cuenta_pero_un_peso_que_falta_si(self) -> None:
+        # La forma exacta de la caché de Hy-MT2 7B el 29 de noviembre de 2026: Hugging Face guardó
+        # la lista del repositorio entero (`trees/`), y en disco están la configuración y los pesos
+        # pero no la ficha ni `train/`. Antes salía «no descargado» y se traducía con el 1.8B.
+        try:
+            import huggingface_hub  # noqa: F401
+        except ImportError:
+            self.skipTest("huggingface_hub no está instalado en este intérprete")
+        programa = textwrap.dedent(
+            f"""
+            import sys
+            sys.path.insert(0, {str(WORKERS)!r})
+            from shared.hub import is_missing_from_cache, locate_on_disk
+            for modelo in ("sincro-studio/sin-ficha", "sincro-studio/sin-un-peso"):
+                try:
+                    locate_on_disk(modelo)
+                except Exception as error:
+                    estado = "AUSENTE" if is_missing_from_cache(error) else "OTRO " + type(error).__name__
+                    print(modelo, estado)
+                else:
+                    print(modelo, "EN DISCO")
+            """
+        )
+        with tempfile.TemporaryDirectory() as cache:
+            commit = "0123456789abcdef0123456789abcdef01234567"
+            raiz = Path(cache) / "hub"
+            completos = {"config.json": "{}", "tokenizer.json": "{}", "model-00001-of-00002.safetensors": "x"}
+            for repo, en_disco in (
+                ("sin-ficha", {**completos, "model-00002-of-00002.safetensors": "x"}),
+                ("sin-un-peso", completos),
+            ):
+                carpeta = raiz / f"models--sincro-studio--{repo}"
+                (carpeta / "refs").mkdir(parents=True)
+                (carpeta / "refs" / "main").write_text(commit, encoding="utf-8")
+                foto = carpeta / "snapshots" / commit
+                foto.mkdir(parents=True)
+                for nombre, contenido in en_disco.items():
+                    (foto / nombre).write_text(contenido, encoding="utf-8")
+                listados = [
+                    *completos,
+                    "model-00002-of-00002.safetensors",
+                    "README.md",
+                    "LICENSE.txt",
+                    ".gitattributes",
+                    "imgs/logo.png",
+                    "train/train.py",
+                    "train/ds_config.json",
+                ]
+                (carpeta / "trees").mkdir()
+                (carpeta / "trees" / f"{commit}.json").write_text(
+                    json.dumps(
+                        {
+                            "format_version": 1,
+                            "files": {nombre: {"size": 1, "blob_id": f"{i:040x}"} for i, nombre in enumerate(listados)},
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+            entorno = {**os.environ, "HF_HOME": cache, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+            entorno.pop("HF_TOKEN", None)
+            salida = subprocess.run(
+                [sys.executable, "-I", "-c", programa],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env=entorno,
+                timeout=120,
+                check=False,
+            )
+        detalle = salida.stdout + salida.stderr[-2000:]
+        self.assertIn("sincro-studio/sin-ficha EN DISCO", salida.stdout, detalle)
+        self.assertIn("sincro-studio/sin-un-peso AUSENTE", salida.stdout, detalle)
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ Azure Speech permanece como proveedor opcional. Solo se habilita después de con
 - Archivos completos de hasta 24 horas, procesados en bloques reanudables de diez minutos.
 - Checkpoints por bloque y por fragmento local: al repetir un trabajo interrumpido se conserva lo ya transcrito y alineado.
 - Cola persistente en SQLite: conserva orden, ajustes por archivo y resultados; al reiniciar, un elemento interrumpido vuelve a pendiente.
-- Traducción local contextual con Hy-MT2 7B/1.8B (Apache 2.0) y respaldo M2M100 para idiomas adicionales, conservando siempre el SRT/TXT original.
+- Traducción local contextual con Hy-MT3 7B/1.8B (Apache 2.0, desde D-106) y respaldo M2M100 para idiomas adicionales, conservando siempre el SRT/TXT original.
 - Compositor configurable entre 1 y 80 caracteres por línea, 1–4 líneas por cue y vista previa generada por el compositor real.
 - Estudio de revisión sincronizado con reproductor, forma de onda de la pista elegida, edición de texto/tiempos, dividir/unir, búsqueda y reemplazo, desplazamiento global y deshacer/rehacer.
 - Recomposición local desde las palabras normalizadas sin cargar modelos ni volver a usar Azure; el editor guarda copias nuevas en SRT, TXT, WebVTT y JSON temporizado.
@@ -31,7 +31,7 @@ Azure Speech permanece como proveedor opcional. Solo se habilita después de con
 
 El vídeo sólo se inspecciona. FFmpeg extrae la pista elegida a PCM mono/16 kHz con `-map 0:a:n -vn`; el vídeo nunca se vuelve a comprimir.
 
-La traducción se ejecuta después de terminar Cohere y Qwen, por lo que los modelos no compiten por VRAM. El perfil automático usa Hy-MT2 7B cuantizado en equipos con aproximadamente 8 GB de VRAM, baja a Hy-MT2 1.8B si no existe margen seguro y conserva M2M100 como respaldo para pares no cubiertos. Los cues se traducen en bloques con contexto, pero regresan mediante IDs validados para impedir pérdidas o cambios de orden. Los archivos traducidos usan el sufijo del idioma, por ejemplo `local.en.srt`, y se recomponen con los mismos límites de caracteres y líneas sin sustituir el original.
+La traducción se ejecuta después de terminar Cohere y Qwen, por lo que los modelos no compiten por VRAM. El perfil automático usa Hy-MT3 7B cuantizado en equipos con aproximadamente 8 GB de VRAM, baja a Hy-MT3 1.8B si no existe margen seguro y conserva M2M100 como respaldo para pares no cubiertos. Los cues se traducen en bloques con contexto, pero regresan mediante IDs validados para impedir pérdidas o cambios de orden. Los archivos traducidos usan el sufijo del idioma, por ejemplo `local.en.srt`, y se recomponen con los mismos límites de caracteres y líneas sin sustituir el original.
 
 ## Inicio rápido
 

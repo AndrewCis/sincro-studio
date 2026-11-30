@@ -78,7 +78,7 @@ packages/
 workers/
   shared/devices.py                selección de backend, memoria y liberación por dispositivo
   local-asr/                       Python: VAD, transcripción, alineación y checkpoints
-  translator/                      Python: Hy-MT2/M2M100, contexto y checkpoints
+  translator/                      Python: Hy-MT3/M2M100, contexto y checkpoints
 
 plugins/
   resolve/                         Workflow Integration
@@ -417,9 +417,9 @@ campos en singular del resultado se conservan y se rellenan con la primera tradu
 bien (`singularTranslationFields`), de modo que todo lo que ya los leía sigue funcionando.
 
 **Los idiomas se agrupan por modelo, no se manda uno por proceso.** El modelo no depende del
-idioma de destino —M2M100 lo elige con un token y Hy-MT2 con el prompt—, así que una carga sirve
+idioma de destino —M2M100 lo elige con un token y Hy-MT3 con el prompt—, así que una carga sirve
 para todos los que compartan modelo y el worker hace el bucle dentro. Grupos hay dos como mucho:
-el de Hy-MT2 y el de los idiomas que Hy-MT2 no admite, que caen a M2M100. **Consecuencia que hay
+el de Hy-MT3 y el de los idiomas que no se le mandan, que caen a M2M100. **Consecuencia que hay
 que respetar en la interfaz: el orden de ejecución no es el de la lista**, y deducir de la
 posición qué idioma está hecho da respuestas falsas.
 

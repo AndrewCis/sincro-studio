@@ -21,8 +21,8 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 | Repositorio Git inicializado | ✅ | Línea base `baseline-0.0.1` creada el 1 de agosto de 2026 con la suite en verde. |
 | Lockfile y versiones Node | ✅ | pnpm lock, Node >=22, pnpm 10.12.4. |
 | TypeScript estricto | ✅ | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`. |
-| Pruebas TypeScript | ✅ | 1.086 pruebas el 29 de noviembre de 2026, 1.085 en verde y 1 saltada donde el sistema de archivos ignora `chmod`. |
-| Pruebas Python | ✅ | 177 pruebas el 29 de noviembre de 2026, repartidas en los tres bancos que ejecuta `pnpm test:python` (29 + 92 + 56). |
+| Pruebas TypeScript | ✅ | 1.125 pruebas el 30 de noviembre de 2026, 1.124 en verde y 1 saltada donde el sistema de archivos ignora `chmod`. |
+| Pruebas Python | ✅ | 183 pruebas el 30 de noviembre de 2026, repartidas en los tres bancos que ejecuta `pnpm test:python` (30 + 92 + 61). |
 | Build Electron/React de desarrollo | ✅ | `pnpm build` y `pnpm desktop:start`. |
 | CI en GitHub/otro proveedor | 🧪 | `.github/workflows/ci.yml` desde el 28 de agosto de 2026. Corre en Windows lo mismo que se corre a mano, menos las diez pruebas del sidecar, que se saltan porque el binario no está versionado. Ver D-097. |
 | Lint/format automatizado | ➖ | **Decidido no tenerlo**: exigiría dependencias nuevas y el árbol pequeño es una propiedad del producto. En su lugar, `pnpm lint` comprueba las reglas escritas de la casa sin instalar nada. Ver D-097 y la fila de «Reglas de la casa comprobadas». |
@@ -152,8 +152,10 @@ Corte del estado: **23 de agosto de 2026**, auditado contra el código y no cont
 
 | Elemento | Estado | Observación |
 | --- | --- | --- |
-| Hy-MT2 7B int4 | ✅ | Perfil calidad/auto, prueba pequeña real. |
-| Hy-MT2 1.8B | ✅ | Perfil rápido/fallback, prueba pequeña real. |
+| Hy-MT3 7B int4 | ✅ | Perfil calidad/auto desde D-106. Medido con 139 cues reales y por el proveedor real con el motor instalado. |
+| Hy-MT3 1.8B | ✅ | Perfil rápido/fallback desde D-106. Misma evidencia. |
+| Cue repetido al cruzar frases | 🧪 | Hy-MT3 completa la frase partida entre dos cues y el siguiente sale repetido: 1 de 139 con cada tamaño (D-106). Pendiente medir el pedido con «información de fondo» de su ficha. |
+| Idiomas nuevos de Hy-MT3 | ⬜ | Admite 102; se le mandan los 33 de Hy-MT2. Los otros 64 siguen en M2M100 hasta probarlos. |
 | M2M100 418M | 🧪 | Compatibilidad amplia por contrato, pero **sus pesos nunca se descargaron en el equipo de desarrollo**: sólo hay vocabulario y configuración. El perfil de compatibilidad no se ha ejecutado de verdad. Detectado por `model-core` el 2 de agosto de 2026. |
 | Selección por VRAM | ✅ | Total/libre y fallback de 7B. |
 | Contexto de cues | ✅ | Bloques de hasta 8 con adyacentes. |
@@ -325,7 +327,7 @@ Con ellos salieron dos más: `accelerate` faltaba en los módulos obligatorios �
 
 **Y hay una comprobación nueva que responde la pregunta que faltaba:** `pnpm verify:installed` transcribe de verdad con la disposición de una instalación —motor descargado, `worker.py` del paquete—. Primera ejecución: 30 s de audio → 9 cues en 61 s. **Corregido el 26 de noviembre de 2026 (D-099):** la comprobación tomaba prestada la caché de desarrollo con el token del desarrollador dentro, y sin él una instalación no podía cargar Cohere. Arreglado por D-099 y la comprobación ya no presta el token; **hay que reconstruir el instalador** para que el arreglo llegue a alguien.
 
-**Versión `0.2.0`, el 29 de noviembre de 2026**, con el rediseño (D-100 a D-104) y el arreglo de la traducción (D-105): `Sincro Studio Setup 0.2.0.exe`, adjunto a la release privada `v0.2.0`. El plugin de Resolve que trae exige la aplicación 0.2.0 (contrato 5).
+**Versión `0.2.0`, el 29 de noviembre de 2026**, con el rediseño (D-100 a D-104) y el arreglo de la traducción (D-105): `Sincro Studio Setup 0.2.0.exe`, adjunto a la release privada `v0.2.0`. El plugin de Resolve que trae exige la aplicación 0.2.0 (contrato 5). **`pnpm verify:installed` pasó sobre su paquete** el 29 de noviembre: motor recién instalado (3,83 GB, cu130), 30 s de audio → 9 cues en 25 s. Las notas de la release en GitHub aún dicen que no se ejecutó. Trae Hy-MT2: el cambio a Hy-MT3 (D-106) llega con el instalador siguiente.
 
 **Versión `0.1.0`, el 29 de noviembre de 2026.** Primera vez que el número se mueve desde la línea base (ver `RELEASING.md`), forzado por D-099: el instalador había que reconstruirlo, y sin subir el número el nuevo habría salido con el mismo nombre que el roto. `Sincro Studio Setup 0.1.0.exe`, 108,8 MiB, SHA-256 `77dec2f46a70926ffd66767e688931324bc2d4d25049e51e36960edbf203d876`, adjunto a la release privada `v0.1.0` junto con la guía de instalación de `entrega/`, puesta al día. `pnpm verify:package` 20/20, y comprobado dentro del paquete que viajan `workers/shared/hub.py` y el entorno sin red de los workers. **No se ejecutó `pnpm verify:installed`**: necesita un motor instalado como lo haría la aplicación, y no había ninguno en el equipo; instalarlo son 3,8 GB.
 
@@ -411,7 +413,7 @@ El propio informe termina enumerando lo que **no** cubre, para que nadie lo lea 
 
 
 **Motivo:** el plan de producto contempla vender el programa. Cohere Transcribe es un modelo *gated* en Hugging Face y el permiso de descarga no equivale a permiso de uso comercial ni de redistribución. Sin esto no hay precio ni empaquetado posibles.  
-**Acciones:** leer los términos de Cohere Transcribe, Qwen3 Forced Aligner, Silero VAD, Hy-MT2 y M2M100 en su versión vigente; determinar para cada uno si permiten uso comercial del usuario final, uso comercial del producto que los orquesta y redistribución dentro de un instalador; decidir en consecuencia si el modelo se empaqueta o lo descarga el usuario con su propia cuenta y aceptación; documentar el inventario de licencias.  
+**Acciones:** leer los términos de Cohere Transcribe, Qwen3 Forced Aligner, Silero VAD, Hy-MT3 y M2M100 en su versión vigente; determinar para cada uno si permiten uso comercial del usuario final, uso comercial del producto que los orquesta y redistribución dentro de un instalador; decidir en consecuencia si el modelo se empaqueta o lo descarga el usuario con su propia cuenta y aceptación; documentar el inventario de licencias.  
 **Aceptación:** inventario escrito por modelo con las tres respuestas y la fecha de consulta; decisión de empaquetado justificada; si algún modelo no permite el uso previsto, existe una alternativa evaluada o el titular comercial se ajusta.  
 **Bloquea:** precio, landing y cualquier afirmación de “todo local” basada en estos modelos.  
 **Documento:** `PRODUCT_STRATEGY.md` §2.5.

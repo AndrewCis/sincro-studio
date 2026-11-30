@@ -201,24 +201,28 @@ Perfiles:
 
 | Perfil | Motor | Selección |
 | --- | --- | --- |
-| Automático | Hy-MT2 7B int4 o Hy-MT2 1.8B | 7B si hay al menos ~7.500 MiB totales y ~6.000 MiB libres; 1.8B en caso contrario. |
-| Calidad | `tencent/Hy-MT2-7B` int4 | Fuerza el modelo grande. |
-| Rápido | `tencent/Hy-MT2-1.8B` | Menor consumo. |
-| Compatibilidad | `facebook/m2m100_418M` | Pares no admitidos por Hy-MT2 o elección explícita. |
+| Automático | Hy-MT3 7B int4 o Hy-MT3 1.8B | 7B si hay al menos ~7.500 MiB totales y ~6.000 MiB libres; 1.8B en caso contrario. |
+| Calidad | `tencent/Hy-MT3-7B` int4 | Fuerza el modelo grande. |
+| Rápido | `tencent/Hy-MT3-1.8B` | Menor consumo. |
+| Compatibilidad | `facebook/m2m100_418M` | Pares que no se mandan a Hy-MT3 o elección explícita. |
+
+**Hy-MT3 desde el 30 de noviembre de 2026 (D-106).** Elegido midiendo los cuatro modelos sobre 139 cues reales: traduce el sentido mejor que Hy-MT2, y el 7B de Hy-MT2 cuantizado ponía en cuatro cues el texto de otro. El backend se sigue llamando `hy-mt2` porque nombra el formato del pedido, no el modelo. Admite 102 idiomas, pero se le mandan los 33 de antes. **Al medir salió que el 7B no se usaba desde D-099**: la comprobación de disco tomaba por ausente un modelo al que sólo le faltaban la ficha y `train/`, y el automático traducía con el 1.8B. Arreglado en `workers/shared/hub.py`.
 
 Detalles de integridad:
 
 - Traduce hasta ocho cues por bloque con contexto adyacente.
 - Exige JSON con los mismos IDs.
 - Si la estructura falla, divide el bloque y reintenta.
-- Un cue que queda suelto se traduce **sin contexto**, se limpia y se comprueba; si lo que vuelve no es creíble, el idioma falla con su motivo en vez de entregar frases de otros cues. Con contexto, Hy-MT2-7B copiaba o traducía a los vecinos: 542 cues para 139 en una prueba real; sin él, 139 correctos (D-105).
+- Un cue que queda suelto se traduce **sin contexto**, se limpia y se comprueba; si lo que vuelve no es creíble, el idioma falla con su motivo en vez de entregar frases de otros cues. Con contexto, Hy-MT2 —el 1.8B: el 7B no llegó a cargarse, ver D-106— copiaba o traducía a los vecinos: 542 cues para 139 en una prueba real; sin él, 139 correctos (D-105).
 - Guarda checkpoints compatibles con modelo, idiomas y estrategia.
 - Recompone traducciones largas dentro del intervalo original.
 - Registra modelo, perfil, fallback, tiempo, VRAM y avisos.
 - El perfil automático baja de 7B a 1.8B ante OOM, cuantización no disponible **o un 7B que no está descargado** (D-099). Con el perfil de calidad elegido a mano no baja.
 - **El modelo de traducción tiene que estar descargado antes de empezar** (D-099). Hasta el 26 de noviembre de 2026 el worker se bajaba solo el que faltara, dentro del trabajo y sin barra; ahora el trabajo no arranca y dice qué descargar, también si la transcripción es de Azure, para no pagar una hora de nube y descubrir al final que no se puede traducir. **Es un cambio de comportamiento** para quien traducía sin haber descargado el modelo.
 
-Prueba real pequeña español→inglés en RTX 3070:
+Medida con Hy-MT3 (D-106), 139 cues reales español→inglés en RTX 3070 con Resolve abierto: Hy-MT3 7B int4, 231 s y 7.379 MiB de pico de la tarjeta; Hy-MT3 1.8B, 151 s y 6.144 MiB.
+
+Prueba real pequeña español→inglés en RTX 3070, con Hy-MT2 (julio de 2026):
 
 - Hy-MT2 7B int4: 6.102 MiB pico; mejor conservación contextual/temporal.
 - Hy-MT2 1.8B: 3.452 MiB pico; funcional, con una pérdida menor de tiempo verbal en la muestra.
@@ -581,7 +585,7 @@ No cambiar estas ubicaciones sin migración y documentación. No borrar datos de
 - Electron 43, React 19, Vite 8, TypeScript 5.8, Node 22+.
 - Python 3.12, PyTorch 2.10, torchaudio 2.10, Transformers 5.x, Accelerate, bitsandbytes 0.50, Silero VAD, soundfile/librosa y yt-dlp.
 - Inventario completo verificado el 1 de agosto de 2026 en `MODEL_AND_BINARY_LICENSES.md`: los cinco modelos permiten uso comercial y redistribución (Apache 2.0 × 3, MIT × 2). El FFmpeg incluido, en cambio, es GPL-3.0 y debe sustituirse antes de vender (P0-09).
-- Hy-MT2 figura como Apache 2.0 y M2M100 como MIT según la documentación ya auditada.
+- Hy-MT3 figura como Apache 2.0 —comprobado en su README y en su `LICENSE.txt` (D-106)— y M2M100 como MIT según la documentación ya auditada.
 - Cohere Transcribe es gated en Hugging Face: cada instalación debe aceptar sus condiciones y disponer de acceso.
 - Antes de distribuir, generar un inventario de licencias completo. No asumir que el permiso de descarga de un modelo equivale automáticamente a permiso de redistribución dentro del instalador.
 - Si el producto se vende, hace falta una respuesta más: si los términos de cada modelo permiten **uso comercial**, tanto del usuario final como del producto que los orquesta. Es distinto de la redistribución y condiciona el precio y el empaquetado. Ver P0-08 en `STATUS_AND_BACKLOG.md`.

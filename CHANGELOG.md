@@ -24,6 +24,22 @@ frase. El estado completo, con su leyenda de implementado / por validar / pendie
 
 ## [Sin publicar]
 
+### Cambiado
+
+- **El traductor local es Hy-MT3** (D-106), de Tencent y con licencia Apache 2.0: el 7B para el perfil
+  de calidad y el 1.8B para el rápido. Con el mismo material traduce el sentido mejor que Hy-MT2
+  —«la bolsa» ya es *the stock market* y no *the bag*—, y el rápido tarda la tercera parte. **Hay que
+  descargarlos** desde Configuración › Modelos (unos 14 GB y 3,4 GB); si faltan, la aplicación lo
+  dice antes de empezar.
+
+### Corregido
+
+- **El perfil automático traducía con el modelo pequeño aunque el grande estuviera descargado.** Desde
+  el 26 de noviembre, a un modelo bajado por Hugging Face le bastaba faltar un archivo que la carga
+  no usa —la ficha, la licencia, un guion de entrenamiento— para contar como no descargado, mientras
+  Configuración › Modelos lo daba por listo. Ahora sólo se exige lo que la carga lee: configuración,
+  tokenizador y pesos.
+
 ## [0.2.0] — 2026-11-29
 
 El rediseño (D-100 a D-104), probado con el motor real y con el panel abierto dentro de DaVinci

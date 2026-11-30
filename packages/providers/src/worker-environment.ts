@@ -19,7 +19,7 @@ import { huggingFaceCacheDirectory } from "../../platform-core/src/index.js";
  *    que dice qué descargar y dónde, y la guarda previa lo dice antes de empezar.
  *
  * `TRANSFORMERS_OFFLINE` es el nombre antiguo del mismo interruptor. Va además del nuevo porque el
- * motor no fija una versión de `transformers` sino un rango (`>=5.4,<6`, en
+ * motor no fija una versión de `transformers` sino un rango (`>=5.6,<6`, en
  * `workers/local-asr/requirements.txt`): cada instalación lleva la que pip resolvió ese día, y una
  * que sólo entendiera el nombre antiguo volvería a salir a la red sin que nada lo dijera. Medido con
  * la 5.14.1, que respeta el nuevo; el antiguo no cuesta nada.

@@ -62,7 +62,9 @@ class HyMt2HelpersTests(unittest.TestCase):
 class PlainFallbackTests(unittest.TestCase):
     """El pedido plano de un cue suelto (D-105).
 
-    Dos pasadas reales con Hy-MT2-7B, 29 de noviembre de 2026, sobre los mismos 139 cues:
+    Dos pasadas reales con Hy-MT2 1.8B, 29 de noviembre de 2026, sobre los mismos 139 cues. Se
+    pidió el 7B, pero no llegó a cargarse por el fallo de la comprobación de disco que arregla D-106;
+    el registro de los dos trabajos dice `tencent/Hy-MT2-1.8B`:
 
     1. Con el contexto numerado, el inglés salió con 542 cues: el primero decía «9: Carry out the
        transformation process. 10: Of those 500 thousand tons…».

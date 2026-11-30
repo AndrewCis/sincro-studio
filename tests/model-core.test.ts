@@ -204,3 +204,16 @@ test("clasifica correctamente la caché real de este equipo", async (context) =>
     }
   }
 });
+
+test("el catálogo descarga los mismos traductores que usa el proveedor", async () => {
+  // Son dos listas en dos paquetes. Si se separan, Configuración → Modelos descarga un traductor y
+  // el trabajo pide otro: el modelo sale «listo» y la traducción falla con «no está descargado».
+  // Al cambiar de Hy-MT2 a Hy-MT3 (D-106) hubo que tocar las dos.
+  const { HY_MT_FAST_MODEL, HY_MT_QUALITY_MODEL, M2M100_COMPATIBILITY_MODEL } = await import(
+    "../packages/providers/src/translation.js"
+  );
+  const repositorio = (id: string) => MODEL_CATALOG.find((model) => model.id === id)?.repository;
+  assert.equal(repositorio("translation-fast"), HY_MT_FAST_MODEL);
+  assert.equal(repositorio("translation-quality"), HY_MT_QUALITY_MODEL);
+  assert.equal(repositorio("translation-compatibility"), M2M100_COMPATIBILITY_MODEL);
+});

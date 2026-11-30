@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
-  HY_MT2_FAST_MODEL,
-  HY_MT2_QUALITY_MODEL,
+  HY_MT_FAST_MODEL,
+  HY_MT_QUALITY_MODEL,
   LocalTranslationProvider,
   M2M100_COMPATIBILITY_MODEL,
   requestedTargetLanguages,
@@ -72,14 +72,14 @@ function exigir<T>(value: T | undefined | null, motivo: string): T {
   return value;
 }
 
-test("selecciona Hy-MT2 según perfil, VRAM e idiomas compatibles", () => {
+test("selecciona Hy-MT3 según perfil, VRAM e idiomas compatibles", () => {
   assert.equal(
     resolveLocalTranslationRuntime("auto", "es", "en", { totalMiB: 8_192, freeMiB: 7_000 }).model,
-    HY_MT2_QUALITY_MODEL
+    HY_MT_QUALITY_MODEL
   );
   assert.equal(
     resolveLocalTranslationRuntime("auto", "es", "en", { totalMiB: 6_000, freeMiB: 5_000 }).model,
-    HY_MT2_FAST_MODEL
+    HY_MT_FAST_MODEL
   );
   assert.equal(
     resolveLocalTranslationRuntime("quality", "es", "en", null).quantization,
@@ -144,7 +144,7 @@ test("consume el protocolo JSONL del traductor y conserva orden y métricas", as
     });
     assert.deepEqual(result.translations, ["EN:uno", "EN:dos"]);
     assert.equal(result.resumedItems, 1);
-    assert.equal(result.model, HY_MT2_QUALITY_MODEL);
+    assert.equal(result.model, HY_MT_QUALITY_MODEL);
     assert.equal(result.backend, "hy-mt2");
     assert.equal(result.profile, "auto");
     assert.ok((result.peakVramMiB ?? 0) >= 512);
@@ -354,7 +354,7 @@ test("los idiomas se agrupan por modelo: dos cargas como mucho, y el orden es el
       workerPath: worker,
       gpuMemory: { totalMiB: 8_192, freeMiB: 7_000 }
     });
-    // "af" no está en la lista de Hy-MT2 y cae a M2M100; "en" y "fr" sí están.
+    // "af" no está en la lista de idiomas que se mandan a Hy-MT3 y cae a M2M100; "en" y "fr" sí están.
     const outcomes = await provider.translateAll({
       texts: ["uno"],
       sourceLanguage: "es",
@@ -370,8 +370,8 @@ test("los idiomas se agrupan por modelo: dos cargas como mucho, y el orden es el
     const registradas = await llamadas(log);
     assert.equal(registradas.length, 2);
     const hyMt2 = exigir(
-      registradas.find((call) => call.model === HY_MT2_QUALITY_MODEL),
-      "no arrancó el proceso de Hy-MT2"
+      registradas.find((call) => call.model === HY_MT_QUALITY_MODEL),
+      "no arrancó el proceso de Hy-MT3"
     );
     const m2m100 = exigir(
       registradas.find((call) => call.model === M2M100_COMPATIBILITY_MODEL),
@@ -386,7 +386,7 @@ test("los idiomas se agrupan por modelo: dos cargas como mucho, y el orden es el
   }
 });
 
-test("el perfil automático reintenta con Hy-MT2 1.8B si el 7B no puede cuantizarse", async () => {
+test("el perfil automático reintenta con Hy-MT3 1.8B si el 7B no puede cuantizarse", async () => {
   const directory = await mkdtemp(join(tmpdir(), "sincro-translation-fallback-"));
   const worker = join(directory, "fake-translator.mjs");
   await writeFile(worker, `
@@ -423,7 +423,7 @@ test("el perfil automático reintenta con Hy-MT2 1.8B si el 7B no puede cuantiza
       artifactDirectory: directory,
       onProgress: (event) => details.push(event.detail ?? "")
     });
-    assert.equal(result.model, HY_MT2_FAST_MODEL);
+    assert.equal(result.model, HY_MT_FAST_MODEL);
     assert.deepEqual(result.translations, ["FAST:hola"]);
     assert.match(result.fallbackReason ?? "", /7B/u);
     assert.ok(details.some((detail) => detail.includes("1.8B")));
@@ -435,7 +435,7 @@ test("el perfil automático reintenta con Hy-MT2 1.8B si el 7B no puede cuantiza
 test("el fallo de un modelo no borra lo que ya tradujo el otro", async () => {
   const directory = await mkdtemp(join(tmpdir(), "sincro-translation-grupo-roto-"));
   const { worker } = await workerFalso(directory, `
-    // M2M100 no arranca; Hy-MT2 sí. El error no lleva idioma: es del proceso, no de un idioma.
+    // M2M100 no arranca; Hy-MT3 sí. El error no lleva idioma: es del proceso, no de un idioma.
     if (request.model.includes("m2m100")) {
       emit({type:"error",error:"no se pudo cargar el modelo de compatibilidad"});
       process.exitCode = 1;

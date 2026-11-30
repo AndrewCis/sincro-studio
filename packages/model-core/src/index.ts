@@ -75,9 +75,11 @@ export const MODEL_CATALOG: readonly ModelDescriptor[] = [
   },
   {
     id: "translation-fast",
-    repository: "tencent/Hy-MT2-1.8B",
+    // Hy-MT3 desde D-106: con el mismo material traduce el sentido mejor que Hy-MT2 1.8B y tarda
+    // la tercera parte. Los pesos, la configuración y el tokenizador suman 3,35 GiB.
+    repository: "tencent/Hy-MT3-1.8B",
     purpose: "translation",
-    approximateBytes: Math.round(3.9 * GIB),
+    approximateBytes: Math.round(3.35 * GIB),
     neededFor: "Traducir en el perfil rápido.",
     requirement: "optional",
     minimumFreeMemoryMiB: 3_500,
@@ -85,9 +87,11 @@ export const MODEL_CATALOG: readonly ModelDescriptor[] = [
   },
   {
     id: "translation-quality",
-    repository: "tencent/Hy-MT2-7B",
+    // Hy-MT3 desde D-106: Hy-MT2 7B cuantizado desplazaba subtítulos —el texto de uno en el de al
+    // lado— en la misma prueba en la que éste no. 13,99 GiB de pesos, configuración y tokenizador.
+    repository: "tencent/Hy-MT3-7B",
     purpose: "translation",
-    approximateBytes: Math.round(15.7 * GIB),
+    approximateBytes: Math.round(14.0 * GIB),
     neededFor: "Traducir con la mejor calidad local. Necesita bastante memoria de GPU.",
     requirement: "optional",
     minimumFreeMemoryMiB: 6_000,
@@ -98,7 +102,7 @@ export const MODEL_CATALOG: readonly ModelDescriptor[] = [
     repository: "facebook/m2m100_418M",
     purpose: "translation",
     approximateBytes: Math.round(2.0 * GIB),
-    neededFor: "Traducir pares de idiomas que Hy-MT2 no cubre.",
+    neededFor: "Traducir los pares de idiomas para los que Sincro Studio todavía no usa Hy-MT3.",
     requirement: "optional",
     minimumFreeMemoryMiB: 1_500,
     license: "MIT"
