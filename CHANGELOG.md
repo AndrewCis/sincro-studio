@@ -24,6 +24,16 @@ frase. El estado completo, con su leyenda de implementado / por validar / pendie
 
 ## [Sin publicar]
 
+## [0.2.0] — 2026-11-29
+
+El rediseño (D-100 a D-104), probado con el motor real y con el panel abierto dentro de DaVinci
+Resolve Studio en sus tres estados, y el arreglo de la traducción local (D-105). Instalador:
+`Sincro Studio Setup 0.2.0.exe`, adjunto a la release `v0.2.0`.
+
+**El plugin de Resolve de esta versión necesita la aplicación 0.2.0** (contrato 5 del puente): con
+una 0.1.0 abierta dice que hay que actualizarla y no empieza. Los dos viajan juntos en el mismo
+instalador.
+
 ### Añadido
 
 - **El Inicio**: la pantalla principal es ahora la cola agrupada por estado —esperando, los que no terminaron y los terminados—, cada trabajo con su acción a la vista (revisar, abrir la carpeta, reintentar). Lo que corre va arriba, en «Ahora mismo». El asistente de siempre sigue entero en «Nuevo proyecto».

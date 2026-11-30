@@ -48,6 +48,10 @@ entonces `0.0.1` no se había movido desde la línea base del 1 de agosto, así 
 que reconstruir el instalador, y sin subir el número el nuevo habría salido con el mismo nombre que
 el roto.
 
+**`0.2.0` se cortó el mismo día**, por la regla de MENOR: el rediseño cambia lo que se hace con el
+programa —el Inicio, el editor, el panel de Resolve— y el plugin pasa a exigir el contrato 5 del
+puente, así que un plugin nuevo con una aplicación `0.1.0` pide actualizarla.
+
 ## 3. Quién lo cambia, y su relación con el tag
 
 Lo cambia **quien integra la tanda**, no el agente que escribió el código, y en un solo commit que
