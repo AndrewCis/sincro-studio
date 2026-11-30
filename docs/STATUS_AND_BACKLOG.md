@@ -827,7 +827,7 @@ Decisiones pendientes de los archivos de muestra (paso 5 de la Ruta A):
 
 Límite honesto: el resultado es una timeline nueva a la que el usuario tiene que cambiarse, no la suya modificada en el sitio. A cambio, los cues quedan embebidos en la timeline (desaparece también el riesgo de retención de `artifacts/` sobre el clip SRT).
 
-**Descartado con medición, para que nadie lo reabra:** `recordFrame` y `trackIndex` (se ignoran), desplazar el SRT (sólo empuja hacia delante), marcas In/Out (decisión del usuario, y la colocación las borra igual — se devuelven), cabezal desde Deliver (no mueve la inserción), automatizar el ratón (invariante 12), `ImportIntoTimeline` (sólo AAF, conformado), `CreateSubtitlesFromAudio` (transcripción de Resolve, sin API para editar el texto de un cue).
+**Descartado con medición, para que nadie lo reabra:** `recordFrame` y `trackIndex` (se ignoran), desplazar el SRT (sólo empuja hacia delante), marcas In/Out (decisión del usuario, y la colocación las borra igual — se devuelven), cabezal desde Deliver (no mueve la inserción), automatizar el ratón (invariante 12), `ImportIntoTimeline` (sólo AAF; **medido el 30 de noviembre de 2026 en Resolve 21.0**: sí importa dentro de la timeline abierta, sin copiarla, pero el AAF que exporta Resolve no lleva ni un carácter de los subtítulos y al reimportarlo no aparece ninguno — ver D-107), `CreateSubtitlesFromAudio` (transcripción de Resolve, sin API para editar el texto de un cue).
 
 **Recomendación:** Ruta A primero — una pasada decide, y sale con los samples de B debajo del brazo. Si A pierde, B con los archivos ya en la mano.
 

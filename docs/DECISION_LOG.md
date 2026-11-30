@@ -731,6 +731,27 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-107 — `ImportIntoTimeline` no sirve para los subtítulos: el AAF de Resolve no los lleva
+
+**Fecha:** 30 de noviembre de 2026. **Estado:** medido en Resolve Studio 21.0.0.47, en un proyecto desechable («Sincro prueba AAF 2026-11-30»).
+
+**La pregunta.** `Timeline.ImportIntoTimeline` es la única llamada de la API que mete elementos **en la timeline abierta**, sin crear otra. Se había descartado porque sólo acepta AAF, pero nadie había comprobado si un AAF con subtítulos dentro aterriza en la pista de subtítulos. Si lo hiciera, la Ruta B dejaría de clonar la timeline del usuario.
+
+**Lo que se hizo.** Se montó una timeline con un video de 20 s y tres subtítulos colocados por `AppendToTimeline`. Resolve la exportó a AAF (`EXPORT_AAF`, `EXPORT_AAF_NEW`), y ese archivo se importó de tres formas.
+
+**Lo que salió:**
+
+| Paso | Resultado |
+|---|---|
+| Exportar a AAF | 270 KB. **Ni el texto de los subtítulos ni las palabras «Subtitle», «Caption» o «Text»** aparecen en el archivo, en ASCII ni en UTF-16. |
+| `ImportTimelineFromFile` | Timeline nueva con el video y el audio. Ninguna pista de subtítulos. |
+| `ImportIntoTimeline` | **Sí importa dentro de la timeline existente**: añade el video y el audio en pistas nuevas, V2 y A2. Subtítulos, ninguno. |
+| `ImportIntoTimeline` con `insertAdditionalTracks: false` | **Pisa el clip que había en V1 y A1** con el del AAF. Tampoco trae subtítulos. |
+
+**La conclusión.** El AAF de Resolve no transporta subtítulos en ningún sentido, así que no hay nada que generar del lado de Sincro. Queda una posibilidad sin evidencia: que el importador entendiera el efecto SubCap de un AAF de Avid. Ni la documentación ni la comunidad lo mencionan —quien pasa subtítulos de Avid a Resolve los convierte a SRT—, y probarlo exigiría un AAF hecho en Avid. No se persigue.
+
+**Para quien vuelva a medir con scripting externo en este equipo:** `fusionscript.dll` carga el `python311.dll` de Anaconda. Con cualquier otro Python, el proceso muere al importar `DaVinciResolveScript`, con violación de acceso y sin mensaje. Hay que usar `C:Users<usuario>anaconda3python.exe` (3.11), que es lo que dijo el visor de eventos de Windows.
+
 ## D-106 — El traductor local pasa a Hy-MT3, y el 7B de Hy-MT2 llevaba tres días sin cargarse
 
 **Fecha:** 30 de noviembre de 2026. **Estado:** hecho, con pruebas; elegido midiendo los cuatro modelos sobre el mismo material, y probado por el proveedor real con el motor de desarrollo y con el que se instala.
