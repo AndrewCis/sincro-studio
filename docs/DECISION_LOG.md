@@ -840,7 +840,11 @@ En un navegador, el panel real con un puente de mentira: los tres estados como e
 
 **Visto dentro de Resolve Studio** el 29 de noviembre de 2026, en un proyecto vacío creado para la prueba: el panel arranca con el Electron de Resolve (36.3.2), enciende el motor de la aplicación nueva y el puente lo acepta con el contrato 5; el estado «antes de pulsar» se ve como en la maqueta —motor listo, ficha, las tres garantías, pistas, configuración, norma resumida, traducir y el botón con el tramo—. El único retoque: «ninguno» salía en mayúsculas por la regla pensada para los códigos de idioma, que ya se ponen en mayúscula al escribirlos.
 
-**No comprobado**: los estados «mientras corre» y «terminado» dentro de Resolve —sí con el motor real por el puente y con el plugin real en Electron, D-104—; detener un trabajo de verdad del motor —la señal está probada en el puente y el camino de cancelación es el de la aplicación, pero nadie lo ha pulsado con la GPU trabajando—; traducir desde el panel con el modelo de verdad.
+**Y los otros dos estados, también dentro de Resolve**, transcribiendo 1 min 01 s de voz real en ese proyecto de prueba: la cinta pasó por arrancar el motor, transcribir, preparar y buscar la voz; los instrumentos aparecieron según llegaban sus datos —primero el bloque solo, después la velocidad y la memoria de la tarjeta (2 → 6,2 GiB) con su barra, y el tiempo restante («0:56», «0:26»)—; «Detener» estuvo gris mientras Resolve sacaba el audio y activo con el motor. Terminado: «Colocado · 15 subtítulos en la pista · en 54 s», la tarjeta de dónde quedaron, «1 punto para revisar» y el archivo; en la timeline, ST1 con 15 clips.
+
+**Y un fallo de agosto que esto destapó**: la tarjeta decía «Es tu timeline» nombrando «Timeline 1 · subtitulada», pero tras el intercambio de D-060 la copia ya se llama como la del usuario. En `nle-placement.cjs` el nombre bueno se guardaba y cinco líneas después se pisaba con el de antes del intercambio; el mensaje de siempre lo arrastraba igual. Corregido, y `resolve-placement` lo exige —la prueba de agosto daba por bueno el nombre viejo—.
+
+**No comprobado**: detener un trabajo de verdad del motor desde dentro de Resolve —sí por el puente, D-104— —la señal está probada en el puente y el camino de cancelación es el de la aplicación, pero nadie lo ha pulsado con la GPU trabajando—; traducir desde el panel con el modelo de verdad.
 
 ## D-102 — El editor: los instrumentos a la izquierda, oscuros siempre; la hoja a la derecha, con el tema
 

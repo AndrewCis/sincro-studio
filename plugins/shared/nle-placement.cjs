@@ -1737,7 +1737,13 @@ async function colocarSrt(contexto, peticion) {
           if (clon.timeline) await ponerTimelineActiva(proyecto, clon.timeline, "el usuario acaba en el clon");
           resultado.removedMisplaced += limpieza.borrados;
           resultado.landedInClone = true;
-          resultado.cloneName = clon.nombre;
+          /**
+           * El nombre que tiene la copia AHORA. Con los nombres intercambiados es el de la timeline
+           * del usuario; aquí se pisaba con el de antes del intercambio y el panel decía «Es tu
+           * timeline» nombrando «… · subtitulada», una timeline que ya no existe con ese nombre.
+           * Visto dentro de Resolve el 29 de noviembre de 2026.
+           */
+          resultado.cloneName = nombres.ok ? nombres.nombre : clon.nombre;
           resultado.landedFrame = clon.primerFotograma;
           resultado.deltaFrames = 0;
           resultado.placementIssue = "";

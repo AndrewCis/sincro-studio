@@ -738,7 +738,10 @@ test("Ruta B · si los cues quedan al final, nace un clon con ellos en su sitio 
   });
 
   assert.equal(resultado.landedInClone, true, "el clon es el desenlace bueno");
-  assert.equal(resultado.cloneName, "Timeline 4 · subtitulada");
+  // Con el intercambio hecho, la copia se llama como la timeline del usuario, y eso es lo que se
+  // dice: hasta el 29 de noviembre de 2026 se anunciaba el nombre de antes del intercambio.
+  assert.equal(resultado.cloneName, "Timeline 4");
+  assert.equal(resultado.cloneName, clon()!.nombre, "el nombre que se anuncia es el que tiene de verdad");
   assert.equal(resultado.landedAtEnd, false, "ya no hace falta dejar nada al final");
   assert.equal(resultado.placementIssue, "", "no hay nada que reprochar");
   assert.equal(resultado.deltaFrames, 0);
@@ -1211,6 +1214,7 @@ test("Ruta B · los nombres se intercambian y la vieja se guarda en su carpeta",
   });
   assert.equal(resultado.landedInClone, true);
   assert.equal(clon()!.nombre, "Timeline 4", "el clon pasa a llamarse como la timeline del usuario");
+  assert.equal(resultado.cloneName, "Timeline 4", "y el panel lo nombra así, no con el nombre de antes");
   assert.equal(resultado.backupName, "Timeline 4 · respaldo 2026-08-19 02-40",
     "y la vieja lleva fecha y hora, para saber cuál es cuál cuando haya varias");
   assert.equal(await (contexto.timeline as { GetName(): Promise<string> }).GetName(), resultado.backupName);
@@ -1238,6 +1242,7 @@ test("si el clon no puede tomar el nombre, se DESHACE el cambio y nadie queda a 
   assert.equal(await (contexto.timeline as { GetName(): Promise<string> }).GetName(), "Timeline 4",
     "la original recupera su nombre");
   assert.notEqual(clon()!.nombre, "Timeline 4", "y el clon se queda con el suyo");
+  assert.equal(resultado.cloneName, clon()!.nombre, "y el panel nombra el que de verdad tiene");
   assert.equal(resultado.backupName, "", "no se anuncia un intercambio que no ocurrió");
   assert.equal(resultado.landedInClone, true, "pero los subtítulos siguen colocados y se dice");
 });
