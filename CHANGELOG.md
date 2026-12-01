@@ -26,6 +26,8 @@ frase. El estado completo, con su leyenda de implementado / por validar / pendie
 
 ### Cambiado
 
+- **El código es público, con licencia MIT** (D-108). Los instaladores siguen sin publicarse: se
+  entregan a mano hasta que estén firmados.
 - **El traductor local es Hy-MT3** (D-106), de Tencent y con licencia Apache 2.0: el 7B para el perfil
   de calidad y el 1.8B para el rápido. Con el mismo material traduce el sentido mejor que Hy-MT2
   —«la bolsa» ya es *the stock market* y no *the bag*—, y el rápido tarda la tercera parte. **Hay que

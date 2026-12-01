@@ -71,11 +71,13 @@ P0-01 del backlog.
 
 ## 4. Lo que este documento no dice, porque no existe
 
-No hay publicación pública. El instalador **no está firmado** —hace falta un certificado, y hasta
+No hay publicación pública del instalador. El instalador **no está firmado** —hace falta un certificado, y hasta
 entonces Windows SmartScreen avisa en cada instalación— y no hay `autoUpdater`. Desde `0.1.0` el
-`.exe` de cada versión se adjunta a su release de GitHub (`vX.Y.Z`, marcada como prelanzamiento, en
-un repositorio privado) con su SHA-256 en las notas, y de ahí se entrega a mano. Ese es el único
-«canal». La versión sirve para lo que faltaba: que un informe de fallo se pueda atar a una
+`.exe` de cada versión se adjunta a su release de GitHub (`vX.Y.Z`, marcada como prelanzamiento) con
+su SHA-256 en las notas, y de ahí se entrega a mano. Ese es el único «canal». **Desde D-108 el
+repositorio del código es público y esas releases no:** `v0.1.0` y `v0.2.0` viven en el repositorio
+privado `AndrewCis/sincro-studio-archivo`, y hasta que el instalador esté firmado una release nueva
+con su `.exe` se crea allí o como borrador, nunca publicada en el repositorio público. La versión sirve para lo que faltaba: que un informe de fallo se pueda atar a una
 compilación concreta en vez de empezar por «la que bajé el otro día».
 
 Un instalador **no se sube nunca al repositorio**: pesa más de los 100 MB que GitHub admite por

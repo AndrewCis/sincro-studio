@@ -100,8 +100,8 @@ real material* and *ready for production*.
   credentials.
 - Around 10 GB of downloads on first run.
 
-Pre-release installers (unsigned) are attached to this repository's
-[Releases](../../releases).
+There is no public installer yet: it is unsigned, so for now the way in is building from
+source.
 
 ### Build from source
 
@@ -182,11 +182,8 @@ Project documentation (in Spanish):
 
 ## License
 
-Copyright © 2026 Juan Cisneros. All rights reserved.
+[MIT](LICENSE) © 2026 Juan Cisneros.
 
-The source code is published so it can be read and evaluated. No license to use, copy,
-modify or redistribute it is granted at this time.
-
-Third-party components and models keep their own licenses — see
-[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) and
+The MIT license covers the code in this repository. Third-party components and models keep
+their own licenses — see [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) and
 [`docs/MODEL_AND_BINARY_LICENSES.md`](docs/MODEL_AND_BINARY_LICENSES.md).

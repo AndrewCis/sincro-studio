@@ -731,6 +731,35 @@ Lo encontró la auditoría del primer arranque del 23 de agosto de 2026, la mism
 
 Sin versión —la vista previa web, donde no hay proceso principal al que preguntar— la línea **no se dibuja**. Un hueco o un «desconocida» en pantalla no ayudan a nadie, y ahí no hay ninguna compilación que reportar. En el archivo exportado sí se escribe `desconocida`, porque una línea de cabecera que desaparece es peor que una que dice que no se sabe.
 
+## D-108 — El código se publica con licencia MIT, y el historial se limpió antes
+
+**Fecha:** 1 de diciembre de 2026. **Estado:** vigente; decisión de Juan.
+
+**La decisión.** El repositorio se publica en GitHub y su código lleva licencia **MIT** (`LICENSE`,
+y `"license": "MIT"` en `package.json`). Juan la eligió frente a «todos los derechos reservados» y a
+PolyForm Noncommercial.
+
+**Lo que se hizo antes de abrirlo.** Se reescribió el historial con `git filter-repo`:
+
+- el correo de autor y committer de todos los commits pasó a la dirección noreply de GitHub;
+- dos nombres de personas reales que servían de datos de prueba en la redacción de rutas se
+  cambiaron por nombres inventados, en los archivos y en todas sus versiones anteriores.
+
+Por eso **cambiaron todos los hashes**. Los tags `baseline-0.0.1`, `v0.1.0` y `v0.2.0` se movieron
+con el historial y siguen apuntando al mismo contenido. Ningún documento citaba hashes, así que no
+hubo texto que corregir. El historial original sigue, privado, en `AndrewCis/sincro-studio-archivo`.
+
+**Qué cubre la licencia y qué no.** Cubre el código de este repositorio. Los modelos, FFmpeg y las
+dependencias conservan las suyas (`THIRD-PARTY-NOTICES.md`, `docs/MODEL_AND_BINARY_LICENSES.md`).
+
+**Los instaladores no se publican.** Las releases `v0.1.0` y `v0.2.0`, con el `.exe` sin firmar, se
+quedaron en el repositorio privado de archivo. Ver `docs/RELEASING.md` §4.
+
+**La consecuencia que hay que tener presente.** Con MIT cualquiera puede usar, modificar y vender
+este código. La estrategia de `docs/PRODUCT_STRATEGY.md` —licencia por puesto— ya no puede apoyarse
+en que el código sea cerrado: lo que se vende es el producto terminado (el instalador firmado, el
+motor y los modelos resueltos, las actualizaciones y el soporte), no el acceso al código.
+
 ## D-107 — `ImportIntoTimeline` no sirve para los subtítulos: el AAF de Resolve no los lleva
 
 **Fecha:** 30 de noviembre de 2026. **Estado:** medido en Resolve Studio 21.0.0.47, en un proyecto desechable («Sincro prueba AAF 2026-11-30»).
