@@ -160,20 +160,20 @@ A few rules the code is held to (all written down in [`CLAUDE.md`](CLAUDE.md)):
 - only `platform-core` and its Python counterpart may observe the hardware, and no secret or
   user name reaches the UI or the logs.
 
-## How it was made
+## Author
 
-Sincro Studio is directed by **Juan Cisneros**, a video editor: he decides what gets built,
-sets the acceptance criteria and tests the results on real footage and inside DaVinci
-Resolve.
+Created and maintained by **[Juan Cisneros](https://github.com/AndrewCis)**, a video editor who sets the project's
+direction and tests the app on real footage and in DaVinci Resolve.
 
-Juan developed the app's core functionality with **ChatGPT (OpenAI)**.
-**Claude Code (Anthropic)** helped fix bugs.
+Development was assisted primarily by ChatGPT, with Claude Code used for bug fixes.
+
+## Project documentation
+
+The project documentation is in Spanish.
 
 Every non-obvious choice is recorded in [`docs/DECISION_LOG.md`](docs/DECISION_LOG.md)
 (D-001 to D-107), including the bugs that a green test suite did not catch and the check
 that was added so they cannot come back.
-
-Project documentation (in Spanish):
 
 - [`docs/PROJECT_HANDOFF.md`](docs/PROJECT_HANDOFF.md) — what exists and how well it is validated
 - [`docs/STATUS_AND_BACKLOG.md`](docs/STATUS_AND_BACKLOG.md) — what is pending, by priority

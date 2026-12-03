@@ -103,10 +103,12 @@ pnpm build
 
 El corte real de Kakao validó 10 minutos en una RTX 3070: 1.422 palabras, 139 cues puntuados, 0 solapamientos y pico de 4.614 MiB de VRAM. La infraestructura de larga duración se verifica además con un MP4 sintético de 61 minutos, consolidación de offsets y recuperación de checkpoints. Consulta `docs/PHASE_0.md` para el protocolo y la evidencia completa, `docs/STUDIO_REVIEW.md` para el flujo de corrección, `docs/MULTILINGUAL_SUPPORT.md` para el estado por idioma y `docs/NLE_INTEGRATIONS.md` para la estrategia de plugins de edición.
 
-## Créditos de desarrollo
+## Autoría
 
-Juan Cisneros dirige Sincro Studio y desarrolló las funciones principales con
-**ChatGPT (OpenAI)**. **Claude Code (Anthropic)** ayudó a corregir errores.
+Proyecto creado y mantenido por **[Juan Cisneros](https://github.com/AndrewCis)**, editor de video.
+
+El desarrollo contó principalmente con asistencia de ChatGPT y con apoyo de
+Claude Code en la corrección de errores.
 
 ## Licencia
 
