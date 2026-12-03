@@ -164,9 +164,10 @@ A few rules the code is held to (all written down in [`CLAUDE.md`](CLAUDE.md)):
 
 Sincro Studio is directed by **Juan Cisneros**, a video editor: he decides what gets built,
 sets the acceptance criteria and tests the results on real footage and inside DaVinci
-Resolve. The code is written together with **Claude Code** (Anthropic): Claude implements,
-runs the suites and the real-material checks, and documents each change; Juan reviews and
-decides.
+Resolve.
+
+Juan developed the app's core functionality with **ChatGPT (OpenAI)**.
+**Claude Code (Anthropic)** helped fix bugs.
 
 Every non-obvious choice is recorded in [`docs/DECISION_LOG.md`](docs/DECISION_LOG.md)
 (D-001 to D-107), including the bugs that a green test suite did not catch and the check
